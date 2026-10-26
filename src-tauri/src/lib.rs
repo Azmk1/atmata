@@ -19,7 +19,11 @@ pub struct AppState {
 }
 
 fn default_input_factory() -> InputFactory {
-    Box::new(|| EnigoMouse::new().map(|m| Box::new(m) as Box<dyn MouseInput>).map_err(|e| e.to_string()))
+    Box::new(|| {
+        EnigoMouse::new()
+            .map(|m| Box::new(m) as Box<dyn MouseInput>)
+            .map_err(|e| e.to_string())
+    })
 }
 
 /// Parses a shortcut string such as "Ctrl+Alt+Shift+Pause" into a plugin Shortcut.
@@ -95,7 +99,10 @@ fn parse_key(name: &str) -> Option<Code> {
 #[tauri::command]
 fn clicker_start(state: State<'_, AppState>, config: ClickerConfig) -> Result<(), String> {
     config.validate().map_err(|e| e.to_string())?;
-    state.clicker.start(config).map_err(|e: ControllerError| e.to_string())
+    state
+        .clicker
+        .start(config)
+        .map_err(|e: ControllerError| e.to_string())
 }
 
 #[tauri::command]
@@ -110,13 +117,26 @@ fn clicker_status(state: State<'_, AppState>) -> ClickerStatus {
 
 #[tauri::command]
 fn settings_get(state: State<'_, AppState>) -> AppSettings {
-    state.settings.lock().expect("settings lock poisoned").clone()
+    state
+        .settings
+        .lock()
+        .expect("settings lock poisoned")
+        .clone()
 }
 
 #[tauri::command]
-fn settings_save(app: AppHandle, state: State<'_, AppState>, settings: AppSettings) -> Result<(), String> {
+fn settings_save(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    settings: AppSettings,
+) -> Result<(), String> {
     // Validate the shortcut and register it before persisting, so a bad value never gets saved.
-    let previous = state.settings.lock().expect("settings lock poisoned").emergency_stop_shortcut.clone();
+    let previous = state
+        .settings
+        .lock()
+        .expect("settings lock poisoned")
+        .emergency_stop_shortcut
+        .clone();
     if settings.emergency_stop_shortcut != previous {
         register_emergency_stop(&app, &settings.emergency_stop_shortcut)?;
     }

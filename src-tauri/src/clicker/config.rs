@@ -66,7 +66,9 @@ impl Default for ClickerConfig {
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum ConfigError {
-    #[error("Click interval must be between {MIN_INTERVAL_MS} and {MAX_INTERVAL_MS} ms (got {0} ms).")]
+    #[error(
+        "Click interval must be between {MIN_INTERVAL_MS} and {MAX_INTERVAL_MS} ms (got {0} ms)."
+    )]
     IntervalOutOfRange(u64),
     #[error("Repeat count must be between 1 and {MAX_REPEAT_COUNT} (got {0}).")]
     RepeatCountOutOfRange(u64),
@@ -103,27 +105,45 @@ mod tests {
 
     #[test]
     fn rejects_dangerously_fast_interval() {
-        let cfg = ClickerConfig { interval_ms: MIN_INTERVAL_MS - 1, ..Default::default() };
-        assert_eq!(cfg.validate(), Err(ConfigError::IntervalOutOfRange(MIN_INTERVAL_MS - 1)));
+        let cfg = ClickerConfig {
+            interval_ms: MIN_INTERVAL_MS - 1,
+            ..Default::default()
+        };
+        assert_eq!(
+            cfg.validate(),
+            Err(ConfigError::IntervalOutOfRange(MIN_INTERVAL_MS - 1))
+        );
     }
 
     #[test]
     fn accepts_boundary_intervals() {
-        let min = ClickerConfig { interval_ms: MIN_INTERVAL_MS, ..Default::default() };
-        let max = ClickerConfig { interval_ms: MAX_INTERVAL_MS, ..Default::default() };
+        let min = ClickerConfig {
+            interval_ms: MIN_INTERVAL_MS,
+            ..Default::default()
+        };
+        let max = ClickerConfig {
+            interval_ms: MAX_INTERVAL_MS,
+            ..Default::default()
+        };
         assert!(min.validate().is_ok());
         assert!(max.validate().is_ok());
     }
 
     #[test]
     fn rejects_zero_interval() {
-        let cfg = ClickerConfig { interval_ms: 0, ..Default::default() };
+        let cfg = ClickerConfig {
+            interval_ms: 0,
+            ..Default::default()
+        };
         assert_eq!(cfg.validate(), Err(ConfigError::IntervalOutOfRange(0)));
     }
 
     #[test]
     fn rejects_zero_repeat_count_in_count_mode() {
-        let cfg = ClickerConfig { repeat_count: 0, ..Default::default() };
+        let cfg = ClickerConfig {
+            repeat_count: 0,
+            ..Default::default()
+        };
         assert_eq!(cfg.validate(), Err(ConfigError::RepeatCountOutOfRange(0)));
     }
 
@@ -139,7 +159,13 @@ mod tests {
 
     #[test]
     fn rejects_excessive_start_delay() {
-        let cfg = ClickerConfig { start_delay_ms: MAX_START_DELAY_MS + 1, ..Default::default() };
-        assert!(matches!(cfg.validate(), Err(ConfigError::StartDelayOutOfRange(_))));
+        let cfg = ClickerConfig {
+            start_delay_ms: MAX_START_DELAY_MS + 1,
+            ..Default::default()
+        };
+        assert!(matches!(
+            cfg.validate(),
+            Err(ConfigError::StartDelayOutOfRange(_))
+        ));
     }
 }

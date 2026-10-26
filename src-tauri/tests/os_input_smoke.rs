@@ -49,7 +49,11 @@ fn right_and_middle_buttons_complete() {
 fn start_delay_is_respected() {
     let mut input = EnigoMouse::new().expect("enigo init");
     let stop = Arc::new(AtomicBool::new(false));
-    let cfg = ClickerConfig { start_delay_ms: 800, repeat_count: 1, ..fixed_at_target(MouseButton::Left, 1) };
+    let cfg = ClickerConfig {
+        start_delay_ms: 800,
+        repeat_count: 1,
+        ..fixed_at_target(MouseButton::Left, 1)
+    };
     let began = Instant::now();
     let outcome = run_clicks(&mut input, &cfg, &stop);
     let elapsed = began.elapsed();
@@ -63,7 +67,10 @@ fn start_delay_is_respected() {
 fn stop_cancels_continuous_real_clicks() {
     let mut input = EnigoMouse::new().expect("enigo init");
     let stop = Arc::new(AtomicBool::new(false));
-    let cfg = ClickerConfig { repeat_mode: RepeatMode::Continuous, ..fixed_at_target(MouseButton::Left, 1) };
+    let cfg = ClickerConfig {
+        repeat_mode: RepeatMode::Continuous,
+        ..fixed_at_target(MouseButton::Left, 1)
+    };
     let stop_for_timer = Arc::clone(&stop);
     let timer = thread::spawn(move || {
         thread::sleep(Duration::from_millis(500));
@@ -74,7 +81,10 @@ fn stop_cancels_continuous_real_clicks() {
     let outcome = run_clicks(&mut input, &cfg, &stop);
     let stopped_at = Instant::now();
     let requested = timer.join().unwrap();
-    println!("continuous: {outcome:?}, stop latency {:?}", stopped_at.duration_since(requested));
+    println!(
+        "continuous: {outcome:?}, stop latency {:?}",
+        stopped_at.duration_since(requested)
+    );
     assert!(matches!(outcome, RunOutcome::Stopped(s) if s.successful_clicks > 0));
     assert!(stopped_at.duration_since(requested) < Duration::from_millis(200));
 }

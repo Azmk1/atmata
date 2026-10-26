@@ -54,7 +54,10 @@ pub fn run_clicks(
     let mut stats = RunStats::default();
 
     if let Err(e) = config.validate() {
-        return RunOutcome::Failed { stats, message: e.to_string() };
+        return RunOutcome::Failed {
+            stats,
+            message: e.to_string(),
+        };
     }
 
     if !interruptible_sleep(Duration::from_millis(config.start_delay_ms), stop) {
@@ -85,7 +88,10 @@ pub fn run_clicks(
             Err(e) => {
                 stats.failed_clicks += 1;
                 let _ = input.release(config.button);
-                return RunOutcome::Failed { stats, message: e.to_string() };
+                return RunOutcome::Failed {
+                    stats,
+                    message: e.to_string(),
+                };
             }
         }
 
@@ -136,7 +142,11 @@ mod tests {
     }
 
     fn fast_config(count: u64) -> ClickerConfig {
-        ClickerConfig { interval_ms: 10, repeat_count: count, ..Default::default() }
+        ClickerConfig {
+            interval_ms: 10,
+            repeat_count: count,
+            ..Default::default()
+        }
     }
 
     #[test]
@@ -146,7 +156,10 @@ mod tests {
         let outcome = run_clicks(&mut input, &fast_config(3), &stop);
         assert_eq!(
             outcome,
-            RunOutcome::Completed(RunStats { successful_clicks: 3, failed_clicks: 0 })
+            RunOutcome::Completed(RunStats {
+                successful_clicks: 3,
+                failed_clicks: 0
+            })
         );
         assert_eq!(input.clicks.len(), 3);
     }
@@ -155,8 +168,14 @@ mod tests {
     fn invalid_config_is_rejected_without_clicking() {
         let mut input = FakeInput::default();
         let stop = Arc::new(AtomicBool::new(false));
-        let cfg = ClickerConfig { interval_ms: 1, ..Default::default() };
-        assert!(matches!(run_clicks(&mut input, &cfg, &stop), RunOutcome::Failed { .. }));
+        let cfg = ClickerConfig {
+            interval_ms: 1,
+            ..Default::default()
+        };
+        assert!(matches!(
+            run_clicks(&mut input, &cfg, &stop),
+            RunOutcome::Failed { .. }
+        ));
         assert!(input.clicks.is_empty());
     }
 
@@ -194,9 +213,15 @@ mod tests {
 
     #[test]
     fn input_error_reports_failure_and_releases_button() {
-        let mut input = FakeInput { fail_after: Some(2), ..Default::default() };
+        let mut input = FakeInput {
+            fail_after: Some(2),
+            ..Default::default()
+        };
         let stop = Arc::new(AtomicBool::new(false));
-        let cfg = ClickerConfig { button: MouseButton::Right, ..fast_config(10) };
+        let cfg = ClickerConfig {
+            button: MouseButton::Right,
+            ..fast_config(10)
+        };
         match run_clicks(&mut input, &cfg, &stop) {
             RunOutcome::Failed { stats, message } => {
                 assert_eq!(stats.successful_clicks, 2);
@@ -212,7 +237,12 @@ mod tests {
     fn fixed_position_moves_before_each_click() {
         let mut input = FakeInput::default();
         let stop = Arc::new(AtomicBool::new(false));
-        let cfg = ClickerConfig { position_mode: PositionMode::Fixed, x: 5, y: 7, ..fast_config(2) };
+        let cfg = ClickerConfig {
+            position_mode: PositionMode::Fixed,
+            x: 5,
+            y: 7,
+            ..fast_config(2)
+        };
         run_clicks(&mut input, &cfg, &stop);
         assert_eq!(input.moves, vec![(5, 7), (5, 7)]);
     }
@@ -222,8 +252,19 @@ mod tests {
         // Regression: current-cursor mode must click where the cursor is, never teleport it.
         let mut input = FakeInput::default();
         let stop = Arc::new(AtomicBool::new(false));
-        let cfg = ClickerConfig { position_mode: PositionMode::Current, x: 5, y: 7, ..fast_config(3) };
-        assert_eq!(run_clicks(&mut input, &cfg, &stop), RunOutcome::Completed(RunStats { successful_clicks: 3, failed_clicks: 0 }));
+        let cfg = ClickerConfig {
+            position_mode: PositionMode::Current,
+            x: 5,
+            y: 7,
+            ..fast_config(3)
+        };
+        assert_eq!(
+            run_clicks(&mut input, &cfg, &stop),
+            RunOutcome::Completed(RunStats {
+                successful_clicks: 3,
+                failed_clicks: 0
+            })
+        );
         assert!(input.moves.is_empty());
         assert_eq!(input.clicks.len(), 3);
     }

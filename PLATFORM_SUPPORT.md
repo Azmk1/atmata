@@ -2,12 +2,12 @@
 
 Status legend: **Tested** = run on real hardware by the maintainer; **Compiles** = built in CI or locally but not exercised; **Unverified** = not built or run.
 
-| Capability | Windows 10/11 | macOS | Linux X11 | Linux Wayland |
-|------------|---------------|-------|-----------|---------------|
-| App builds (`cargo test`, `tauri dev`) | Tested (dev machine) | Unverified | Unverified | Unverified |
-| Mouse click via enigo | Unverified end-to-end | Unverified | Unverified | Not supported |
-| Emergency-stop shortcut registration | Tested (Ctrl+Alt+Shift+Pause registered) | Unverified | Unverified | Not supported (global shortcuts are compositor-controlled) |
-| Settings persistence | Unit-tested (file I/O) | Unverified | Unverified | Unverified |
+| Capability                             | Windows 10/11                            | macOS      | Linux X11  | Linux Wayland                                              |
+| -------------------------------------- | ---------------------------------------- | ---------- | ---------- | ---------------------------------------------------------- |
+| App builds (`cargo test`, `tauri dev`) | Tested (dev machine)                     | Unverified | Unverified | Unverified                                                 |
+| Mouse click via enigo                  | Unverified end-to-end                    | Unverified | Unverified | Not supported                                              |
+| Emergency-stop shortcut registration   | Tested (Ctrl+Alt+Shift+Pause registered) | Unverified | Unverified | Not supported (global shortcuts are compositor-controlled) |
+| Settings persistence                   | Unit-tested (file I/O)                   | Unverified | Unverified | Unverified                                                 |
 
 ## Windows
 

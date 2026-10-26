@@ -18,7 +18,8 @@ pub struct EnigoMouse {
 
 impl EnigoMouse {
     pub fn new() -> Result<Self, InputError> {
-        let enigo = Enigo::new(&Settings::default()).map_err(|e| InputError::Init(e.to_string()))?;
+        let enigo =
+            Enigo::new(&Settings::default()).map_err(|e| InputError::Init(e.to_string()))?;
         Ok(Self { enigo })
     }
 }

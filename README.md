@@ -4,13 +4,13 @@ A free, open-source, lightweight desktop automation utility for Windows, macOS a
 
 ## Status: Phase 1
 
-| Area | State |
-|------|-------|
-| Dashboard | Working (live clicker status, no fabricated history) |
-| Auto Clicker | Working (left/right/middle, interval, fixed count or continuous, start delay, current or fixed position, emergency stop) |
-| Settings | Working (emergency-stop shortcut, reduced motion, saved locally) |
-| Safety Center | Informational |
-| Key Presser, Macro Recorder, Workflows, My Automations | Placeholder: "Coming in a future phase" |
+| Area                                                   | State                                                                                                                    |
+| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
+| Dashboard                                              | Working (live clicker status, no fabricated history)                                                                     |
+| Auto Clicker                                           | Working (left/right/middle, interval, fixed count or continuous, start delay, current or fixed position, emergency stop) |
+| Settings                                               | Working (emergency-stop shortcut, reduced motion, saved locally)                                                         |
+| Safety Center                                          | Informational                                                                                                            |
+| Key Presser, Macro Recorder, Workflows, My Automations | Placeholder: "Coming in a future phase"                                                                                  |
 
 See [ROADMAP.md](ROADMAP.md) for what comes next, [ARCHITECTURE.md](ARCHITECTURE.md) for the code layout, and [PLATFORM_SUPPORT.md](PLATFORM_SUPPORT.md) for per-OS behaviour.
 

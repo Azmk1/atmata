@@ -87,12 +87,17 @@ impl ClickerController {
             .spawn(move || {
                 let outcome = match factory_result {
                     Ok(mut input) => run_clicks(input.as_mut(), &config, &stop_for_thread),
-                    Err(message) => RunOutcome::Failed { stats: RunStats::default(), message },
+                    Err(message) => RunOutcome::Failed {
+                        stats: RunStats::default(),
+                        message,
+                    },
                 };
                 let next = match outcome {
                     RunOutcome::Completed(stats) => ClickerStatus::Finished { stats },
                     RunOutcome::Stopped(stats) => ClickerStatus::Stopped { stats },
-                    RunOutcome::Failed { stats, message } => ClickerStatus::Error { stats, message },
+                    RunOutcome::Failed { stats, message } => {
+                        ClickerStatus::Error { stats, message }
+                    }
                 };
                 *state.lock().expect("status lock poisoned") = next;
             })
@@ -159,19 +164,31 @@ mod tests {
     #[test]
     fn finite_run_reaches_finished() {
         let c = ClickerController::new(null_factory());
-        let cfg = ClickerConfig { interval_ms: 10, repeat_count: 3, ..Default::default() };
+        let cfg = ClickerConfig {
+            interval_ms: 10,
+            repeat_count: 3,
+            ..Default::default()
+        };
         c.start(cfg).unwrap();
         let s = wait_until(&c, |s| matches!(s, ClickerStatus::Finished { .. }));
         assert_eq!(
             s,
-            ClickerStatus::Finished { stats: RunStats { successful_clicks: 3, failed_clicks: 0 } }
+            ClickerStatus::Finished {
+                stats: RunStats {
+                    successful_clicks: 3,
+                    failed_clicks: 0
+                }
+            }
         );
     }
 
     #[test]
     fn second_start_while_running_is_rejected() {
         let c = ClickerController::new(null_factory());
-        let cfg = ClickerConfig { repeat_mode: RepeatMode::Continuous, ..Default::default() };
+        let cfg = ClickerConfig {
+            repeat_mode: RepeatMode::Continuous,
+            ..Default::default()
+        };
         c.start(cfg.clone()).unwrap();
         assert_eq!(c.start(cfg), Err(ControllerError::AlreadyRunning));
         c.stop();
@@ -181,7 +198,11 @@ mod tests {
     #[test]
     fn stop_cancels_continuous_run() {
         let c = ClickerController::new(null_factory());
-        let cfg = ClickerConfig { repeat_mode: RepeatMode::Continuous, interval_ms: 10, ..Default::default() };
+        let cfg = ClickerConfig {
+            repeat_mode: RepeatMode::Continuous,
+            interval_ms: 10,
+            ..Default::default()
+        };
         c.start(cfg).unwrap();
         thread::sleep(Duration::from_millis(30));
         c.stop();
@@ -200,7 +221,11 @@ mod tests {
     fn repeated_start_stop_cycles_are_safe() {
         let c = ClickerController::new(null_factory());
         for _ in 0..5 {
-            let cfg = ClickerConfig { repeat_mode: RepeatMode::Continuous, interval_ms: 10, ..Default::default() };
+            let cfg = ClickerConfig {
+                repeat_mode: RepeatMode::Continuous,
+                interval_ms: 10,
+                ..Default::default()
+            };
             c.start(cfg).unwrap();
             c.stop();
             c.stop();
@@ -212,7 +237,11 @@ mod tests {
     #[test]
     fn invalid_config_sets_error_state() {
         let c = ClickerController::new(null_factory());
-        c.start(ClickerConfig { interval_ms: 1, ..Default::default() }).unwrap();
+        c.start(ClickerConfig {
+            interval_ms: 1,
+            ..Default::default()
+        })
+        .unwrap();
         assert!(matches!(c.status(), ClickerStatus::Error { .. }));
     }
 
@@ -220,11 +249,19 @@ mod tests {
     fn input_device_failure_is_reported() {
         let factory: InputFactory = Box::new(|| Err("no display".to_string()));
         let c = ClickerController::new(factory);
-        c.start(ClickerConfig { interval_ms: 10, repeat_count: 1, ..Default::default() }).unwrap();
+        c.start(ClickerConfig {
+            interval_ms: 10,
+            repeat_count: 1,
+            ..Default::default()
+        })
+        .unwrap();
         let s = wait_until(&c, |s| matches!(s, ClickerStatus::Error { .. }));
         assert_eq!(
             s,
-            ClickerStatus::Error { stats: RunStats::default(), message: "no display".into() }
+            ClickerStatus::Error {
+                stats: RunStats::default(),
+                message: "no display".into()
+            }
         );
     }
 }

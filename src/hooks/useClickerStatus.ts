@@ -7,7 +7,9 @@ const IDLE: ClickerStatus = { state: "idle" };
 
 /// Reads clicker status once on mount, then polls only while a run is active
 /// or stopping. An idle app does no background polling.
-export function useClickerStatus(): ClickerStatus {
+/// `wakeKey` changes whenever the caller starts a run, so the hook re-reads
+/// status immediately and keeps polling until the backend reports idle.
+export function useClickerStatus(wakeKey = 0): ClickerStatus {
   const [status, setStatus] = useState<ClickerStatus>(IDLE);
 
   useEffect(() => {
@@ -33,7 +35,7 @@ export function useClickerStatus(): ClickerStatus {
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
-  }, []);
+  }, [wakeKey]);
 
   return status;
 }

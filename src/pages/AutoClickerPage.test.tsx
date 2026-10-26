@@ -98,6 +98,23 @@ describe("AutoClickerPage", () => {
     expect(screen.getByTestId("counter-failed")).toHaveTextContent("1");
   });
 
+  it("moves from Idle to Running after Start without a remount", async () => {
+    // Regression: Start used to leave the status stuck on Idle until the page remounted.
+    mocks.clickerStatus
+      .mockResolvedValueOnce(idle)
+      .mockResolvedValue({ state: "running" });
+    renderPage();
+    await waitFor(() =>
+      expect(screen.getByTestId("clicker-state")).toHaveTextContent("Idle"),
+    );
+    fireEvent.click(screen.getByRole("button", { name: /start/i }));
+    await waitFor(() =>
+      expect(screen.getByTestId("clicker-state")).toHaveTextContent("Running"),
+    );
+    expect(screen.getByRole("button", { name: /start/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /stop/i })).toBeEnabled();
+  });
+
   it("disables the configuration controls while running", async () => {
     mocks.clickerStatus.mockResolvedValue({ state: "running" });
     renderPage();

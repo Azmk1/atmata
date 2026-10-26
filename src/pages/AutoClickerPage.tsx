@@ -17,7 +17,8 @@ export function AutoClickerPage({ settings, onSettingsChange }: Props) {
   const [formError, setFormError] = useState<string | null>(null);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const status = useClickerStatus();
+  const [runCount, setRunCount] = useState(0);
+  const status = useClickerStatus(runCount);
 
   // Pick up settings loaded from disk after first render.
   useEffect(() => {
@@ -44,6 +45,7 @@ export function AutoClickerPage({ settings, onSettingsChange }: Props) {
     setBusy(true);
     try {
       await api.clickerStart(config);
+      setRunCount((n) => n + 1);
     } catch (e) {
       setFormError(errorMessage(e));
     } finally {
