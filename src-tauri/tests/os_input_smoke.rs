@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use uda_lib::clicker::config::{ClickerConfig, MouseButton, PositionMode, RepeatMode};
 use uda_lib::clicker::engine::{run_clicks, RunOutcome};
 use uda_lib::input::enigo_backend::EnigoMouse;
+use uda_lib::input::MouseInput;
 
 fn fixed_at_target(button: MouseButton, count: u64) -> ClickerConfig {
     ClickerConfig {
@@ -42,6 +43,30 @@ fn right_and_middle_buttons_complete() {
         println!("{button:?}: {outcome:?}");
         assert!(matches!(outcome, RunOutcome::Completed(s) if s.successful_clicks == 2));
     }
+}
+
+/// Current-cursor mode must click where the cursor already is and never teleport it.
+/// The configured coordinates point at 5,5, which is outside the test window, so a click
+/// recorded inside the window proves the cursor position was used instead.
+#[test]
+#[ignore]
+fn current_cursor_mode_clicks_at_the_cursor() {
+    let mut input = EnigoMouse::new().expect("enigo init");
+    input
+        .move_to(500, 450)
+        .expect("move the cursor inside the test window");
+    let stop = Arc::new(AtomicBool::new(false));
+    let cfg = ClickerConfig {
+        position_mode: PositionMode::Current,
+        x: 5,
+        y: 5,
+        repeat_count: 1,
+        interval_ms: 100,
+        ..fixed_at_target(MouseButton::Left, 1)
+    };
+    let outcome = run_clicks(&mut input, &cfg, &stop);
+    println!("current-cursor: {outcome:?}");
+    assert!(matches!(outcome, RunOutcome::Completed(s) if s.successful_clicks == 1));
 }
 
 #[test]

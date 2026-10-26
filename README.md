@@ -2,17 +2,26 @@
 
 A free, open-source, lightweight desktop automation utility for Windows, macOS and Linux. Built with Tauri 2 (Rust backend) and React + TypeScript. No Electron, no account, no telemetry, no cloud, no AI features.
 
-## Status: Phase 1
+## Status: Phase 2A
 
-| Area                                                   | State                                                                                                                    |
-| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
-| Dashboard                                              | Working (live clicker status, no fabricated history)                                                                     |
-| Auto Clicker                                           | Working (left/right/middle, interval, fixed count or continuous, start delay, current or fixed position, emergency stop) |
-| Settings                                               | Working (emergency-stop shortcut, reduced motion, saved locally)                                                         |
-| Safety Center                                          | Informational                                                                                                            |
-| Key Presser, Macro Recorder, Workflows, My Automations | Placeholder: "Coming in a future phase"                                                                                  |
+| Area                                      | State                                                                                                                  | Verified on Windows |
+| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- | ------------------- |
+| Dashboard                                 | Working: real status for both tools, active indicator, emergency-stop control, no fabricated history                   | Desktop-tested      |
+| Auto Clicker                              | Working: left/right/middle, interval, fixed count or continuous, start delay, current or fixed position, live counters | Desktop-tested      |
+| Key Presser                               | Working: single keys and modifier combinations, interval, hold, start delay, fixed count or continuous, live counters  | Desktop-tested      |
+| Global hotkeys                            | Emergency stop plus toggles for both tools; validated, conflict-checked, persisted                                     | Desktop-tested      |
+| Shared input lease                        | Only one automation may send input at a time; a conflicting start is rejected with an explanation                      | Desktop-tested      |
+| Settings                                  | `schemaVersion` 2 with migration from Phase 1; hotkeys, Key Presser defaults, reduced motion                           | Desktop-tested      |
+| Safety Center                             | Informational                                                                                                          | Desktop-tested      |
+| Macro Recorder, Workflows, My Automations | Placeholder: "Coming in a future phase"                                                                                | —                   |
 
-See [ROADMAP.md](ROADMAP.md) for what comes next, [ARCHITECTURE.md](ARCHITECTURE.md) for the code layout, and [PLATFORM_SUPPORT.md](PLATFORM_SUPPORT.md) for per-OS behaviour.
+Terminology used in this repository:
+
+- **Unit-tested** — covered by `cargo test` or `npm test` with a fake input device.
+- **Desktop-tested** — exercised against the real desktop application with real OS input, on Windows 11.
+- **Unverified** — implemented but not exercised on hardware.
+
+See [ROADMAP.md](ROADMAP.md) for what comes next, [ARCHITECTURE.md](ARCHITECTURE.md) for the code layout, [PLATFORM_SUPPORT.md](PLATFORM_SUPPORT.md) for per-OS behaviour, and [SECURITY.md](SECURITY.md) for what the app does and does not touch.
 
 ## Development setup
 
@@ -41,17 +50,46 @@ npm run build        # production frontend build
 cd src-tauri && cargo test && cargo clippy --all-targets -- -D warnings
 ```
 
+Real-OS tests and the desktop acceptance harness live in [`.uda-test/`](.uda-test/README.md).
+
 ## Using the Auto Clicker
 
 1. Open **Auto Clicker** and choose the button, interval and repeat mode.
-2. Press **Start**. Clicks go to whatever window has focus.
+2. Press **Start**. Clicks go to whatever window has focus (or to fixed coordinates).
 3. Press **Stop**, or the emergency-stop shortcut (default `Ctrl+Alt+Shift+Pause`, changeable in Settings), to halt immediately.
 
-Intervals below 10 ms are rejected. Settings are stored in the app config folder as `settings.json`.
+## Using the Key Presser
+
+1. Open **Key Presser** and type a key or combination: `E`, `Space`, `F5`, `Ctrl+S`, `Ctrl+Shift+H`.
+2. Set interval, hold duration, optional start delay and a fixed count or continuous mode.
+3. Press **Start** with the target window focused, or use the toggle hotkey (default `Ctrl+Alt+F2`).
+4. Press **Stop** or the emergency-stop shortcut. Every key the run pressed is released in reverse order, including on cancellation and on app exit.
+
+Modifier combinations press modifiers first, then the main key, and release in reverse order. A normal press is always followed by a release, so a tap never turns into a held key.
+
+## Hotkeys
+
+| Action              | Default                |
+| ------------------- | ---------------------- |
+| Emergency stop      | `Ctrl+Alt+Shift+Pause` |
+| Toggle Auto Clicker | `Ctrl+Alt+F1`          |
+| Toggle Key Presser  | `Ctrl+Alt+F2`          |
+
+All three are editable in Settings. They are validated before registration (grammar, duplicates, OS rejection), and a rejected change leaves the previous working set in place, so the emergency stop is never silently lost.
+
+## Counter semantics
+
+**Successful** counts actions whose full down/up sequence the OS input API accepted. It does **not** confirm that the target application acted on them; verifying delivery per action would need an acknowledgement the app does not have. **Failed** counts actions whose input call returned an error. A press interrupted by Stop during its hold is not counted.
+
+## Coordinate semantics (fixed position)
+
+Fixed coordinates and the current cursor position are **physical screen pixels**, because the app is DPI-aware. On a display scaled above 100% (for example 125%), DPI-unaware tools report smaller numbers for the same point: at 125%, physical `(400,400)` is reported as `(320,320)` by those tools. Use physical coordinates when typing values.
 
 ## Limitations
 
 - Input is sent to the focused window only. Background-window input is not implemented.
+- Holding a key and pressing Stop releases it promptly, but an OS input call already in flight cannot be interrupted; there is no hard real-time guarantee on Windows.
+- A forced kill (Task Manager "End task", `taskkill /F`) or a crash cannot release keys the app still holds. Use Stop, the emergency-stop hotkey, or close the window normally.
 - Wayland (Linux) is not supported for input; see PLATFORM_SUPPORT.md.
 - This tool does not avoid detection and does not protect against bans. Automating input in games or online services may violate their rules.
 

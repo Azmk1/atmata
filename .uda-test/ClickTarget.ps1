@@ -3,6 +3,9 @@ param(
   [int]$X = 100,
   [int]$Y = 100
 )
+. "$PSScriptRoot\Dpi.ps1"
+Enable-DpiAwareness
+
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 

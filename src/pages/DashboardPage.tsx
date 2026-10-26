@@ -6,8 +6,13 @@ import {
   ArrowRight,
 } from "lucide-react";
 import type { PageId } from "../App";
-import { useClickerStatus } from "../hooks/useClickerStatus";
+import {
+  useClickerStatus,
+  useKeyPresserStatus,
+  isActive,
+} from "../hooks/useClickerStatus";
 import { statusLabel } from "../lib/status";
+import { api } from "../lib/api";
 
 interface Props {
   onOpen: (page: PageId) => void;
@@ -15,6 +20,13 @@ interface Props {
 
 export function DashboardPage({ onOpen }: Props) {
   const status = useClickerStatus();
+  const keyStatus = useKeyPresserStatus();
+  const anyActive = isActive(status) || isActive(keyStatus);
+
+  const stopAll = () => {
+    void api.clickerStop();
+    void api.keyPresserStop();
+  };
 
   return (
     <div className="mx-auto flex max-w-4xl flex-col gap-6">
@@ -32,15 +44,28 @@ export function DashboardPage({ onOpen }: Props) {
             when the app opens.
           </p>
         </div>
-        <span
-          className={`hud-label rounded-full border px-3 py-1 ${
-            status.state === "running"
-              ? "border-success/60 text-success"
-              : "border-arcane/50 text-arcane"
-          }`}
-        >
-          {status.state === "running" ? "● Active" : "● Ready"}
-        </span>
+        <div className="flex items-center gap-3">
+          <span
+            className={`hud-label rounded-full border px-3 py-1 ${
+              anyActive
+                ? "border-success/60 text-success"
+                : "border-arcane/50 text-arcane"
+            }`}
+            data-testid="dashboard-active"
+          >
+            {anyActive ? "● Active" : "● Ready"}
+          </span>
+          {anyActive && (
+            <button
+              type="button"
+              onClick={stopAll}
+              data-testid="dashboard-emergency-stop"
+              className="focus-ring rounded-lg border border-danger/60 px-3 py-1 text-sm font-medium text-danger hover:bg-danger/10"
+            >
+              Stop all
+            </button>
+          )}
+        </div>
       </header>
       <section className="system-panel grid gap-4 p-5 md:grid-cols-[1fr_auto] md:items-center">
         {" "}
@@ -80,8 +105,9 @@ export function DashboardPage({ onOpen }: Props) {
         <FeatureCard
           icon={Keyboard}
           title="Key Presser"
-          body="Repeat key presses."
-          available={false}
+          body={`Repeat key presses. Status: ${statusLabel(keyStatus)}.`}
+          available
+          onOpen={() => onOpen("keyPresser")}
         />
         <FeatureCard
           icon={Circle}

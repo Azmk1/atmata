@@ -1,31 +1,41 @@
 # Platform support
 
-Status legend: **Tested** = run on real hardware by the maintainer; **Compiles** = built in CI or locally but not exercised; **Unverified** = not built or run.
+Status legend: **Tested** = exercised on real hardware with real OS input; **Compiles** = built locally or in CI but not exercised; **Unverified** = not built or run.
 
-| Capability                             | Windows 10/11                            | macOS      | Linux X11  | Linux Wayland                                              |
-| -------------------------------------- | ---------------------------------------- | ---------- | ---------- | ---------------------------------------------------------- |
-| App builds (`cargo test`, `tauri dev`) | Tested (dev machine)                     | Unverified | Unverified | Unverified                                                 |
-| Mouse click via enigo                  | Unverified end-to-end                    | Unverified | Unverified | Not supported                                              |
-| Emergency-stop shortcut registration   | Tested (Ctrl+Alt+Shift+Pause registered) | Unverified | Unverified | Not supported (global shortcuts are compositor-controlled) |
-| Settings persistence                   | Unit-tested (file I/O)                   | Unverified | Unverified | Unverified                                                 |
+| Capability                                      | Windows 10/11                                  | macOS      | Linux X11  | Linux Wayland                                              |
+| ----------------------------------------------- | ---------------------------------------------- | ---------- | ---------- | ---------------------------------------------------------- |
+| App builds and launches                         | Tested                                         | Unverified | Unverified | Unverified                                                 |
+| Mouse click (left/right/middle, fixed + cursor) | Tested (real clicks recorded by a test window) | Unverified | Unverified | Not supported                                              |
+| Keyboard press (key and modifier combinations)  | Tested (real key events recorded)              | Unverified | Unverified | Not supported                                              |
+| Key release on stop / emergency stop / app exit | Tested (OS key state checked afterwards)       | Unverified | Unverified | Not supported                                              |
+| Global hotkeys (emergency stop + toggles)       | Tested (while another window had focus)        | Unverified | Unverified | Not supported (global shortcuts are compositor-controlled) |
+| Settings persistence and migration              | Tested (survives restart; file round-trip)     | Unverified | Unverified | Unverified                                                 |
 
 ## Windows
 
-- Input uses `SendInput` through enigo. Input goes to the foreground window and is subject to UIPI: clicks cannot reach elevated (administrator) windows from a normal-privilege process.
-- `Ctrl+Shift+Escape` is reserved by Windows (Task Manager) and cannot be registered; the default is `Ctrl+Alt+Shift+Pause`.
-- Other programs may own shortcuts such as `Ctrl+Alt+F12` (Intel graphics). Registration failures are reported in Settings and the console.
+- Input uses `SendInput` through enigo. Input goes to the foreground window and is subject to UIPI: input cannot reach elevated (administrator) windows from a normal-privilege process.
+- **Physical coordinates.** The app is a DPI-aware process, so `x`/`y` in fixed-position mode are **physical** screen pixels. At 125% scaling a physical point of `(400,400)` is reported as `(320,320)` by DPI-unaware tools. Verified on a 1920×1080 display at 125%: the app's `(400,400)` click landed exactly at the physical point, while DPI-unaware helpers needed the physical value to agree.
+- Hotkeys use `RegisterHotKey` semantics through `tauri-plugin-global-shortcut`. Reserved combinations cannot be registered: `Alt+Tab`, `Ctrl+Alt+Delete` and `Ctrl+Shift+Escape` are handled by Windows, and other software may own combinations such as `Ctrl+Alt+F12` (Intel graphics). A rejected registration is reported in Settings and the previous set stays active.
+- A forced kill (`taskkill /F`, Task Manager "End task") or a crash cannot release keys the app is holding. Normal window close, Stop and the emergency-stop hotkey all release them (verified).
+- Timer granularity for sleeps is about 1–15 ms; interval and hold accuracy measured within a few milliseconds of the configured value.
 
 ## macOS
 
-- Sending mouse events requires **Accessibility** permission. Without it, clicks are silently ignored by macOS. Grant it under System Settings → Privacy & Security → Accessibility for the app, then restart it.
-- Not yet verified on macOS hardware. Code is shared Rust; this does not imply tested.
+- Sending mouse and keyboard events requires **Accessibility** permission. Without it, events are silently ignored by macOS. Grant it under System Settings → Privacy & Security → Accessibility for the app, then restart it.
+- Global shortcuts on macOS may require the same permission and may be intercepted by system shortcuts.
+- Not verified on macOS hardware. Code is shared Rust; this does not imply tested.
 
 ## Linux
 
-- **X11:** enigo uses XTest. Expected to work for mouse input; global shortcuts depend on the desktop environment.
-- **Wayland:** there is no general, permission-free way for an unprivileged app to inject pointer input or grab global shortcuts. This phase does not attempt workarounds (uinput, compositor-specific tricks). Use an X11 session, or XWayland-compatible apps are not supported as a target.
+- **X11:** enigo uses XTest for both pointer and keyboard input. Global shortcuts depend on the desktop environment and window manager (X grabs are global, but the desktop may already own a combination).
+- **Wayland:** there is no general, permission-free way for an unprivileged app to inject input or grab global shortcuts. This phase does not attempt workarounds (uinput, compositor-specific portals). Use an X11 session; XWayland clients are not a supported target.
+- Coordinate scaling on X11 is unverified: HiDPI scaling may make physical and logical coordinates differ, and the app has no coordinate picker yet.
 - Tauri on Linux needs WebKitGTK 4.1.
+
+## Keyboard layout
+
+The Key Presser maps `A`–`Z`, `0`–`9` and named keys to virtual keys, then the OS applies the active layout. A combination such as `Ctrl+Shift+E` therefore presses the physical key that produces `E` in the current layout; it is not layout-independent. AltGr-produced characters are not supported.
 
 ## What "tested" means here
 
-Shared Rust and TypeScript code compiles everywhere it is built, but that does not mean a platform is tested. Only the rows marked Tested above were exercised on hardware.
+Shared Rust and TypeScript code compiles everywhere it is built, but that does not mean a platform is tested. Only the Windows rows marked Tested were exercised on hardware; see [.uda-test/README.md](.uda-test/README.md) for the observations.

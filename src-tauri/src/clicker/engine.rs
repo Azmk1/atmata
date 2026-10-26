@@ -15,7 +15,13 @@ const STOP_POLL: Duration = Duration::from_millis(10);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunStats {
+    /// Clicks (or key presses) whose full down+up sequence the OS input API accepted.
+    /// This is not proof that the target application acted on them: verifying delivery
+    /// per action would need a target-side acknowledgement the app does not have.
+    /// A press interrupted by Stop during its hold is not counted, because the engine
+    /// reports it as a stopped press before the press completes.
     pub successful_clicks: u64,
+    /// Actions whose input call returned an error.
     pub failed_clicks: u64,
 }
 

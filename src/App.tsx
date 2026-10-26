@@ -15,6 +15,7 @@ import { AutoClickerPage } from "./pages/AutoClickerPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { SafetyPage } from "./pages/SafetyPage";
 import { ComingSoonPage } from "./pages/ComingSoonPage";
+import { KeyPresserPage } from "./pages/KeyPresserPage";
 import { useAppSettings } from "./hooks/useAppSettings";
 
 export type PageId =
@@ -39,7 +40,6 @@ const NAV: NavItem<PageId>[] = [
 ];
 
 const COMING_SOON: Partial<Record<PageId, string>> = {
-  keyPresser: "Key Presser",
   macroRecorder: "Macro Recorder",
   workflows: "Workflows",
   automations: "My Automations",
@@ -57,6 +57,8 @@ export default function App() {
     if (page === "dashboard") return <DashboardPage onOpen={setPage} />;
     if (page === "autoClicker")
       return <AutoClickerPage settings={settings} onSettingsChange={update} />;
+    if (page === "keyPresser")
+      return <KeyPresserPage settings={settings} onSettingsChange={update} />;
     if (page === "settings")
       return (
         <SettingsPage

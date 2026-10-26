@@ -21,16 +21,29 @@ export function SettingsPage({ settings, onChange, loaded, loadError }: Props) {
     setShortcut(settings.emergencyStopShortcut);
   }
 
-  const saveShortcut = async () => {
-    const value = shortcut.trim();
-    if (!value) {
-      setError("Enter a shortcut such as Ctrl+Alt+Shift+Pause.");
+  const [toggleA, setToggleA] = useState(settings.toggleAutoClickerShortcut);
+  const [toggleK, setToggleK] = useState(settings.toggleKeyPresserShortcut);
+
+  const saveShortcuts = async () => {
+    const next = {
+      emergencyStopShortcut: shortcut.trim(),
+      toggleAutoClickerShortcut: toggleA.trim(),
+      toggleKeyPresserShortcut: toggleK.trim(),
+    };
+    if (Object.values(next).some((v) => v === "")) {
+      setError("Each hotkey needs a value, such as Ctrl+Alt+F1.");
       return;
     }
-    const err = await onChange({ ...settings, emergencyStopShortcut: value });
+    // Backend registers all three together and rejects duplicates or OS conflicts.
+    const err = await onChange({ ...settings, ...next });
     setError(err);
-    setNotice(err ? null : "Emergency stop shortcut saved.");
+    setNotice(err ? null : "Hotkeys saved.");
   };
+
+  const hotkeysDirty =
+    shortcut.trim() !== settings.emergencyStopShortcut ||
+    toggleA.trim() !== settings.toggleAutoClickerShortcut ||
+    toggleK.trim() !== settings.toggleKeyPresserShortcut;
 
   const toggleReducedMotion = async (checked: boolean) => {
     setNotice(null);
@@ -43,8 +56,11 @@ export function SettingsPage({ settings, onChange, loaded, loadError }: Props) {
     const err = await onChange({
       ...DEFAULT_SETTINGS,
       clicker: settings.clicker,
+      keyPresser: settings.keyPresser,
     });
     setShortcut(DEFAULT_SETTINGS.emergencyStopShortcut);
+    setToggleA(DEFAULT_SETTINGS.toggleAutoClickerShortcut);
+    setToggleK(DEFAULT_SETTINGS.toggleKeyPresserShortcut);
     setError(err);
     if (!err) setNotice("Defaults restored.");
   };
@@ -71,32 +87,47 @@ export function SettingsPage({ settings, onChange, loaded, loadError }: Props) {
         aria-labelledby="shortcut-heading"
       >
         <h3 id="shortcut-heading" className="font-semibold">
-          Emergency stop shortcut
+          Global hotkeys
         </h3>
         <p className="text-sm text-muted">
-          Pressed anywhere on the system, this stops any running automation.Use
-          the form Modifier+Modifier+Key, for example Ctrl+Alt+Shift+Pause.
+          These work anywhere on the system. Use Modifier+Key, for example
+          Ctrl+Alt+Shift+Pause. Each hotkey must be different.
         </p>
-        <div className="flex flex-wrap items-center gap-3">
-          <input
-            aria-label="Emergency stop shortcut"
-            value={shortcut}
-            onChange={(e) => {
-              setShortcut(e.target.value);
-              setNotice(null);
-            }}
-            disabled={!loaded}
-            className="focus-ring w-64 rounded-md border border-primary/30 bg-bg px-3 py-2 text-sm"
-          />
+        <HotkeyField
+          label="Emergency stop (stops all automation)"
+          value={shortcut}
+          disabled={!loaded}
+          onChange={(v) => {
+            setShortcut(v);
+            setNotice(null);
+          }}
+        />
+        <HotkeyField
+          label="Toggle Auto Clicker"
+          value={toggleA}
+          disabled={!loaded}
+          onChange={(v) => {
+            setToggleA(v);
+            setNotice(null);
+          }}
+        />
+        <HotkeyField
+          label="Toggle Key Presser"
+          value={toggleK}
+          disabled={!loaded}
+          onChange={(v) => {
+            setToggleK(v);
+            setNotice(null);
+          }}
+        />
+        <div>
           <button
             type="button"
-            onClick={saveShortcut}
-            disabled={
-              !loaded || shortcut.trim() === settings.emergencyStopShortcut
-            }
+            onClick={saveShortcuts}
+            disabled={!loaded || !hotkeysDirty}
             className="focus-ring rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-bg hover:bg-primary/85 disabled:cursor-not-allowed disabled:opacity-40"
           >
-            Save shortcut
+            Save hotkeys
           </button>
         </div>
         {error && (
@@ -140,5 +171,30 @@ export function SettingsPage({ settings, onChange, loaded, loadError }: Props) {
         {notice && <span className="text-sm text-success">{notice}</span>}
       </div>
     </div>
+  );
+}
+
+function HotkeyField({
+  label,
+  value,
+  disabled,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  disabled: boolean;
+  onChange: (v: string) => void;
+}) {
+  return (
+    <label className="flex flex-col gap-2 text-sm">
+      <span className="font-medium">{label}</span>
+      <input
+        aria-label={label}
+        value={value}
+        disabled={disabled}
+        onChange={(e) => onChange(e.target.value)}
+        className="focus-ring w-64 rounded-md border border-primary/30 bg-bg px-3 py-2 text-sm"
+      />
+    </label>
   );
 }

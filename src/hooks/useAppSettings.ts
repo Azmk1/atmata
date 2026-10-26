@@ -44,9 +44,9 @@ export function useAppSettings() {
         return null;
       } catch (e) {
         setSettings(previous);
-        const message = errorMessage(e);
-        setError(message);
-        return message;
+        // A rejected save is reported by the calling page, which shows the reason next to
+        // the field. It is not a load failure, so `error` (used for load problems) is left alone.
+        return errorMessage(e);
       }
     },
     [],

@@ -1,27 +1,49 @@
 //! Local JSON persistence for user preferences. Nothing is sent anywhere.
 
 use crate::clicker::config::ClickerConfig;
+use crate::keyboard::config::PressConfig;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+/// Current on-disk schema version. Version 1 was the Phase 1 layout (no version field).
+pub const SCHEMA_VERSION: u32 = 2;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AppSettings {
+    pub schema_version: u32,
     pub clicker: ClickerConfig,
+    pub key_presser: PressConfig,
     /// Global shortcut that stops all automation, e.g. "Ctrl+Alt+Shift+Pause".
     pub emergency_stop_shortcut: String,
+    pub toggle_auto_clicker_shortcut: String,
+    pub toggle_key_presser_shortcut: String,
     pub reduced_motion: bool,
 }
 
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
+            schema_version: SCHEMA_VERSION,
             clicker: ClickerConfig::default(),
+            key_presser: PressConfig::default(),
             emergency_stop_shortcut: "Ctrl+Alt+Shift+Pause".to_string(),
+            toggle_auto_clicker_shortcut: "Ctrl+Alt+F1".to_string(),
+            toggle_key_presser_shortcut: "Ctrl+Alt+F2".to_string(),
             reduced_motion: false,
         }
     }
+}
+
+/// Brings older files up to the current schema. Version 1 files have no `schemaVersion`
+/// and no hotkey or key presser fields; serde's defaults fill those in, so only the
+/// version number needs setting.
+pub fn migrate(mut settings: AppSettings) -> AppSettings {
+    if settings.schema_version < SCHEMA_VERSION {
+        settings.schema_version = SCHEMA_VERSION;
+    }
+    settings
 }
 
 /// Loads settings from `path`. Missing or unreadable files yield defaults; a corrupt
@@ -30,6 +52,7 @@ pub fn load(path: &Path) -> AppSettings {
     fs::read_to_string(path)
         .ok()
         .and_then(|text| serde_json::from_str::<AppSettings>(&text).ok())
+        .map(migrate)
         .unwrap_or_default()
 }
 

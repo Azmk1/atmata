@@ -1,0 +1,273 @@
+// Desktop acceptance driver for the running Tauri app.
+//
+// The app is launched with WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222
+// so its webview can be driven over the devtools protocol. This is a test-only launch flag:
+// a normal production launch never opens a debugging port.
+//
+// Why not UIA: WebView2 disables its accessibility tree after the last UIA client detaches,
+// and it does not come back without restarting the app. That makes UIA unusable for a long
+// acceptance run. This driver is also the check that the data-testid identifiers are
+// addressable from an automated desktop client.
+//
+// Usage: node cdp.mjs <command> [args...]
+//   eval <expression>              evaluate JS in the page, print the JSON result
+//   click <testid>                 click the element with that data-testid
+//   set <testid> <value>           set a React-controlled input or select
+//   text <testid>                  print the element's text content
+//   nav <label>                    click the sidebar entry with that label
+//   state                          print state, counters and any error text
+//   wait <testid> <text> [ms]      wait until the element's text equals <text>
+
+const ENDPOINT = "http://127.0.0.1:9222";
+const APP_TITLE = "Universal Desktop Automation";
+
+const REQUEST_TIMEOUT_MS = 5000;
+
+async function connect() {
+  const res = await fetch(`${ENDPOINT}/json`, {
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
+  const targets = await res.json();
+  const page = targets.find(
+    (t) => t.type === "page" && (t.title || "").includes(APP_TITLE),
+  );
+  if (!page) {
+    throw new Error(
+      `no page target titled "${APP_TITLE}" (found: ${targets.map((t) => t.title).join(", ")})`,
+    );
+  }
+  const ws = new WebSocket(page.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => {
+    ws.onopen = resolve;
+    ws.onerror = () => reject(new Error("devtools websocket failed"));
+  });
+  let nextId = 0;
+  const pending = new Map();
+  ws.onmessage = (event) => {
+    const msg = JSON.parse(event.data);
+    if (msg.id && pending.has(msg.id)) {
+      pending.get(msg.id)(msg);
+      pending.delete(msg.id);
+    }
+  };
+  const send = (method, params, timeoutMs = REQUEST_TIMEOUT_MS) => {
+    const id = ++nextId;
+    ws.send(JSON.stringify({ id, method, params }));
+    // Every request is bounded, so a wedged webview can never hang the suite.
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        pending.delete(id);
+        reject(new Error(`${method} timed out after ${timeoutMs} ms`));
+      }, timeoutMs);
+      pending.set(id, (msg) => {
+        clearTimeout(timer);
+        resolve(msg);
+      });
+    });
+  };
+  const evaluate = async (expression, timeoutMs) => {
+    const reply = await send(
+      "Runtime.evaluate",
+      { expression, returnByValue: true, awaitPromise: true },
+      timeoutMs,
+    );
+    if (reply.result?.exceptionDetails) {
+      throw new Error(
+        reply.result.exceptionDetails.exception?.description ??
+          JSON.stringify(reply.result.exceptionDetails),
+      );
+    }
+    return reply.result?.result?.value;
+  };
+  return { evaluate, close: () => ws.close() };
+}
+
+const q = (id) => `document.querySelector('[data-testid="${id}"]')`;
+
+const COMMANDS = {
+  eval: async (cdp, [expression]) => cdp.evaluate(expression),
+
+  click: async (cdp, [id]) =>
+    cdp.evaluate(`(() => {
+      const el = ${q(id)};
+      if (!el) throw new Error("no element with data-testid '${id}'");
+      if (el.disabled) throw new Error("element '${id}' is disabled");
+      el.click();
+      return "clicked ${id}";
+    })()`),
+
+  set: async (cdp, [id, value]) =>
+    cdp.evaluate(`(() => {
+      const el = ${q(id)};
+      if (!el) throw new Error("no element with data-testid '${id}'");
+      const proto = el instanceof HTMLSelectElement
+        ? HTMLSelectElement.prototype
+        : HTMLInputElement.prototype;
+      Object.getOwnPropertyDescriptor(proto, "value").set.call(el, ${JSON.stringify(value)});
+      el.dispatchEvent(new Event(
+        el instanceof HTMLSelectElement ? "change" : "input",
+        { bubbles: true },
+      ));
+      return "set ${id} = " + el.value;
+    })()`),
+
+  // Same as click, but for a button addressed by its visible text (settings page).
+  clickText: async (cdp, [text]) =>
+    cdp.evaluate(`(() => {
+      const el = [...document.querySelectorAll("button")]
+        .find((b) => (b.textContent || "").trim() === ${JSON.stringify(text)});
+      if (!el) throw new Error("no button labelled ${text}");
+      if (el.disabled) throw new Error("button '${text}' is disabled");
+      el.click();
+      return "clicked ${text}";
+    })()`),
+
+  // Sets a field addressed by its accessible name (aria-label), for the settings page.
+  setLabel: async (cdp, [label, value]) =>
+    cdp.evaluate(`(() => {
+      const el = document.querySelector('[aria-label="' + ${JSON.stringify(label)} + '"]');
+      if (!el) throw new Error("no field labelled ${label}");
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")
+        .set.call(el, ${JSON.stringify(value)});
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+      return "set ${label} = " + el.value;
+    })()`),
+
+  // Reads a field addressed by its accessible name.
+  getLabel: async (cdp, [label]) =>
+    cdp.evaluate(`(() => {
+      const el = document.querySelector('[aria-label="' + ${JSON.stringify(label)} + '"]');
+      return el ? el.value : null;
+    })()`),
+
+  text: async (cdp, [id]) =>
+    cdp.evaluate(`(() => {
+      const el = ${q(id)};
+      if (!el) throw new Error("no element with data-testid '${id}'");
+      return (el.textContent || "").trim();
+    })()`),
+
+  nav: async (cdp, [label]) => {
+    const before = await cdp.evaluate('document.querySelector("h2")?.textContent ?? ""');
+    const already = await cdp.evaluate(`(() => {
+      const buttons = [...document.querySelectorAll("button")];
+      const el = buttons.find((b) => (b.textContent || "").trim() === ${JSON.stringify(label)});
+      if (!el) throw new Error("no nav button labelled ${label}");
+      if (el.getAttribute("aria-current") === "page") return true;
+      el.click();
+      return false;
+    })()`);
+    if (already) return `already on ${label}`;
+    // React commits asynchronously, so wait for the page heading to change.
+    const deadline = Date.now() + 5000;
+    for (;;) {
+      const now = await cdp.evaluate('document.querySelector("h2")?.textContent ?? ""');
+      if (now && now !== before) return `navigated to ${label} (${now})`;
+      if (Date.now() > deadline) {
+        throw new Error(`page did not change after clicking "${label}"`);
+      }
+      await new Promise((r) => setTimeout(r, 150));
+    }
+  },
+
+  state: async (cdp) =>
+    cdp.evaluate(`(() => {
+      const read = (id) => {
+        const el = document.querySelector('[data-testid="' + id + '"]');
+        return el ? (el.textContent || "").trim() : null;
+      };
+      const pick = (selector) => {
+        const el = document.querySelector(selector);
+        return el ? (el.textContent || "").trim() : null;
+      };
+      const start = document.querySelector('[data-testid="keypresser-start"], [data-testid="clicker-start"]');
+      return {
+        state: read("keypresser-state") ?? read("clicker-state"),
+        successful: read("keypresser-successful") ?? read("clicker-successful"),
+        failed: read("keypresser-failed") ?? read("clicker-failed"),
+        alert: pick('[role="alert"]'),
+        note: pick('[role="note"]'),
+        startDisabled: start ? start.disabled : null,
+        active: read("dashboard-active"),
+      };
+    })()`),
+
+  // Repeats Start/Stop through the real UI controls. Runs inside the page, so 100 cycles
+  // do not pay the cost of 200 driver round-trips.
+  soak: async (cdp, [cycles, gap]) => {
+    const count = Number(cycles ?? 100);
+    const pause = Number(gap ?? 80);
+    return cdp.evaluate(
+      `(async () => {
+        const start = document.querySelector('[data-testid="clicker-start"]');
+        const stop = document.querySelector('[data-testid="clicker-stop"]');
+        if (!start || !stop) throw new Error("Auto Clicker controls are not mounted");
+        const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+        let starts = 0;
+        let stops = 0;
+        for (let i = 0; i < ${count}; i++) {
+          if (!start.disabled) { start.click(); starts++; }
+          await sleep(${pause});
+          if (!stop.disabled) { stop.click(); stops++; }
+          await sleep(${pause});
+        }
+        return { cycles: ${count}, starts, stops };
+      })()`,
+      180000,
+    );
+  },
+
+  // Waits for the webview to finish mounting the app after a launch or reload.
+  ready: async (cdp, [timeout]) => {
+    const deadline = Date.now() + Number(timeout ?? 15000);
+    for (;;) {
+      const count = await cdp
+        .evaluate("document.querySelectorAll('[data-testid]').length")
+        .catch(() => 0);
+      if (count > 0) return `ready (${count} testids)`;
+      if (Date.now() > deadline) throw new Error("app did not mount in time");
+      await new Promise((r) => setTimeout(r, 200));
+    }
+  },
+
+  wait: async (cdp, [id, expected, timeout]) => {
+    const deadline = Date.now() + Number(timeout ?? 10000);
+    for (;;) {
+      const value = await cdp.evaluate(`(() => {
+        const el = ${q(id)};
+        return el ? (el.textContent || "").trim() : null;
+      })()`);
+      if (value === expected) return `${id} = ${value}`;
+      if (Date.now() > deadline) {
+        throw new Error(`timed out waiting for ${id} = "${expected}", last value "${value}"`);
+      }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  },
+};
+
+const [command, ...args] = process.argv.slice(2);
+const run = COMMANDS[command];
+if (!run) {
+  console.error(`unknown command "${command}"`);
+  process.exit(2);
+}
+
+let cdp;
+try {
+  cdp = await connect();
+  const result = await run(cdp, args);
+  console.log(typeof result === "string" ? result : JSON.stringify(result));
+} catch (error) {
+  console.error(`ERROR: ${error.message}`);
+  process.exitCode = 1;
+} finally {
+  // Close the debugger socket explicitly and exit, so WebView2's devtools endpoint
+  // never keeps a half-open client that would make later runs hang.
+  try {
+    cdp?.close();
+  } catch {
+    /* already gone */
+  }
+  setTimeout(() => process.exit(process.exitCode ?? 0), 50);
+}

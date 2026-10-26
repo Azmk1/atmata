@@ -1,2 +1,6 @@
 clicks.log
-target.out
+keys.log
+keytarget.ready.json
+tauri-dev.log
+*.out
+*.err

@@ -3,11 +3,13 @@
 
 use super::config::ClickerConfig;
 use super::engine::{run_clicks, RunOutcome, RunStats};
+use crate::input::lease::{InputLease, Owner};
 use crate::input::MouseInput;
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 use thiserror::Error;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -25,6 +27,8 @@ pub enum ClickerStatus {
 pub enum ControllerError {
     #[error("The auto clicker is already running.")]
     AlreadyRunning,
+    #[error("{0}")]
+    LeaseConflict(String),
 }
 
 /// Creates a mouse device on demand. Lets tests inject a fake without touching the OS.
@@ -37,14 +41,16 @@ struct ActiveRun {
 
 pub struct ClickerController {
     factory: InputFactory,
+    lease: InputLease,
     state: Arc<Mutex<ClickerStatus>>,
     active: Mutex<Option<ActiveRun>>,
 }
 
 impl ClickerController {
-    pub fn new(factory: InputFactory) -> Self {
+    pub fn new(factory: InputFactory, lease: InputLease) -> Self {
         Self {
             factory,
+            lease,
             state: Arc::new(Mutex::new(ClickerStatus::Idle)),
             active: Mutex::new(None),
         }
@@ -75,6 +81,12 @@ impl ClickerController {
             return Ok(());
         }
 
+        // Another automation may be sending input; reject instead of interleaving.
+        let guard = self
+            .lease
+            .acquire(Owner::AutoClicker)
+            .map_err(|e| ControllerError::LeaseConflict(e.to_string()))?;
+
         *self.state.lock().expect("status lock poisoned") = ClickerStatus::Running;
 
         let stop = Arc::new(AtomicBool::new(false));
@@ -85,6 +97,8 @@ impl ClickerController {
         let handle = thread::Builder::new()
             .name("auto-clicker".into())
             .spawn(move || {
+                // Holding the guard here releases the lease however the run ends.
+                let _guard = guard;
                 let outcome = match factory_result {
                     Ok(mut input) => run_clicks(input.as_mut(), &config, &stop_for_thread),
                     Err(message) => RunOutcome::Failed {
@@ -117,12 +131,36 @@ impl ClickerController {
             }
         }
     }
+
+    /// Stops the run and waits, bounded, for the worker to finish.
+    ///
+    /// Used when the application exits: a worker releases any pressed button as part of
+    /// stopping, and the process must not disappear while a synthetic press is still held.
+    /// Returns true when the worker finished inside the timeout.
+    pub fn shutdown(&self, timeout: Duration) -> bool {
+        let run = match self.active.lock() {
+            Ok(mut active) => active.take(),
+            Err(poisoned) => poisoned.into_inner().take(),
+        };
+        let Some(run) = run else { return true };
+        run.stop.store(true, Ordering::Relaxed);
+        let deadline = Instant::now() + timeout;
+        while !run.handle.is_finished() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(5));
+        }
+        let finished = run.handle.is_finished();
+        if finished {
+            let _ = run.handle.join();
+        }
+        finished
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::clicker::config::{MouseButton, RepeatMode};
+    use crate::input::lease::InputLease;
     use crate::input::InputError;
     use std::time::{Duration, Instant};
 
@@ -157,13 +195,13 @@ mod tests {
 
     #[test]
     fn starts_idle() {
-        let c = ClickerController::new(null_factory());
+        let c = ClickerController::new(null_factory(), InputLease::new());
         assert_eq!(c.status(), ClickerStatus::Idle);
     }
 
     #[test]
     fn finite_run_reaches_finished() {
-        let c = ClickerController::new(null_factory());
+        let c = ClickerController::new(null_factory(), InputLease::new());
         let cfg = ClickerConfig {
             interval_ms: 10,
             repeat_count: 3,
@@ -184,7 +222,7 @@ mod tests {
 
     #[test]
     fn second_start_while_running_is_rejected() {
-        let c = ClickerController::new(null_factory());
+        let c = ClickerController::new(null_factory(), InputLease::new());
         let cfg = ClickerConfig {
             repeat_mode: RepeatMode::Continuous,
             ..Default::default()
@@ -197,7 +235,7 @@ mod tests {
 
     #[test]
     fn stop_cancels_continuous_run() {
-        let c = ClickerController::new(null_factory());
+        let c = ClickerController::new(null_factory(), InputLease::new());
         let cfg = ClickerConfig {
             repeat_mode: RepeatMode::Continuous,
             interval_ms: 10,
@@ -212,14 +250,14 @@ mod tests {
 
     #[test]
     fn stop_while_idle_is_noop() {
-        let c = ClickerController::new(null_factory());
+        let c = ClickerController::new(null_factory(), InputLease::new());
         c.stop();
         assert_eq!(c.status(), ClickerStatus::Idle);
     }
 
     #[test]
     fn repeated_start_stop_cycles_are_safe() {
-        let c = ClickerController::new(null_factory());
+        let c = ClickerController::new(null_factory(), InputLease::new());
         for _ in 0..5 {
             let cfg = ClickerConfig {
                 repeat_mode: RepeatMode::Continuous,
@@ -236,7 +274,7 @@ mod tests {
 
     #[test]
     fn invalid_config_sets_error_state() {
-        let c = ClickerController::new(null_factory());
+        let c = ClickerController::new(null_factory(), InputLease::new());
         c.start(ClickerConfig {
             interval_ms: 1,
             ..Default::default()
@@ -245,10 +283,34 @@ mod tests {
         assert!(matches!(c.status(), ClickerStatus::Error { .. }));
     }
 
+    /// The application-exit path must wait for the worker, so a pressed button is released.
+    #[test]
+    fn shutdown_stops_the_run_and_releases_the_lease() {
+        let lease = InputLease::new();
+        let c = ClickerController::new(null_factory(), lease.clone());
+        c.start(ClickerConfig {
+            repeat_mode: RepeatMode::Continuous,
+            interval_ms: 10,
+            ..Default::default()
+        })
+        .unwrap();
+        thread::sleep(Duration::from_millis(30));
+        assert!(c.shutdown(Duration::from_millis(1_000)));
+        assert!(matches!(c.status(), ClickerStatus::Stopped { .. }));
+        assert_eq!(lease.current(), None);
+    }
+
+    #[test]
+    fn shutdown_while_idle_is_a_no_op() {
+        let c = ClickerController::new(null_factory(), InputLease::new());
+        assert!(c.shutdown(Duration::from_millis(50)));
+        assert_eq!(c.status(), ClickerStatus::Idle);
+    }
+
     #[test]
     fn input_device_failure_is_reported() {
         let factory: InputFactory = Box::new(|| Err("no display".to_string()));
-        let c = ClickerController::new(factory);
+        let c = ClickerController::new(factory, InputLease::new());
         c.start(ClickerConfig {
             interval_ms: 10,
             repeat_count: 1,

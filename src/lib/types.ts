@@ -26,8 +26,24 @@ export type ClickerStatus =
   | { state: "stopped"; stats: RunStats }
   | { state: "error"; stats: RunStats; message: string };
 
+export interface PressConfig {
+  combo: string;
+  holdMs: number;
+  intervalMs: number;
+  startDelayMs: number;
+  continuous: boolean;
+  repeatCount: number;
+}
+
 export interface AppSettings {
+  schemaVersion: number;
   clicker: ClickerConfig;
+  keyPresser: PressConfig;
   emergencyStopShortcut: string;
+  toggleAutoClickerShortcut: string;
+  toggleKeyPresserShortcut: string;
   reducedMotion: boolean;
 }
+
+export type HotkeyAction =
+  "emergencyStop" | "toggleAutoClicker" | "toggleKeyPresser";

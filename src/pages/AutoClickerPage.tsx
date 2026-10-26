@@ -127,6 +127,10 @@ export function AutoClickerPage({ settings, onSettingsChange }: Props) {
             <Square size={16} aria-hidden="true" /> Stop
           </button>
         </div>
+        <p className="w-full text-xs text-muted">
+          Successful counts clicks the operating system accepted; it does not
+          confirm the target application reacted.
+        </p>
       </section>
 
       {(formError || message) && (
@@ -150,6 +154,8 @@ export function AutoClickerPage({ settings, onSettingsChange }: Props) {
         <Field label="Mouse button" hint="Which button to click.">
           <select
             value={config.button}
+            aria-label="Mouse button"
+            data-testid="clicker-button"
             disabled={running}
             onChange={(e) => set("button", e.target.value as MouseButton)}
             className="focus-ring w-full rounded-md border border-primary/30 bg-bg px-3 py-2 text-sm"
@@ -165,6 +171,7 @@ export function AutoClickerPage({ settings, onSettingsChange }: Props) {
           hint={`Minimum ${MIN_INTERVAL_MS} ms. Faster values are rejected.`}
         >
           <NumberInput
+            testId="clicker-interval"
             value={config.intervalMs}
             min={MIN_INTERVAL_MS}
             disabled={running}
@@ -186,12 +193,14 @@ export function AutoClickerPage({ settings, onSettingsChange }: Props) {
               }
               className="focus-ring rounded-md border border-primary/30 bg-bg px-3 py-2 text-sm"
               aria-label="Repeat mode"
+              data-testid="clicker-repeat-mode"
             >
               <option value="count">Fixed count</option>
               <option value="continuous">Continuous</option>
             </select>
             {config.repeatMode === "count" && (
               <NumberInput
+                testId="clicker-count"
                 value={config.repeatCount}
                 min={1}
                 disabled={running}
@@ -207,6 +216,7 @@ export function AutoClickerPage({ settings, onSettingsChange }: Props) {
           hint="Wait before the first click, to give you time to focus a window."
         >
           <NumberInput
+            testId="clicker-delay"
             value={config.startDelayMs}
             min={0}
             disabled={running}
@@ -231,6 +241,7 @@ export function AutoClickerPage({ settings, onSettingsChange }: Props) {
               }
               className="focus-ring rounded-md border border-primary/30 bg-bg px-3 py-2 text-sm"
               aria-label="Position mode"
+              data-testid="clicker-position-mode"
             >
               <option value="current">Current cursor</option>
               <option value="fixed">Fixed coordinates</option>
@@ -238,12 +249,14 @@ export function AutoClickerPage({ settings, onSettingsChange }: Props) {
             {config.positionMode === "fixed" && (
               <>
                 <NumberInput
+                  testId="clicker-x"
                   value={config.x}
                   disabled={running}
                   onChange={(v) => set("x", v)}
                   label="X coordinate"
                 />
                 <NumberInput
+                  testId="clicker-y"
                   value={config.y}
                   disabled={running}
                   onChange={(v) => set("y", v)}
@@ -331,17 +344,20 @@ function NumberInput({
   disabled,
   onChange,
   label,
+  testId,
 }: {
   value: number;
   min?: number;
   disabled?: boolean;
   onChange: (v: number) => void;
   label: string;
+  testId: string;
 }) {
   return (
     <input
       type="number"
       aria-label={label}
+      data-testid={testId}
       value={Number.isNaN(value) ? "" : value}
       min={min}
       step={1}

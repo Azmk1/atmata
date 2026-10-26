@@ -3,6 +3,9 @@ param(
   [int]$Y = 250,
   [string]$Button = "left"
 )
+. "$PSScriptRoot\Dpi.ps1"
+Enable-DpiAwareness
+
 Add-Type -TypeDefinition @"
 using System;
 using System.Runtime.InteropServices;
