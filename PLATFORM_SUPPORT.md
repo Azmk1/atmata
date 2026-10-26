@@ -17,7 +17,9 @@ Status legend: **Tested** = exercised on real hardware with real OS input; **Com
 - **Physical coordinates.** The app is a DPI-aware process, so `x`/`y` in fixed-position mode are **physical** screen pixels. At 125% scaling a physical point of `(400,400)` is reported as `(320,320)` by DPI-unaware tools. Verified on a 1920×1080 display at 125%: the app's `(400,400)` click landed exactly at the physical point, while DPI-unaware helpers needed the physical value to agree.
 - Hotkeys use `RegisterHotKey` semantics through `tauri-plugin-global-shortcut`. Reserved combinations cannot be registered: `Alt+Tab`, `Ctrl+Alt+Delete` and `Ctrl+Shift+Escape` are handled by Windows, and other software may own combinations such as `Ctrl+Alt+F12` (Intel graphics). A rejected registration is reported in Settings and the previous set stays active.
 - A forced kill (`taskkill /F`, Task Manager "End task") or a crash cannot release keys the app is holding. Normal window close, Stop and the emergency-stop hotkey all release them (verified).
-- Timer granularity for sleeps is about 1–15 ms; interval and hold accuracy measured within a few milliseconds of the configured value.
+- Timer granularity for sleeps is about 1–15 ms; interval and hold accuracy measured within a few milliseconds of the configured value (holds of a configured 50 ms were recorded as 50–51 ms, and a configured 200 ms hold as 194–195 ms including the target's message-queue delay).
+- The **first** injected action of a process can be late, because Windows initialises the input path on first use: one measured run produced a 248 ms hold where 50 ms was configured, while every later action in that session was within 1 ms. After the app has sent one action, subsequent holds and intervals meet their configured values.
+- Keyboard input is subject to UIPI like mouse input, so keys cannot reach an elevated window from a normal-privilege process.
 
 ## macOS
 

@@ -41,9 +41,7 @@ intended them.
 | `SnapWindow.ps1`   | Saves a PNG of the app window.                                                                                                                                       |
 
 Run the driver as `node cdp.mjs <command> ...` from this directory. Wrap calls with `timeout`
-so a wedged webview can never hang a test run.
-
-## Procedure
+so a wedged webview can never hang a test run.## Procedure
 
 1. Start the app with the devtools port (see above) and wait for `node cdp.mjs ready`.
 2. Start the test window you need at physical `(380,350)`; put test points inside it.
@@ -51,26 +49,73 @@ so a wedged webview can never hang a test run.
 4. Drive the app with `cdp.mjs`, then compare the target's log with the configured values.
 5. Check `KeyState.ps1` after every stop or emergency stop: nothing may be left down.
 
-## Observed results (Windows 11, 1920x1080 at 125%, commit before this run)
+### Rules learned the hard way
+
+- **Never run two test targets over each other.** Both are `TopMost`; an overlapping window
+  silently swallows the input and the log stays empty while the app still reports success. Keep
+  windows disjoint (the click target needs the area around `400,400` and `500,450`, so run the key
+  target at `1050,720`).
+- **The ignored Rust OS tests live in physical pixels.** Their test binary calls
+  `SetProcessDPIAware`, because a DPI-unaware process makes `SendInput` interpret absolute
+  coordinates in virtualised space: on this 125% display a `(400,400)` click landed at physical
+  `(500,500)` before that call. The app is DPI-aware, so its typed coordinates are physical.
+- **Verify the target actually logged the input.** An app-side counter means the OS accepted the
+  event, not that any window received it.
+
+## Observed results, earlier run (Windows 11, 1920x1080 at 125%)
+
+The checks below were observed before the re-run in the next section, which repeats most of them.
+The rows here are the ones it did not repeat.
 
 | Check                                                                 | Observation                                                                                              |
 | --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| Single key `E`, 3 presses, 300 ms interval, 50 ms hold                | 3 DOWN/UP pairs; holds 51/50/52 ms; press period 352/351 ms (hold + interval)                            |
-| Modifiers `Ctrl+Shift+H`, 200 ms hold                                 | Ctrl, Shift, H down; H, Shift, Ctrl up; hold 195 ms; no stuck keys                                       |
 | Start delay 2000 ms                                                   | First key-down 2170 ms after the Start click                                                             |
-| Continuous mode + Stop                                                | Running, then Stopped after the click; events stop; last event is a key-up                               |
 | Emergency stop during a 3000 ms hold, other window focused            | Held keys released at 1.93 s (Stop), reverse order, OS key state clear                                   |
-| Emergency stop via hotkey while app unfocused                         | Stops both automations; hotkey keys themselves reach the target window                                   |
-| Close app during a hold                                               | _Defect found:_ Ctrl/Shift/K stayed down. Fixed in this change set; re-tested: released in reverse order |
-| Lease conflict, both directions                                       | Second tool refuses to start and names the holder; first stays healthy; lease reusable after stop        |
-| Dashboard emergency stop                                              | Stops both automations, indicator returns to Ready                                                       |
-| Hotkeys `Ctrl+Alt+F1` / `Ctrl+Alt+F2`                                 | Toggle the tools while another window has focus                                                          |
-| Duplicate hotkey                                                      | Rejected with the duplicate named; nothing persisted; existing hotkeys still work                        |
-| Reserved hotkey (`Ctrl+Alt+Delete`)                                   | Rejected with an OS message; previous emergency stop still works                                         |
-| Changed hotkey (`Ctrl+Alt+F3`)                                        | Registered, persisted and functional                                                                     |
+| Close app during a hold                                               | _Defect found:_ Ctrl/Shift/K stayed down. Fixed in that change set; re-tested: released in reverse order |
 | Settings restart                                                      | AC interval 321 and KP `Shift+J`/456 ms survived a full app restart                                      |
 | 100+ Auto Clicker start/stop cycles                                   | 106 real cycles; thread count 8 before and after; no clicks after the last stop                          |
 | Real-OS click suite (`cargo test --test os_input_smoke -- --ignored`) | 5/5 pass: left, right, middle, current-cursor, delay, continuous stop (9.6 ms latency)                   |
+
+## Re-run after the focus fix (same machine)
+
+Note: the click-target window must not overlap the key target, or the input is swallowed. During
+this run the key target was moved to `1050,720`.
+
+Keyboard acceptance was previously blocked: the WinForms target could not reliably become
+foreground. `Activate.ps1` now verifies `GetForegroundWindow` after each attempt, falls back to a
+click on the target's own centre and then to an ALT tap plus `AttachThreadInput`, and reports
+`ACTIVATED=TRUE/FALSE`. All keyboard cases below ran with `ACTIVATED=TRUE` and the target holding
+the foreground for the whole run.
+
+| Check                                                                      | Observation                                                                                                                                                                                                                    |
+| -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Single key `E`, 3 presses, 300 ms interval, 50 ms hold                     | 3 DOWN/UP pairs, no modifiers; holds 50/51/51 ms; periods 352/352/353/351 ms                                                                                                                                                   |
+| First action of a session                                                  | First hold of the very first run measured 248 ms against a configured 50 ms; every later action was within 1 ms                                                                                                                |
+| Modifiers `Ctrl+Shift+H`, 200 ms hold, count 2                             | Ctrl, Shift, H down 4 ms apart; H, Shift, Ctrl up in reverse; holds 194/195 ms; period 604 ms = hold 200 + interval 400                                                                                                        |
+| Continuous `K`, 3000 ms hold, Stop during the hold                         | State Running (Start disabled, Stop enabled); stop clicked at 17:46:00.693, key-up recorded 17:46:00.829 (136 ms later); last event a key-up; 2 downs / 2 ups; OS key state clear                                              |
+| Emergency stop hotkey during a 2500 ms `Ctrl+Shift+K` hold, target focused | K released 171 ms after its key-down and ~4 ms after the hotkey fired, reverse order (K, Shift, Ctrl); OS key state clear                                                                                                      |
+| Dashboard emergency stop during a hotkey-started run                       | Indicator `Active` → `Ready`; presses stop; Key Presser reports Stopped with 9 completed presses; no keys left down                                                                                                            |
+| 10 Key Presser start/stop cycles                                           | 10 downs / 10 ups; no keys held at the OS level; app thread count 10 before and after                                                                                                                                          |
+| Graceful close (WM_CLOSE) during a 2500 ms `Ctrl+Shift+K` hold             | Mid-hold OS state was Ctrl+Shift+K all DOWN; after close the app exited cleanly and the log ends with K up, Shift up, Ctrl up                                                                                                  |
+| Lease conflict: Auto Clicker running, then Key Presser                     | `the Auto Clicker is already sending input. Stop it before starting the Key Presser.`; clicker kept clicking (59 clicks)                                                                                                       |
+| Lease conflict: Key Presser running, then Auto Clicker                     | `the Key Presser is already sending input. Stop it before starting the Auto Clicker.`; second start afterwards succeeded, so the lease is released                                                                             |
+| Stop during continuous clicking                                            | 96 clicks at the stop, still 96 a second later — no orphaned clicks                                                                                                                                                            |
+| Hotkey `Ctrl+Alt+F2` with the target focused                               | Key Presser ran 5 presses of the saved config; E downs 461/461/462/461 ms apart, holds 61 ms each                                                                                                                              |
+| Hotkey `Ctrl+Alt+F1` with the target focused                               | Auto Clicker produced exactly 5 clicks at the saved fixed point; none after                                                                                                                                                    |
+| _Defect found_: Dashboard/status hook                                      | A hotkey-started run delivered 5 real presses while the Dashboard still showed `Ready`. Fixed by adding an idle poll (see ARCHITECTURE.md); re-tested: `Active` during the run, emergency-stop button available, `Ready` after |
+| Duplicate hotkey (`Ctrl+Alt+F1` twice)                                     | `Toggle Key Presser uses the same shortcut as Toggle Auto Clicker (Ctrl+Alt+F1).`; nothing persisted; F1 still clicked 5 times                                                                                                 |
+| Reserved hotkey `Ctrl+Alt+Delete` for emergency stop                       | Rejected with the OS message (`HotKey already registered`); persisted value unchanged; the previous emergency stop still halted a running automation, and the toggles still worked                                             |
+| Changed hotkey `Ctrl+Alt+F3`                                               | Saved cleanly, persisted, old `F2` started nothing (0 presses), new `F3` ran the saved config                                                                                                                                  |
+| Restart persistence                                                        | After a full restart the UI restored `Ctrl+Shift+K` / hold 2500 / interval 200 / continuous and hotkeys `Ctrl+Alt+F3`, `Ctrl+Alt+Shift+Pause`; `F3` still toggled the tool                                                     |
+| Real-OS click suite, target receipt                                        | 5/5 pass and the target logged them: current-cursor click at physical `(500,450)`, 3 left + 2 right + 2 middle at `(400,400)`, delayed click 916 ms after start, 5 continuous clicks with 3.9 ms stop latency                  |
+| 106-cycle Auto Clicker soak                                                | 106 starts / 106 stops through the real UI; 210 clicks delivered to the target; none after the final stop; threads 11 → 8                                                                                                      |
+
+## Still manual
+
+- Nothing in the Phase 2A list requires a human at the keyboard, but the following remain
+  Windows-only, single-machine observations: macOS and Linux behaviour, Wayland, elevated-window
+  input, and any DPI scaling other than 125%.
+- A forced kill (`taskkill /F`) still cannot release held keys; that is a documented limitation, not a test gap.
 
 Test logs (`clicks.log`, `keys.log`, `keytarget.ready.json`, `*.out`, `*.err`, `tauri-dev.log`) are
 generated artifacts and are ignored by git.

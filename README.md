@@ -81,12 +81,16 @@ All three are editable in Settings. They are validated before registration (gram
 
 **Successful** counts actions whose full down/up sequence the OS input API accepted. It does **not** confirm that the target application acted on them; verifying delivery per action would need an acknowledgement the app does not have. **Failed** counts actions whose input call returned an error. A press interrupted by Stop during its hold is not counted.
 
+Counters are read from the backend, which reports them once a run leaves `Running`, so the panel shows the live state during a run and the final counts when it stops. A single action already in flight when Stop arrives can still reach the target after counting stops: measured once each in the continuous-click test and the 106-cycle soak, the target logged one more click than the counter reported. Treat the counter as "events the OS accepted", not as an exact delivery receipt.
+
 ## Coordinate semantics (fixed position)
 
 Fixed coordinates and the current cursor position are **physical screen pixels**, because the app is DPI-aware. On a display scaled above 100% (for example 125%), DPI-unaware tools report smaller numbers for the same point: at 125%, physical `(400,400)` is reported as `(320,320)` by those tools. Use physical coordinates when typing values.
 
 ## Limitations
 
+- The first action after the app starts can be late: Windows pays a one-time initialisation cost for the process's first injected input. Measured once as a 248 ms hold where 50 ms was configured; every later action in the same session matched its configured hold within 1 ms.
+- Tool pages poll the backend every 150 ms while a run is active and once a second while idle, so a run started by a global hotkey appears in the UI within about a second. An idle app is therefore not fully timer-free.
 - Input is sent to the focused window only. Background-window input is not implemented.
 - Holding a key and pressing Stop releases it promptly, but an OS input call already in flight cannot be interrupted; there is no hard real-time guarantee on Windows.
 - A forced kill (Task Manager "End task", `taskkill /F`) or a crash cannot release keys the app still holds. Use Stop, the emergency-stop hotkey, or close the window normally.

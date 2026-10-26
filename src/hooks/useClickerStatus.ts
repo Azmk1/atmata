@@ -3,12 +3,17 @@ import { api, isTauri } from "../lib/api";
 import type { ClickerStatus } from "../lib/types";
 
 const RUNNING_POLL_MS = 150;
+/// Slow idle poll, so a run started outside this page (a global hotkey, or the
+/// Dashboard's emergency stop) is still reflected. A hotkey start would otherwise
+/// leave the page and the Dashboard showing a stale state, which is the same bug
+/// class as the Phase 1 "stayed Idle after Start" defect.
+const IDLE_POLL_MS = 1000;
 const IDLE: ClickerStatus = { state: "idle" };
 
-/// Polls one automation's status. Reads once on mount, then polls only while
-/// the run is running or stopping, so an idle app does no background polling.
-/// `wakeKey` changes whenever the caller starts a run, so the hook re-reads
-/// immediately instead of waiting for a remount. Shared by every automation tool.
+/// Polls one automation's status: every `RUNNING_POLL_MS` while it runs, and every
+/// `IDLE_POLL_MS` otherwise. `wakeKey` changes whenever the caller starts a run, so
+/// the hook re-reads immediately instead of waiting for the next poll. Shared by
+/// every automation tool, so no tool duplicates its own polling loop.
 export function useAutomationStatus(
   readStatus: () => Promise<ClickerStatus>,
   wakeKey = 0,
@@ -25,11 +30,11 @@ export function useAutomationStatus(
         const next = await readStatus();
         if (cancelled) return;
         setStatus(next);
-        if (next.state === "running" || next.state === "stopping") {
-          timer = setTimeout(tick, RUNNING_POLL_MS);
-        }
+        const active = next.state === "running" || next.state === "stopping";
+        timer = setTimeout(tick, active ? RUNNING_POLL_MS : IDLE_POLL_MS);
       } catch {
-        // Status is advisory; a failed read keeps the last known value.
+        // Status is advisory; a failed read keeps the last known value and retries.
+        if (!cancelled) timer = setTimeout(tick, IDLE_POLL_MS);
       }
     };
     void tick();

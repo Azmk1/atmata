@@ -35,7 +35,7 @@ Persistence (`settings.rs`) and hotkey registration (`hotkeys.rs`) are independe
 - **Exit releases held input.** `run()` handles `RunEvent::ExitRequested` and calls `shutdown(500 ms)` on both controllers. Each shutdown sets the stop flag and waits for its worker, because the engine releases keys as part of stopping. Without that wait, closing the app mid-hold left Ctrl/Shift/main key down at the OS level (observed, then fixed).
 - **Validation happens twice.** The frontend explains problems; the backend rejects them again (`ClickerConfig::validate`, `validate_press_plan`) because the frontend is not trusted.
 - **Hotkeys are validated before registration.** `hotkeys::register_all` parses all three shortcuts, rejects duplicates among them, then registers emergency stop first. Any OS failure unregisters what this call registered and the caller re-registers the previous set, so a bad edit cannot remove emergency-stop protection.
-- **Polling only while active.** The status hook polls every 150 ms only while a run is running or stopping; an idle app does no background polling.
+- **Status polling follows the run.** The shared status hook polls every 150 ms while a run is running or stopping, and once a second otherwise. Polling only while active was not enough: a run started by a global hotkey left the mounted page and the Dashboard reporting the previous state (measured: five real key presses delivered while the Dashboard still showed "Ready"), which is the same defect class as the Phase 1 UI staying Idle after Start. The idle poll is the smallest fix that also covers a run started by the Dashboard's emergency stop or by another window; it is deliberately one shared hook rather than per-tool loops.
 
 ## Lifecycle
 

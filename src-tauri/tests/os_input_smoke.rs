@@ -1,6 +1,13 @@
 // Real OS input tests. Ignored by default because they move the real cursor and click.
 // Run deliberately with: cargo test --test os_input_smoke -- --ignored --test-threads=1 --nocapture
-// They expect a test window (see .uda-test/ClickTarget.ps1) at screen position 400,400.
+//
+// Coordinates are physical pixels, the same space the app uses, and the test window
+// (.uda-test/ClickTarget.ps1) must cover (400,400) and (500,450). Windows interprets
+// SendInput's absolute coordinates in the calling process's DPI awareness context, and a
+// cargo test binary is DPI-unaware by default: on a 125% display its clicks landed at
+// 1.25x the configured point (measured). `physical_pixels()` below opts the test process
+// into the same per-monitor-aware space as the app, so a configured point is the point
+// that is clicked.
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
@@ -9,6 +16,25 @@ use uda_lib::clicker::config::{ClickerConfig, MouseButton, PositionMode, RepeatM
 use uda_lib::clicker::engine::{run_clicks, RunOutcome};
 use uda_lib::input::enigo_backend::EnigoMouse;
 use uda_lib::input::MouseInput;
+
+#[cfg(windows)]
+extern "system" {
+    fn SetProcessDPIAware() -> i32;
+}
+
+/// Opts this test process into physical screen coordinates. See the note at the top.
+fn physical_pixels() {
+    #[cfg(windows)]
+    unsafe {
+        SetProcessDPIAware();
+    }
+}
+
+/// A mouse device after the coordinate space has been fixed, so every test uses physical pixels.
+fn mouse() -> EnigoMouse {
+    physical_pixels();
+    EnigoMouse::new().expect("enigo init")
+}
 
 fn fixed_at_target(button: MouseButton, count: u64) -> ClickerConfig {
     ClickerConfig {
@@ -26,7 +52,7 @@ fn fixed_at_target(button: MouseButton, count: u64) -> ClickerConfig {
 #[test]
 #[ignore]
 fn left_fixed_count_completes() {
-    let mut input = EnigoMouse::new().expect("enigo init");
+    let mut input = mouse();
     let stop = Arc::new(AtomicBool::new(false));
     let outcome = run_clicks(&mut input, &fixed_at_target(MouseButton::Left, 3), &stop);
     println!("left: {outcome:?}");
@@ -37,7 +63,7 @@ fn left_fixed_count_completes() {
 #[ignore]
 fn right_and_middle_buttons_complete() {
     for button in [MouseButton::Right, MouseButton::Middle] {
-        let mut input = EnigoMouse::new().expect("enigo init");
+        let mut input = mouse();
         let stop = Arc::new(AtomicBool::new(false));
         let outcome = run_clicks(&mut input, &fixed_at_target(button, 2), &stop);
         println!("{button:?}: {outcome:?}");
@@ -51,7 +77,7 @@ fn right_and_middle_buttons_complete() {
 #[test]
 #[ignore]
 fn current_cursor_mode_clicks_at_the_cursor() {
-    let mut input = EnigoMouse::new().expect("enigo init");
+    let mut input = mouse();
     input
         .move_to(500, 450)
         .expect("move the cursor inside the test window");
@@ -72,7 +98,7 @@ fn current_cursor_mode_clicks_at_the_cursor() {
 #[test]
 #[ignore]
 fn start_delay_is_respected() {
-    let mut input = EnigoMouse::new().expect("enigo init");
+    let mut input = mouse();
     let stop = Arc::new(AtomicBool::new(false));
     let cfg = ClickerConfig {
         start_delay_ms: 800,
@@ -90,7 +116,7 @@ fn start_delay_is_respected() {
 #[test]
 #[ignore]
 fn stop_cancels_continuous_real_clicks() {
-    let mut input = EnigoMouse::new().expect("enigo init");
+    let mut input = mouse();
     let stop = Arc::new(AtomicBool::new(false));
     let cfg = ClickerConfig {
         repeat_mode: RepeatMode::Continuous,

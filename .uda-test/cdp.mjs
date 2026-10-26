@@ -148,7 +148,9 @@ const COMMANDS = {
     })()`),
 
   nav: async (cdp, [label]) => {
-    const before = await cdp.evaluate('document.querySelector("h2")?.textContent ?? ""');
+    const before = await cdp.evaluate(
+      'document.querySelector("h2")?.textContent ?? ""',
+    );
     const already = await cdp.evaluate(`(() => {
       const buttons = [...document.querySelectorAll("button")];
       const el = buttons.find((b) => (b.textContent || "").trim() === ${JSON.stringify(label)});
@@ -161,7 +163,9 @@ const COMMANDS = {
     // React commits asynchronously, so wait for the page heading to change.
     const deadline = Date.now() + 5000;
     for (;;) {
-      const now = await cdp.evaluate('document.querySelector("h2")?.textContent ?? ""');
+      const now = await cdp.evaluate(
+        'document.querySelector("h2")?.textContent ?? ""',
+      );
       if (now && now !== before) return `navigated to ${label} (${now})`;
       if (Date.now() > deadline) {
         throw new Error(`page did not change after clicking "${label}"`);
@@ -239,7 +243,9 @@ const COMMANDS = {
       })()`);
       if (value === expected) return `${id} = ${value}`;
       if (Date.now() > deadline) {
-        throw new Error(`timed out waiting for ${id} = "${expected}", last value "${value}"`);
+        throw new Error(
+          `timed out waiting for ${id} = "${expected}", last value "${value}"`,
+        );
       }
       await new Promise((r) => setTimeout(r, 100));
     }
