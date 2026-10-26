@@ -1,0 +1,140 @@
+import {
+  MousePointerClick,
+  Keyboard,
+  Circle,
+  Workflow,
+  ArrowRight,
+} from "lucide-react";
+import type { PageId } from "../App";
+import { useClickerStatus } from "../hooks/useClickerStatus";
+import { statusLabel } from "../lib/status";
+
+interface Props {
+  onOpen: (page: PageId) => void;
+}
+
+export function DashboardPage({ onOpen }: Props) {
+  const status = useClickerStatus();
+
+  return (
+    <div className="mx-auto flex max-w-4xl flex-col gap-6">
+      <header>
+        <p className="text-xs font-semibold uppercase tracking-[0.2em] text-arcane">
+          Dashboard
+        </p>
+        <h2 className="mt-1 text-2xl font-semibold">Automation overview</h2>
+        <p className="mt-1 text-sm text-muted">
+          Everything runs only when you start it. Nothing starts automatically
+          when the app opens.
+        </p>
+      </header>
+
+      <section className="system-panel grid gap-4 p-5 md:grid-cols-[1fr_auto] md:items-center">
+        <div>
+          <h3 className="text-sm font-semibold text-muted">
+            Auto Clicker status
+          </h3>
+          <p
+            className="mt-1 flex items-center gap-2 text-lg font-semibold"
+            role="status"
+          >
+            <span
+              className={`inline-block h-2.5 w-2.5 rounded-full ${
+                status.state === "running"
+                  ? "bg-success shadow-[0_0_8px_var(--color-success)]"
+                  : "bg-muted"
+              }`}
+              aria-hidden="true"
+            />
+            {statusLabel(status)}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => onOpen("autoClicker")}
+          className="focus-ring inline-flex items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-primary/85"
+        >
+          Open Auto Clicker <ArrowRight size={16} aria-hidden="true" />
+        </button>
+      </section>
+
+      <section aria-label="Features" className="grid gap-4 md:grid-cols-2">
+        <FeatureCard
+          icon={MousePointerClick}
+          title="Auto Clicker"
+          body="Repeat mouse clicks at a set interval, from the cursor position or fixed coordinates."
+          available
+          onOpen={() => onOpen("autoClicker")}
+        />
+        <FeatureCard
+          icon={Keyboard}
+          title="Key Presser"
+          body="Repeat key presses."
+          available={false}
+        />
+        <FeatureCard
+          icon={Circle}
+          title="Macro Recorder"
+          body="Record and replay input."
+          available={false}
+        />
+        <FeatureCard
+          icon={Workflow}
+          title="Workflows"
+          body="Chain actions together."
+          available={false}
+        />
+      </section>
+
+      <section className="system-panel p-5">
+        <h3 className="text-sm font-semibold text-muted">Recent activity</h3>
+        <p className="mt-2 text-sm text-muted">
+          No activity history is stored yet. Runs from this session appear on
+          the Auto Clicker page.
+        </p>
+      </section>
+    </div>
+  );
+}
+
+function FeatureCard({
+  icon: Icon,
+  title,
+  body,
+  available,
+  onOpen,
+}: {
+  icon: typeof MousePointerClick;
+  title: string;
+  body: string;
+  available: boolean;
+  onOpen?: () => void;
+}) {
+  return (
+    <article className="system-panel flex flex-col gap-2 p-5">
+      <div className="flex items-center justify-between">
+        <Icon size={20} className="text-arcane" aria-hidden="true" />
+        {available ? (
+          <span className="rounded-full bg-success/15 px-2 py-0.5 text-xs text-success">
+            Available
+          </span>
+        ) : (
+          <span className="rounded-full bg-muted/15 px-2 py-0.5 text-xs text-muted">
+            Coming soon
+          </span>
+        )}
+      </div>
+      <h3 className="font-semibold">{title}</h3>
+      <p className="text-sm text-muted">{body}</p>
+      {available && onOpen && (
+        <button
+          type="button"
+          onClick={onOpen}
+          className="focus-ring mt-auto self-start text-sm text-arcane hover:underline"
+        >
+          Open →
+        </button>
+      )}
+    </article>
+  );
+}
