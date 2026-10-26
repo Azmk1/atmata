@@ -94,7 +94,7 @@ export function SettingsPage({ settings, onChange, loaded, loadError }: Props) {
             disabled={
               !loaded || shortcut.trim() === settings.emergencyStopShortcut
             }
-            className="focus-ring rounded-lg bg-primary px-4 py-2 text-sm font-medium text-white hover:bg-primary/85 disabled:cursor-not-allowed disabled:opacity-40"
+            className="focus-ring rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-bg hover:bg-primary/85 disabled:cursor-not-allowed disabled:opacity-40"
           >
             Save shortcut
           </button>

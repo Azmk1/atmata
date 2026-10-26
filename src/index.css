@@ -3,7 +3,7 @@
 @theme {
   --color-bg: #090b15;
   --color-surface: #14172a;
-  --color-primary: #7856ff;
+  --color-primary: #38bdf8;
   --color-arcane: #38bdf8;
   --color-text: #e9e8ff;
   --color-muted: #8f8db3;
@@ -11,6 +11,7 @@
   --color-success: #4ade80;
   --color-warn: #fbbf24;
   --font-sans: "Segoe UI", "Inter", system-ui, -apple-system, sans-serif;
+  --font-mono: "Cascadia Mono", "Consolas", ui-monospace, monospace;
 }
 
 html,
@@ -33,7 +34,7 @@ body {
   background:
     radial-gradient(
       900px 500px at 85% -10%,
-      rgb(120 86 255 / 0.14),
+      rgb(56 189 248 / 0.12),
       transparent 60%
     ),
     radial-gradient(
@@ -44,14 +45,45 @@ body {
     var(--color-bg);
 }
 
+/* HUD panel: a thin luminous border with a cut-corner accent at top-left and bottom-right. */
 .system-panel {
-  background: rgb(20 23 42 / 0.82);
-  border: 1px solid rgb(120 86 255 / 0.28);
+  position: relative;
+  /* Liquid glass: translucent gradient, soft blur, and a bright top edge. */
+  background:
+    linear-gradient(160deg, rgb(255 255 255 / 0.06), rgb(255 255 255 / 0) 45%),
+    rgb(20 23 42 / 0.7);
+  border: 1px solid rgb(56 189 248 / 0.22);
   box-shadow:
-    0 0 0 1px rgb(56 189 248 / 0.04) inset,
-    0 0 24px -12px rgb(120 86 255 / 0.5);
-  backdrop-filter: blur(6px);
-  border-radius: 12px;
+    inset 0 1px 0 rgb(255 255 255 / 0.08),
+    0 0 24px -12px rgb(56 189 248 / 0.35);
+  backdrop-filter: blur(14px) saturate(140%);
+  border-radius: 6px;
+}
+
+.system-panel::before {
+  content: "";
+  position: absolute;
+  top: -1px;
+  left: -1px;
+  width: 14px;
+  height: 14px;
+  border-top: 2px solid var(--color-arcane);
+  border-left: 2px solid var(--color-arcane);
+  border-radius: 6px 0 0 0;
+  pointer-events: none;
+}
+
+.hud-label {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--color-muted);
+}
+
+.hud-value {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 
 .glow-line {

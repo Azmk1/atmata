@@ -218,6 +218,17 @@ mod tests {
     }
 
     #[test]
+    fn current_position_never_moves_cursor() {
+        // Regression: current-cursor mode must click where the cursor is, never teleport it.
+        let mut input = FakeInput::default();
+        let stop = Arc::new(AtomicBool::new(false));
+        let cfg = ClickerConfig { position_mode: PositionMode::Current, x: 5, y: 7, ..fast_config(3) };
+        assert_eq!(run_clicks(&mut input, &cfg, &stop), RunOutcome::Completed(RunStats { successful_clicks: 3, failed_clicks: 0 }));
+        assert!(input.moves.is_empty());
+        assert_eq!(input.clicks.len(), 3);
+    }
+
+    #[test]
     fn interruptible_sleep_returns_false_when_stopped() {
         let stop = AtomicBool::new(true);
         assert!(!interruptible_sleep(Duration::from_secs(5), &stop));

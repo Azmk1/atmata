@@ -32,6 +32,19 @@ Persistence (`settings.rs`) is independent of the engine: JSON file in the app c
 - **Shortcut grammar is explicit.** `parse_shortcut` accepts a small key list only, so settings cannot register arbitrary keys.
 - **Polling only while active.** The status hook polls every 150 ms only while a run is running or stopping.
 
+## Click-interval timing
+
+- `intervalMs` is the **sleep between clicks**, measured after each click finishes. The period between clicks is therefore `intervalMs` plus the time the OS takes to deliver the click (measured at about 5–20 ms on Windows).
+- The first click happens after `startDelayMs`. The delay is not counted in the interval.
+- Stop checks run in 10 ms slices during both the delay and the interval, so a stop takes effect within about 10 ms.
+- Intervals below 10 ms are rejected. The limit exists to avoid flooding the OS input queue, not because the OS cannot send faster.
+
+## Dashboard and workflows
+
+- Dashboard layout is a presentation concern. It reads status through `useClickerStatus` and never starts or stops work itself.
+- Future customizable dashboards should store layout as data (a list of widget ids and positions) in settings, separate from any workflow definition.
+- Workflows own execution. A dashboard widget can request a run through the same command the Auto Clicker page uses, but layout changes never alter a running workflow.
+
 ## Extending
 
 - New input types (keyboard, macro playback) should add a trait alongside `MouseInput` and a module under `src-tauri/src/`, rather than changing the clicker.

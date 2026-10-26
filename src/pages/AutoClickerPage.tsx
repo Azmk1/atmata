@@ -76,10 +76,10 @@ export function AutoClickerPage({ settings, onSettingsChange }: Props) {
   return (
     <div className="mx-auto flex max-w-4xl flex-col gap-6">
       <header>
-        <p className="text-xs font-semibold uppercase tracking-[0.2em] text-arcane">
-          Auto Clicker
-        </p>
-        <h2 className="mt-1 text-2xl font-semibold">Repeat mouse clicks</h2>
+        <p className="hud-label text-arcane">Auto Clicker · System input</p>
+        <h2 className="mt-1 text-2xl font-semibold tracking-wide">
+          Repeat mouse clicks
+        </h2>
         <p className="mt-1 text-sm text-muted">
           Sends normal mouse input to whatever window is focused. Press the
           emergency stop shortcut at any time to halt.
@@ -91,11 +91,12 @@ export function AutoClickerPage({ settings, onSettingsChange }: Props) {
         aria-label="Execution"
       >
         <div>
-          <p className="text-sm text-muted">State</p>
+          <p className="hud-label">State</p>
           <p
-            className="text-lg font-semibold"
+            className="hud-value text-lg font-semibold"
             role="status"
             data-testid="clicker-state"
+            data-state={status.state}
           >
             {statusLabel(status)}
           </p>
@@ -108,14 +109,16 @@ export function AutoClickerPage({ settings, onSettingsChange }: Props) {
           <button
             type="button"
             onClick={start}
+            data-testid="clicker-start"
             disabled={running || busy || validation !== null}
-            className="focus-ring inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-primary/85 disabled:cursor-not-allowed disabled:opacity-40"
+            className="focus-ring inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-bg transition-colors hover:bg-primary/85 disabled:cursor-not-allowed disabled:opacity-40"
           >
             <Play size={16} aria-hidden="true" /> Start
           </button>
           <button
             type="button"
             onClick={stop}
+            data-testid="clicker-stop"
             disabled={!running}
             className="focus-ring inline-flex items-center gap-2 rounded-lg border border-danger/60 px-4 py-2 text-sm font-medium text-danger transition-colors hover:bg-danger/10 disabled:cursor-not-allowed disabled:opacity-40"
           >
@@ -291,9 +294,9 @@ function Counter({
 }) {
   return (
     <div>
-      <p className="text-muted">{label}</p>
+      <p className="hud-label">{label}</p>
       <p
-        className="font-semibold tabular-nums"
+        className="hud-value text-lg font-semibold"
         data-testid={`counter-${label.toLowerCase()}`}
       >
         {value ?? "—"}

@@ -18,22 +18,34 @@ export function DashboardPage({ onOpen }: Props) {
 
   return (
     <div className="mx-auto flex max-w-4xl flex-col gap-6">
-      <header>
-        <p className="text-xs font-semibold uppercase tracking-[0.2em] text-arcane">
-          Dashboard
-        </p>
-        <h2 className="mt-1 text-2xl font-semibold">Automation overview</h2>
-        <p className="mt-1 text-sm text-muted">
-          Everything runs only when you start it. Nothing starts automatically
-          when the app opens.
-        </p>
-      </header>
-
-      <section className="system-panel grid gap-4 p-5 md:grid-cols-[1fr_auto] md:items-center">
+      {" "}
+      <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h3 className="text-sm font-semibold text-muted">
-            Auto Clicker status
-          </h3>
+          <p className="hud-label text-arcane">
+            Dashboard · Deterministic · Local
+          </p>
+          <h2 className="mt-1 text-2xl font-semibold tracking-wide">
+            Automation overview
+          </h2>
+          <p className="mt-1 text-sm text-muted">
+            Everything runs only when you start it. Nothing starts automatically
+            when the app opens.
+          </p>
+        </div>
+        <span
+          className={`hud-label rounded-full border px-3 py-1 ${
+            status.state === "running"
+              ? "border-success/60 text-success"
+              : "border-arcane/50 text-arcane"
+          }`}
+        >
+          {status.state === "running" ? "● Active" : "● Ready"}
+        </span>
+      </header>
+      <section className="system-panel grid gap-4 p-5 md:grid-cols-[1fr_auto] md:items-center">
+        {" "}
+        <div>
+          <h3 className="hud-label">Auto Clicker status</h3>
           <p
             className="mt-1 flex items-center gap-2 text-lg font-semibold"
             role="status"
@@ -52,12 +64,11 @@ export function DashboardPage({ onOpen }: Props) {
         <button
           type="button"
           onClick={() => onOpen("autoClicker")}
-          className="focus-ring inline-flex items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-primary/85"
+          className="focus-ring inline-flex items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-bg transition-colors hover:bg-primary/85"
         >
           Open Auto Clicker <ArrowRight size={16} aria-hidden="true" />
         </button>
       </section>
-
       <section aria-label="Features" className="grid gap-4 md:grid-cols-2">
         <FeatureCard
           icon={MousePointerClick}
@@ -85,9 +96,8 @@ export function DashboardPage({ onOpen }: Props) {
           available={false}
         />
       </section>
-
       <section className="system-panel p-5">
-        <h3 className="text-sm font-semibold text-muted">Recent activity</h3>
+        <h3 className="hud-label">Recent activity</h3>
         <p className="mt-2 text-sm text-muted">
           No activity history is stored yet. Runs from this session appear on
           the Auto Clicker page.
