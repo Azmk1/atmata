@@ -49,6 +49,22 @@ so a wedged webview can never hang a test run.## Procedure
 4. Drive the app with `cdp.mjs`, then compare the target's log with the configured values.
 5. Check `KeyState.ps1` after every stop or emergency stop: nothing may be left down.
 
+## What can send input, and where it can go
+
+These scripts inject real input, so each one is bounded to a destination it can prove:
+
+| Script                              | Sends                                                                     | Bound                                                                                                                                                                  |
+| ----------------------------------- | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SendClick.ps1`                     | a click at given coordinates                                              | refuses unless the top-level window **under the point** is titled `UDA … Target (test)` (exit 6 otherwise). Verified: it refused a point over an unrelated application |
+| `Activate.ps1`                      | a click only on the target's own centre, then an ALT tap as a last resort | the point is computed from the target's own rectangle, and the target is selected by explicit HWND or a unique title match                                             |
+| `SendCombo.ps1`, `SendShortcut.ps1` | a modifier+key combination                                                | goes to whatever holds the foreground, so it is only used with a UDA test target focused; this is inherent to testing global hotkeys                                   |
+| `cdp.mjs`                           | nothing to the OS                                                         | drives the app's webview over the devtools protocol; every request and wait is deadline-bounded                                                                        |
+| `KeyTarget.ps1`, `ClickTarget.ps1`  | nothing                                                                   | only record what arrives; they never inject input                                                                                                                      |
+
+The harness therefore cannot click an unrelated window by accident, and cannot type into one except
+through the two combination senders, which the procedure keeps pointed at a test window. Never point
+any of it at a game, a browser with live accounts, or anything containing sensitive data.
+
 ### Rules learned the hard way
 
 - **Never run two test targets over each other.** Both are `TopMost`; an overlapping window
