@@ -28,6 +28,20 @@
   "bundle": {
     "active": true,
     "targets": "all",
-    "icon": ["icons/icon.png"]
+    "publisher": "Universal Desktop Automation",
+    "copyright": "MIT licensed. Free and open source.",
+    "shortDescription": "Free, open-source desktop automation",
+    "longDescription": "Auto Clicker, Key Presser and macro recording and playback for Windows. No account, no telemetry, no cloud.",
+    "category": "Utility",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "windows": {
+      "webviewInstallMode": { "type": "downloadBootstrapper" }
+    }
   }
 }

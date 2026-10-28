@@ -2,7 +2,7 @@
 
 A free, open-source, lightweight desktop automation utility for Windows, macOS and Linux. Built with Tauri 2 (Rust backend) and React + TypeScript. No Electron, no account, no telemetry, no cloud, no AI features.
 
-## Status: Phase 2B
+## Status: Phase 2C
 
 | Area                      | State                                                                                                                  | Verified on Windows |
 | ------------------------- | ---------------------------------------------------------------------------------------------------------------------- | ------------------- |
@@ -15,6 +15,7 @@ A free, open-source, lightweight desktop automation utility for Windows, macOS a
 | Safety Center             | Informational                                                                                                          | Desktop-tested      |
 | Macro Recorder            | Record real mouse and keyboard input, edit the timeline, save locally, replay with speed, repeats and pause/resume     | Desktop-tested      |
 | Macro library             | Save, open, rename, duplicate, delete, export and import versioned macro JSON files                                    | Desktop-tested      |
+| Windows installer         | NSIS per-user installer and standalone release executable, unsigned; install, upgrade, uninstall checked               | Desktop-tested      |
 | Workflows, My Automations | Placeholder: "Coming in a future phase"                                                                                | —                   |
 
 Terminology used in this repository:
@@ -53,6 +54,29 @@ cd src-tauri && cargo test && cargo clippy --all-targets -- -D warnings
 ```
 
 Real-OS tests and the desktop acceptance harness live in [`.uda-test/`](.uda-test/README.md).
+
+## Install on Windows
+
+Requirements: Windows 10 or 11 (x64), and the WebView2 runtime. Windows 11 and up-to-date Windows 10 already have WebView2; the installer downloads the Microsoft bootstrapper if it is missing, so that first install needs an internet connection.
+
+```
+src-tauri/target/release/bundle/nsis/Universal Desktop Automation_0.1.0_x64-setup.exe
+```
+
+- **The installer is unsigned.** There is no code-signing certificate, so Windows SmartScreen shows "Windows protected your PC" the first time. Choose **More info → Run anyway** only if you built the installer yourself or trust where it came from. Nothing in this repository claims the binary is signed or trustworthy.
+- It installs per user, without administrator rights, to `%LOCALAPPDATA%\Universal Desktop Automation`, and adds a Start Menu shortcut. There is no automatic update and no background service.
+- Uninstall from Settings → Apps, or run `uninstall.exe` in that folder. **Uninstalling leaves your data in place** (settings and saved macros, see below), so a reinstall finds them again. Delete that folder by hand if you want the data gone.
+- Upgrading is installing over the old version: the settings file and the macro library are outside the install folder and are not touched.
+
+Data locations:
+
+| What                                      | Path                                               |
+| ----------------------------------------- | -------------------------------------------------- |
+| Settings (hotkeys, tool defaults, motion) | `%APPDATA%\dev.uda.desktop\settings.json`          |
+| Macros (one JSON file each)               | `%APPDATA%\dev.uda.desktop\macros\`                |
+| Exported macros                           | Your browser download folder, normally `Downloads` |
+
+The application identifier `dev.uda.desktop` is what these paths derive from; changing it would orphan existing data, so it is stable.
 
 ## Using the Auto Clicker
 
@@ -123,8 +147,27 @@ Counters are read from the backend, which reports them once a run leaves `Runnin
 
 Fixed coordinates and the current cursor position are **physical screen pixels**, because the app is DPI-aware. On a display scaled above 100% (for example 125%), DPI-unaware tools report smaller numbers for the same point: at 125%, physical `(400,400)` is reported as `(320,320)` by those tools. Use physical coordinates when typing values.
 
+## Release build checks (Windows 11, 1920×1080 at 125%)
+
+Measured on the installed release build, not the development build:
+
+| Check                                       | Result                                                                              |
+| ------------------------------------------- | ----------------------------------------------------------------------------------- |
+| Cold launch to a window                     | 371 ms                                                                              |
+| Launch to a usable webview                  | ~1.5 s (devtools endpoint answered at 1.55 s)                                       |
+| Idle memory                                 | 5.5 MB app + ~150 MB over six WebView2 processes (357 MB working set)               |
+| Idle CPU                                    | 0.03% of one core                                                                   |
+| Release executable / installer              | 9.7 MB / 2.1 MB                                                                     |
+| All three automation tools, hotkeys, macros | Ran against controlled test windows; see [.uda-test/README.md](.uda-test/README.md) |
+| Close during playback with keys held        | Keys released in reverse order, process gone in 120 ms, nothing stuck               |
+| Close during recording                      | Process gone in 123 ms, hooks removed, nothing written                              |
+| Auto Clicker soak                           | 120 Start/Stop cycles, no clicks after the last stop, thread count stable           |
+
+Limits of that evidence: one machine, one display scale, no code signing, and macOS/Linux were not built or run. Timing figures are measurements from single runs, not benchmarks.
+
 ## Limitations
 
+- The installer is unsigned and there is no auto-update; a new version has to be installed by hand over the old one.
 - The first action after the app starts can be late: Windows pays a one-time initialisation cost for the process's first injected input. Measured once as a 248 ms hold where 50 ms was configured; every later action in the same session matched its configured hold within 1 ms.
 - Tool pages poll the backend every 150 ms while a run is active and once a second while idle, so a run started by a global hotkey appears in the UI within about a second. An idle app is therefore not fully timer-free.
 - Input is sent to the focused window only. Background-window input is not implemented.
@@ -134,6 +177,8 @@ Fixed coordinates and the current cursor position are **physical screen pixels**
 - Windows input hooks can be blocked by other software. If the hook cannot be installed, recording fails with a clear message and nothing is captured.
 - A macro records one canonical key per event. Left and right variants of a modifier collapse to the same name, keys outside the supported list are not recorded, and characters produced by a different keyboard layout are replayed as the named key, not the character.
 - Macro playback timing is best-effort like every other automation: waits wake every 5 ms, and an OS input call already in flight cannot be interrupted.
+- **Export** hands the file to the webview's download handling, so it lands in the system download folder. The app does not prompt for a location, and it never overwrites a saved macro: exports are copies.
+- Pages under automation keep polling while visible, and switching pages resets their scroll position; that is deliberate, so a page never opens half-scrolled.
 - Wayland (Linux) is not supported for input; see PLATFORM_SUPPORT.md.
 - This tool does not avoid detection and does not protect against bans. Automating input in games or online services may violate their rules.
 

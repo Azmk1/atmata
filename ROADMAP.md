@@ -32,6 +32,19 @@ Acceptance evidence for Phase 2B is recorded in [.uda-test/README.md](.uda-test/
 
 Known limits after 2B: recording is Windows-only, a macro records one key per event (chords are separate down/up events), Windows input timing is not hard real-time, and sensitive-field detection is best-effort (documented in [SECURITY.md](SECURITY.md)).
 
+## Phase 2C (done, Windows-accepted)
+
+- Standalone release build and a per-user NSIS installer, with product name, publisher, version, copyright and icon in the binary metadata
+- Release-mode acceptance: the installed app was driven through all three automation tools, the hotkey system, macro recording/editing/replay, import/export, lease conflicts and graceful shutdown, against controlled test windows
+- Installer safety checks: silent install, Start Menu shortcut, upgrade over the previous version, uninstall leaving user data intact, reinstall finding it again
+- Release measurements: cold launch, idle memory and CPU, executable and installer size, plus a 120-cycle Auto Clicker soak
+- One defect found and fixed: pages opened at the previous page's scroll offset
+- Both bundles are **unsigned**; no signing certificate is available in this project
+
+Release evidence, including what was not verified, is in [.uda-test/README.md](.uda-test/README.md).
+
+Known limits after 2C: unsigned installer, no auto-update, Windows-only release, and the UI was reviewed at three viewport sizes on one display scale.
+
 ## Phase 3: Workflows
 
 - Sequences of actions with delays and simple conditions
@@ -42,7 +55,7 @@ Known limits after 2B: recording is Windows-only, a macro records one key per ev
 
 - Run the GUI, keyboard and hotkey tests on macOS and Linux X11
 - Decide on Wayland support and document the outcome
-- Installers for all three platforms
+- Installers for macOS and Linux; code signing and an update channel for Windows
 
 ## Later, not planned yet
 

@@ -38,7 +38,8 @@ intended them.
 | `SendCombo.ps1`    | Sends a real modifier+key combination (used for global hotkeys).                                                                                                     |     | `cdp.mjs` | Devtools driver: `ready`, `nav`, `click`, `set`, `setLabel`, `text`, `state`, `soak`. |
 | `App.ps1`          | UI Automation helper (`dump`, `ids`, `state`). Kept for inspecting the accessibility tree; not used for the main runs, because WebView2 drops that tree mid-session. |
 | `SendShortcut.ps1` | Sends the default emergency-stop combination.                                                                                                                        |
-| `SnapWindow.ps1`   | Saves a PNG of the app window.                                                                                                                                       |
+| `SnapWindow.ps1`   | Saves a PNG of the app window (screen capture; can be covered by another window).                                                                                    |
+| `ResizeApp.ps1`    | Resizes the app window to a logical client size, for laptop and minimum-size checks.                                                                                 |
 
 Run the driver as `node cdp.mjs <command> ...` from this directory. Wrap calls with `timeout`
 so a wedged webview can never hang a test run.## Procedure
@@ -168,6 +169,69 @@ Two observations worth keeping in mind when reading a run:
   Set the field to `0` when a test needs the first event immediately.
 - The key target's log records whatever is typed **while it has focus**. Unrelated keystrokes from
   the machine show up in it, so compare only the lines bracketed by the expected run.
+
+## Release build (Phase 2C)
+
+Everything above ran against `tauri dev`. The same harness drives the installed release build, because
+the devtools port is an environment variable rather than a build feature:
+
+```bash
+# install once, then launch the installed exe
+"$LOCALAPPDATA/Universal Desktop Automation/universal-desktop-automation.exe"
+# with, for the harness only:
+UDA_TEST_RECORD_INJECTED=1 WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222
+```
+
+`node cdp.mjs ready` then sees the release webview exactly as it sees the dev one, which also proves the
+production build serves its embedded frontend (`location.href` is `http://tauri.localhost/`, not
+`localhost:1420`).
+
+Two harness additions came out of this run:
+
+- `node cdp.mjs shot <path>` captures the app's own webview with `Page.captureScreenshot`. Use it for
+  visual review: a screen grab of the window races with whatever else is on the desktop, and during this
+  run one capture came back as a completely different application.
+- `ResizeApp.ps1 -Width <logical> -Height <logical>` resizes the window for viewport checks. The app
+  enforces its 900×600 minimum.
+
+| Check (installed release build)                     | Observation                                                                                                                                                                                      |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Release launch                                      | No console window, no dev server; `http://tauri.localhost/`; 1120×740 logical / 1400×925 physical at 125%                                                                                        |
+| Auto Clicker: left, right, middle at 400,400        | 3 left, 2 right, 2 middle clicks logged by the target, all at client point 141,112                                                                                                               |
+| Auto Clicker: current cursor at 500,450             | 3 clicks at client 241,162 (physical 499,444)                                                                                                                                                    |
+| Auto Clicker: count, interval, Start, Stop          | Count exact; intervals 210–216 ms for a configured 200 ms; Stop froze the log                                                                                                                    |
+| Auto Clicker: emergency stop while continuous       | State Stopped; no clicks after the stop settled; no keys held                                                                                                                                    |
+| Key Presser: `E`, 3 presses, hold 50, interval 300  | 3 DOWN/UP pairs, holds 60/50/51 ms, periods 331/351 ms                                                                                                                                           |
+| Key Presser: `Ctrl+Shift+H`, hold 200, count 2      | Ctrl, Shift, H down 2–3 ms apart; H, Shift, Ctrl up in reverse; holds 195–200 ms; period 603 ms                                                                                                  |
+| Key Presser: continuous `K`, Stop during a hold     | Stopped mid-hold (UP 1.75 s into a 3 s hold), OS key state clear                                                                                                                                 |
+| Key Presser: emergency stop during `Ctrl+Shift+K`   | K released at 1.50 s of a 2.50 s hold, reverse order, immediately after the hotkey; no stuck keys                                                                                                |
+| Lease: clicker running, then Key Presser            | Refused: `the Auto Clicker is already sending input…`; clicker kept clicking (8 → 20)                                                                                                            |
+| Lease: Key Presser running, then Auto Clicker       | Refused: `the Key Presser is already sending input…`; clicker started after the release (2 clicks)                                                                                               |
+| Hotkey `Ctrl+Alt+F1` (clicker) with target focused  | Started with the saved config, Dashboard showed `● Active` and the stop button, second press stopped it                                                                                          |
+| Hotkey `Ctrl+Alt+F2` (key presser)                  | 3 `E` presses at the saved settings; the first overlapped the hotkey's own modifier release (target saw `Ctrl+Alt+E`)                                                                            |
+| Duplicate hotkey                                    | `Toggle Key Presser uses the same shortcut as Toggle Auto Clicker (Ctrl+Alt+F1).`; nothing persisted                                                                                             |
+| Reserved `Ctrl+Alt+Delete` for emergency stop       | `Emergency stop could not be registered (HotKey already registered …)`; persisted value unchanged; old shortcut still stopped a running clicker                                                  |
+| Change emergency stop to `Ctrl+Alt+F5`              | Saved; old `Ctrl+Alt+Shift+Pause` no longer stopped a run, F5 did                                                                                                                                |
+| Macro recording of real clicks                      | 9 events (3 moves + 3 down/up pairs), saved as `Release clicks`; first delay is the gap from Record to the first click                                                                           |
+| Timeline editing                                    | Delay edited to 0 (row shows 00:00.000, validation stays valid); reorder moved the event; delete of a mouse-up produced `The macro ends with left still pressed…`; Repair removed 1 orphan press |
+| Library: save, rename, duplicate, delete            | All four applied; delete asked `Delete "…" permanently?` (dialog auto-accepted by the driver)                                                                                                    |
+| Export / import                                     | Export wrote `Release clicks renamed.json` (793 B) to the download folder; importing it created a new id; malformed JSON rejected and nothing written                                            |
+| Playback: pause/resume at 0.5×                      | Paused at 1 click, no input for 1.5 s, resumed and finished with 3 clicks                                                                                                                        |
+| Playback: repeat 2 at 4×                            | Exactly 6 clicks                                                                                                                                                                                 |
+| Playback vs Key Presser                             | Refused: `macro playback is already playing back a macro…`                                                                                                                                       |
+| Recording vs Auto Clicker                           | Refused: `the Macro Recorder is already recording input…`                                                                                                                                        |
+| Recording stop shortcut `Ctrl+Alt+F3`               | Stopped the session; the shortcut's own keys were not recorded (6 events, all mouse)                                                                                                             |
+| Emergency stop while recording                      | Left `Failed`/0 events with "Nothing was captured" (nothing had been recorded yet); hooks removed                                                                                                |
+| Close during a held `Ctrl+Shift+H` (imported macro) | Keys were DOWN at `WM_CLOSE`; released H, Shift, Ctrl in reverse; process gone in 120 ms; OS key state clear                                                                                     |
+| Close while recording                               | Process gone in 123 ms, no leftover process or WebView2 child, nothing written to the macro folder                                                                                               |
+| Restart persistence                                 | 6 macros and the saved clicker config (continuous, 150 ms, fixed 400,400) restored                                                                                                               |
+| 120-cycle Auto Clicker soak                         | 120 starts / 120 stops in continuous mode, 120 clicks, none after the final stop, threads 23 → 17                                                                                                |
+| Visual review at 1120×740, 1280×720, 900×600        | No clipping or horizontal overflow; one defect found: pages opened at the previous page's scroll offset (fixed in `App.tsx`)                                                                     |
+
+One caveat about this run: another automation tool was active on the same desktop and injected stray
+keystrokes once (a `Ctrl+Shift+H` sequence appeared in the key log about a second after the app had
+exited). Compare only the lines bracketed by an expected run, and prefer fixed coordinates over
+current-cursor mode when other software may move the pointer.
 
 ## Still manual
 

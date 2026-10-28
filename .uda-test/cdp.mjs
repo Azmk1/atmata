@@ -11,12 +11,15 @@
 //
 // Usage: node cdp.mjs <command> [args...]
 //   eval <expression>              evaluate JS in the page, print the JSON result
+//   shot <path>                    save a PNG of the webview (visual review)
 //   click <testid>                 click the element with that data-testid
 //   set <testid> <value>           set a React-controlled input or select
 //   text <testid>                  print the element's text content
 //   nav <label>                    click the sidebar entry with that label
 //   state                          print state, counters and any error text
 //   wait <testid> <text> [ms]      wait until the element's text equals <text>
+
+import { writeFileSync } from "node:fs";
 
 const ENDPOINT = "http://127.0.0.1:9222";
 const APP_TITLE = "Universal Desktop Automation";
@@ -103,6 +106,20 @@ const q = (id) => `document.querySelector('[data-testid="${id}"]')`;
 
 const COMMANDS = {
   eval: async (cdp, [expression]) => cdp.evaluate(expression),
+
+  // Captures the app's own webview. Used for visual review because a screen grab of the
+  // window races with whatever else is on the desktop; this always shows the app.
+  shot: async (cdp, [path]) => {
+    if (!path) throw new Error("shot needs an output path");
+    const reply = await cdp.send("Page.captureScreenshot", {
+      format: "png",
+      fromSurface: true,
+    });
+    const data = reply.result?.data;
+    if (!data) throw new Error("the webview returned no image");
+    writeFileSync(path, Buffer.from(data, "base64"));
+    return `saved ${path}`;
+  },
 
   // Answers a dialog that is currently blocking the page (normally handled automatically).
   dialog: async (cdp, [action]) => {

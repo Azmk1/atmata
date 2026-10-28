@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   LayoutDashboard,
   MousePointerClick,
@@ -48,6 +48,13 @@ const COMING_SOON: Partial<Record<PageId, string>> = {
 export default function App() {
   const [page, setPage] = useState<PageId>("dashboard");
   const { settings, update, loaded, error } = useAppSettings();
+  const mainRef = useRef<HTMLElement>(null);
+
+  // Every page starts at the top: the scroll container is shared, so without this a
+  // page would open at whatever offset the previous one had been scrolled to.
+  useEffect(() => {
+    mainRef.current?.scrollTo({ top: 0 });
+  }, [page]);
 
   useEffect(() => {
     document.body.classList.toggle("reduce-motion", settings.reducedMotion);
@@ -78,7 +85,11 @@ export default function App() {
   return (
     <div className="system-backdrop flex h-full text-text">
       <Sidebar items={NAV} active={page} onSelect={setPage} />
-      <main className="flex-1 overflow-y-auto p-8" aria-live="polite">
+      <main
+        ref={mainRef}
+        className="flex-1 overflow-y-auto p-8"
+        aria-live="polite"
+      >
         {renderPage()}
       </main>
     </div>

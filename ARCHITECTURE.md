@@ -37,6 +37,18 @@ macros/enigo_macro.rs enigo → SendInput for playback
 
 Persistence (`settings.rs`), the macro store (`macros/store.rs`) and hotkey registration (`hotkeys.rs`) are independent of the engines. `input/lease.rs` is the only shared state between the four things that can act on input.
 
+## Release packaging
+
+`npm run dev` and a packaged build differ only in how the frontend is loaded:
+
+- `tauri build` runs `npm run build` (`tsc` then Vite) and embeds `dist/` in the executable. At runtime the webview loads `http://tauri.localhost/`, served by Tauri from those embedded assets. There is no Vite process, no `localhost:1420` and no watching, so a packaged app needs nothing else running.
+- `tauri.conf.json` carries the identity that everything else derives from: product name and window title (`Universal Desktop Automation`), version (`0.1.0`), publisher and copyright (shown in the executable's file properties and the installer), and the identifier `dev.uda.desktop`. The identifier decides `app_config_dir()` (`%APPDATA%\dev.uda.desktop`), so changing it would orphan existing settings and macros; it stays fixed.
+- Icons come from `src-tauri/icons/`; the Windows build uses `icon.ico` for the executable and the installer.
+- `bundle.targets` is `all`; this phase built the NSIS target only (`npx tauri build --bundles nsis`). The installer is per-user (no elevation, `%LOCALAPPDATA%\Universal Desktop Automation`) and leaves `%APPDATA%\dev.uda.desktop` alone, which is why upgrades keep settings and macros.
+- `bundle.windows.webviewInstallMode` is `downloadBootstrapper`: if WebView2 is missing, the installer fetches Microsoft's bootstrapper. That is the only network step in the whole product, and it is the installer's, not the app's.
+- Development-only behaviour is never compiled in. The devtools port and the recorder's synthetic-input filter are environment variables read at runtime (`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS`, `UDA_TEST_RECORD_INJECTED`), so a release build is identical whether or not the harness launches it.
+- The page container is a single scrolling element; `App` resets its scroll position when the page changes, so a newly opened page starts at the top rather than at the previous page's offset (observed in release QA, then fixed).
+
 ## Key decisions
 
 - **Engines are UI-free and device-free.** `run_clicks` and `run_presses` take a trait object plus a stop flag, so unit tests use fake devices and cover cancellation, error release, modifier ordering and positioning without touching the OS.

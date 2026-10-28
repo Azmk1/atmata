@@ -42,9 +42,19 @@ Universal Desktop Automation sends synthetic mouse and keyboard input to the cur
 - **Validation on both sides.** Limits (interval, hold, delay, repeat count, coordinate integers) are enforced in the UI and again in Rust, because the frontend is not trusted.
 - **Bounded hotkey grammar.** Shortcut text is parsed against a small explicit key list, so a settings file cannot register arbitrary keys.
 
+## Release build and installer
+
+- **The Windows installer and executable are unsigned.** This project has no code-signing certificate, so Windows SmartScreen warns on first run and there is no signature to verify provenance against. Treat a binary as trustworthy only if you built it yourself or trust the source it came from; nothing here claims otherwise. Signing, an update channel and reproducible-build verification are not implemented.
+- **There is no auto-update and no network client**, so the app has no update channel that could be redirected. Upgrading means installing a new build over the old one.
+- **Per-user install, no elevation.** The NSIS package installs under `%LOCALAPPDATA%\Universal Desktop Automation` with a Start Menu shortcut and does not request administrator rights. The uninstaller removes the program files and the shortcut but **keeps** `%APPDATA%\dev.uda.desktop`, so uninstalling is not a data wipe; delete that folder by hand to remove settings and macros.
+- **WebView2.** If the runtime is missing, the installer downloads Microsoft's bootstrapper. That is the only network access in the product, it happens at install time, and it is performed by the installer rather than the app.
+- **Capabilities are minimal.** The main window is granted `core:default` plus the four `global-shortcut` permissions (register, unregister, is-registered, unregister-all). There is no filesystem, shell, HTTP, dialog or process plugin, so the webview cannot read or write files: macro and settings files are written only by Rust commands, under the app config folder, with ids validated as file-name stems and atomic replaces.
+- **The CSP is the same in release**: `default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ipc: http://ipc.localhost`. Inline styles are allowed for the UI; scripts, frames and remote connections are not.
+- **Export writes a copy to the download folder.** The UI hands the JSON to the webview's download handling, so an exported file lands in the system download folder rather than being written by a native command. It never overwrites a saved macro.
+
 ## Test-only surfaces
 
-The desktop acceptance harness (`.uda-test/`) launches the app with `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222` so it can drive the webview over the devtools protocol. That flag is set only by the harness when starting `tauri dev`; a normal `npm run dev` or a packaged build never enables a debugging port. Do not distribute a build launched with that variable, since any local process could then drive the UI.
+The desktop acceptance harness (`.uda-test/`) launches the app with `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222` so it can drive the webview over the devtools protocol. The same variable works for a packaged build, which is how release-mode acceptance was run; it is set only by the harness, and neither the app nor its installer ever sets it. Do not distribute a build launched with that variable, since any local process could then drive the UI.
 
 The harness may also set `UDA_TEST_RECORD_INJECTED=1`, which makes the recorder accept synthetic input so recording can be exercised on a machine with no physical mouse. It affects capture only, is never set by the app, and prints one line to stderr when active. Do not ship or run a build with it set: recorded macros would then include input produced by other automation.
 
