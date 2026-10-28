@@ -21,7 +21,7 @@ export const DEFAULT_PRESS: PressConfig = {
 };
 
 // Must match SCHEMA_VERSION in src-tauri/src/settings.rs.
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 export const DEFAULT_SETTINGS: AppSettings = {
   schemaVersion: SCHEMA_VERSION,
@@ -30,5 +30,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   emergencyStopShortcut: "Ctrl+Alt+Shift+Pause",
   toggleAutoClickerShortcut: "Ctrl+Alt+F1",
   toggleKeyPresserShortcut: "Ctrl+Alt+F2",
+  toggleRecordingShortcut: "Ctrl+Alt+F3",
+  togglePlaybackShortcut: "Ctrl+Alt+F4",
   reducedMotion: false,
 };

@@ -12,6 +12,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 public static class NativeMouse {
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] public static extern int GetSystemMetrics(int index);
   [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
   [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT p);
   [DllImport("user32.dll")] public static extern IntPtr GetAncestor(IntPtr h, uint flags);
@@ -42,8 +43,17 @@ if ($title -notmatch "UDA .*Target \(test\)") {
 
 $down = @{ left = 0x0002; right = 0x0008; middle = 0x0020 }[$Button]
 $up   = @{ left = 0x0004; right = 0x0010; middle = 0x0040 }[$Button]
-[NativeMouse]::SetCursorPos($X, $Y) | Out-Null
-Start-Sleep -Milliseconds 50
+
+# Move with a real absolute mouse event rather than SetCursorPos. SetCursorPos repositions
+# the cursor without going through the input queue, so a low-level hook never sees it and a
+# recording would contain a click with no position. An injected absolute move is visible to
+# hooks (and the recorder ignores it unless its test-only flag is set).
+$w = [NativeMouse]::GetSystemMetrics(0)
+$h = [NativeMouse]::GetSystemMetrics(1)
+$nx = [int][math]::Round($X * 65535.0 / [math]::Max(1, $w - 1))
+$ny = [int][math]::Round($Y * 65535.0 / [math]::Max(1, $h - 1))
+[NativeMouse]::mouse_event(0x8001, $nx, $ny, 0, [UIntPtr]::Zero)
+Start-Sleep -Milliseconds 40
 [NativeMouse]::mouse_event($down, 0, 0, 0, [UIntPtr]::Zero)
 [NativeMouse]::mouse_event($up, 0, 0, 0, [UIntPtr]::Zero)
 Write-Output "sent $Button click at $X,$Y"

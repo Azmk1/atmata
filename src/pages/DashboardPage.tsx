@@ -9,7 +9,11 @@ import type { PageId } from "../App";
 import {
   useClickerStatus,
   useKeyPresserStatus,
+  useRecorderStatus,
+  useMacroPlaybackStatus,
   isActive,
+  isRecording,
+  isPlaying,
 } from "../hooks/useClickerStatus";
 import { statusLabel } from "../lib/status";
 import { api } from "../lib/api";
@@ -21,11 +25,19 @@ interface Props {
 export function DashboardPage({ onOpen }: Props) {
   const status = useClickerStatus();
   const keyStatus = useKeyPresserStatus();
-  const anyActive = isActive(status) || isActive(keyStatus);
+  const recorderStatus = useRecorderStatus();
+  const playbackStatus = useMacroPlaybackStatus();
+  const anyActive =
+    isActive(status) ||
+    isActive(keyStatus) ||
+    isRecording(recorderStatus) ||
+    isPlaying(playbackStatus);
 
   const stopAll = () => {
     void api.clickerStop();
     void api.keyPresserStop();
+    void api.macroStopPlayback();
+    void api.recorderStop();
   };
 
   return (
@@ -112,8 +124,9 @@ export function DashboardPage({ onOpen }: Props) {
         <FeatureCard
           icon={Circle}
           title="Macro Recorder"
-          body="Record and replay input."
-          available={false}
+          body={`Record, edit and replay input. Recorder: ${recorderLabel(recorderStatus.state)}. Playback: ${playbackLabel(playbackStatus.state)}.`}
+          available
+          onOpen={() => onOpen("macroRecorder")}
         />
         <FeatureCard
           icon={Workflow}
@@ -121,6 +134,45 @@ export function DashboardPage({ onOpen }: Props) {
           body="Chain actions together."
           available={false}
         />
+      </section>
+      <section
+        className="system-panel grid gap-4 p-5 sm:grid-cols-2"
+        aria-label="Macro status"
+      >
+        <div>
+          <h3 className="hud-label">Macro recorder</h3>
+          <p
+            className="mt-1 text-lg font-semibold"
+            data-testid="dashboard-recorder-state"
+            data-state={recorderStatus.state}
+          >
+            {recorderLabel(recorderStatus.state)}
+          </p>
+          {recorderStatus.state === "recording" && (
+            <p className="text-xs text-muted">
+              {recorderStatus.events} events captured. Stop with the recording
+              shortcut or the Macro Recorder page.
+            </p>
+          )}
+        </div>
+        <div>
+          <h3 className="hud-label">Macro playback</h3>
+          <p
+            className="mt-1 text-lg font-semibold"
+            data-testid="dashboard-playback-state"
+            data-state={playbackStatus.state}
+          >
+            {playbackLabel(playbackStatus.state)}
+          </p>
+          {playbackStatus.state !== "idle" && (
+            <p className="text-xs text-muted">
+              Event {playbackStatus.progress.index + 1} of{" "}
+              {playbackStatus.progress.eventCount} · repeat{" "}
+              {playbackStatus.progress.repeat} of{" "}
+              {playbackStatus.progress.repeatCount}
+            </p>
+          )}
+        </div>
       </section>
       <section className="system-panel p-5">
         <h3 className="hud-label">Recent activity</h3>
@@ -131,6 +183,42 @@ export function DashboardPage({ onOpen }: Props) {
       </section>
     </div>
   );
+}
+
+function recorderLabel(state: string): string {
+  switch (state) {
+    case "preparing":
+      return "Preparing";
+    case "recording":
+      return "Recording";
+    case "stopping":
+      return "Stopping";
+    case "ready":
+      return "Recording ready to review";
+    case "failed":
+      return "Failed";
+    default:
+      return "Idle";
+  }
+}
+
+function playbackLabel(state: string): string {
+  switch (state) {
+    case "running":
+      return "Playing";
+    case "paused":
+      return "Paused";
+    case "stopping":
+      return "Stopping";
+    case "finished":
+      return "Finished";
+    case "stopped":
+      return "Stopped";
+    case "error":
+      return "Error";
+    default:
+      return "Idle";
+  }
 }
 
 function FeatureCard({

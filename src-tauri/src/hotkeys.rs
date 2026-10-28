@@ -23,6 +23,8 @@ pub enum HotkeyAction {
     EmergencyStop,
     ToggleAutoClicker,
     ToggleKeyPresser,
+    ToggleRecording,
+    TogglePlayback,
 }
 
 impl fmt::Display for HotkeyAction {
@@ -31,6 +33,8 @@ impl fmt::Display for HotkeyAction {
             HotkeyAction::EmergencyStop => "Emergency stop",
             HotkeyAction::ToggleAutoClicker => "Toggle Auto Clicker",
             HotkeyAction::ToggleKeyPresser => "Toggle Key Presser",
+            HotkeyAction::ToggleRecording => "Start/stop recording",
+            HotkeyAction::TogglePlayback => "Play/stop macro",
         })
     }
 }
@@ -41,6 +45,8 @@ pub struct HotkeySet {
     pub emergency_stop: String,
     pub toggle_auto_clicker: String,
     pub toggle_key_presser: String,
+    pub toggle_recording: String,
+    pub toggle_playback: String,
 }
 
 impl HotkeySet {
@@ -49,10 +55,13 @@ impl HotkeySet {
             emergency_stop: settings.emergency_stop_shortcut.clone(),
             toggle_auto_clicker: settings.toggle_auto_clicker_shortcut.clone(),
             toggle_key_presser: settings.toggle_key_presser_shortcut.clone(),
+            toggle_recording: settings.toggle_recording_shortcut.clone(),
+            toggle_playback: settings.toggle_playback_shortcut.clone(),
         }
     }
 
-    fn entries(&self) -> [(HotkeyAction, &str); 3] {
+    /// Registration order: emergency stop first, so it is the first to get a slot.
+    fn entries(&self) -> [(HotkeyAction, &str); 5] {
         [
             (HotkeyAction::EmergencyStop, self.emergency_stop.as_str()),
             (
@@ -63,7 +72,24 @@ impl HotkeySet {
                 HotkeyAction::ToggleKeyPresser,
                 self.toggle_key_presser.as_str(),
             ),
+            (
+                HotkeyAction::ToggleRecording,
+                self.toggle_recording.as_str(),
+            ),
+            (HotkeyAction::TogglePlayback, self.toggle_playback.as_str()),
         ]
+    }
+
+    /// Main keys that must not be recorded into a macro: the ones belonging to the
+    /// shortcut that stops a recording and the emergency stop. Only the main key is
+    /// excluded because the modifier presses around it are indistinguishable from a
+    /// user's own Ctrl press; the recorder trims whatever is left held at the end.
+    pub fn control_keys(&self) -> Vec<String> {
+        [self.toggle_recording.as_str(), self.emergency_stop.as_str()]
+            .iter()
+            .filter_map(|text| KeyCombo::parse(text).ok())
+            .map(|combo| combo.primary_label())
+            .collect()
     }
 }
 
@@ -215,19 +241,32 @@ mod tests {
             emergency_stop: e.into(),
             toggle_auto_clicker: a.into(),
             toggle_key_presser: p.into(),
+            toggle_recording: "Ctrl+Alt+F3".into(),
+            toggle_playback: "Ctrl+Alt+F4".into(),
         }
     }
 
     #[test]
     fn valid_distinct_set_passes() {
         let plan = validate(&set("Ctrl+Alt+Shift+Pause", "Ctrl+Alt+F1", "Ctrl+Alt+F2")).unwrap();
-        assert_eq!(plan.len(), 3);
+        assert_eq!(plan.len(), 5);
+        // Emergency stop is registered first.
+        assert_eq!(plan[0].0, HotkeyAction::EmergencyStop);
     }
 
     #[test]
     fn duplicate_between_app_hotkeys_is_rejected() {
         let err = validate(&set("Ctrl+F1", "Ctrl+F1", "Ctrl+F2")).unwrap_err();
         assert!(err.contains("same shortcut"), "{err}");
+    }
+
+    #[test]
+    fn duplicate_with_a_macro_hotkey_is_rejected() {
+        let mut s = set("Ctrl+F1", "Ctrl+F2", "Ctrl+F3");
+        s.toggle_playback = "Ctrl+F1".into();
+        let err = validate(&s).unwrap_err();
+        assert!(err.contains("Play/stop macro"), "{err}");
+        assert!(err.contains("Emergency stop"), "{err}");
     }
 
     #[test]
@@ -239,6 +278,12 @@ mod tests {
     fn invalid_text_names_the_action() {
         let err = validate(&set("Ctrl+F1", "Ctrl+", "Ctrl+F2")).unwrap_err();
         assert!(err.starts_with("Toggle Auto Clicker:"), "{err}");
+    }
+
+    #[test]
+    fn control_keys_are_the_recording_and_stop_keys() {
+        let keys = set("Ctrl+Alt+Shift+Pause", "Ctrl+Alt+F1", "Ctrl+Alt+F2").control_keys();
+        assert_eq!(keys, vec!["F3".to_string(), "Pause".to_string()]);
     }
 
     #[test]

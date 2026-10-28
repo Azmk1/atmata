@@ -12,6 +12,8 @@ use std::sync::{Arc, Mutex};
 pub enum Owner {
     AutoClicker,
     KeyPresser,
+    MacroRecorder,
+    MacroPlayback,
 }
 
 impl Owner {
@@ -19,12 +21,23 @@ impl Owner {
         match self {
             Owner::AutoClicker => "the Auto Clicker",
             Owner::KeyPresser => "the Key Presser",
+            Owner::MacroRecorder => "the Macro Recorder",
+            Owner::MacroPlayback => "macro playback",
+        }
+    }
+
+    /// What the owner is doing, so the conflict reads naturally for every owner type.
+    fn activity(self) -> &'static str {
+        match self {
+            Owner::AutoClicker | Owner::KeyPresser => "sending input",
+            Owner::MacroRecorder => "recording input",
+            Owner::MacroPlayback => "playing back a macro",
         }
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error("{} is already sending input. Stop it before starting {}.", .current.label(), .requested.label())]
+#[error("{} is already {}. Stop it before starting {}.", .current.label(), .current.activity(), .requested.label())]
 pub struct LeaseConflict {
     pub current: Owner,
     pub requested: Owner,
@@ -135,6 +148,25 @@ mod tests {
         let lease = InputLease::new();
         let _guard = lease.acquire(Owner::AutoClicker).unwrap();
         assert!(lease.acquire(Owner::AutoClicker).is_err());
+    }
+
+    #[test]
+    fn recorder_and_playback_conflicts_read_naturally() {
+        let lease = InputLease::new();
+        let guard = lease.acquire(Owner::MacroRecorder).unwrap();
+        let err = lease.acquire(Owner::MacroPlayback).unwrap_err().to_string();
+        assert_eq!(
+            err,
+            "the Macro Recorder is already recording input. Stop it before starting macro playback."
+        );
+        drop(guard);
+        let guard = lease.acquire(Owner::MacroPlayback).unwrap();
+        let err = lease.acquire(Owner::AutoClicker).unwrap_err().to_string();
+        assert_eq!(
+            err,
+            "macro playback is already playing back a macro. Stop it before starting the Auto Clicker."
+        );
+        drop(guard);
     }
 
     #[test]

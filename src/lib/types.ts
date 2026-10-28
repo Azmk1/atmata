@@ -42,8 +42,85 @@ export interface AppSettings {
   emergencyStopShortcut: string;
   toggleAutoClickerShortcut: string;
   toggleKeyPresserShortcut: string;
+  toggleRecordingShortcut: string;
+  togglePlaybackShortcut: string;
   reducedMotion: boolean;
 }
 
 export type HotkeyAction =
-  "emergencyStop" | "toggleAutoClicker" | "toggleKeyPresser";
+  | "emergencyStop"
+  | "toggleAutoClicker"
+  | "toggleKeyPresser"
+  | "toggleRecording"
+  | "togglePlayback";
+
+// ------------------------------------------------------------------ macros
+
+/// One recorded or edited action. Mirrors `macros::model::EventKind` in Rust: the
+/// event type and its fields sit side by side in the file, which is why this is a
+/// discriminated union on `type` rather than a nested object.
+export type MacroEvent =
+  | { delayMs: number; type: "mouseMove"; x: number; y: number; label?: string }
+  | {
+      delayMs: number;
+      type: "mouseDown" | "mouseUp";
+      button: MouseButton;
+      label?: string;
+    }
+  | { delayMs: number; type: "keyDown" | "keyUp"; key: string; label?: string };
+
+export interface MacroDocument {
+  schemaVersion: number;
+  id: string;
+  name: string;
+  createdAt: string;
+  modifiedAt: string;
+  events: MacroEvent[];
+}
+
+export interface MacroSummary {
+  id: string;
+  name: string;
+  eventCount: number;
+  durationMs: number;
+  modifiedAt: string;
+}
+
+export type RecorderState =
+  "idle" | "preparing" | "recording" | "stopping" | "ready" | "failed";
+
+export interface RecorderStatus {
+  state: RecorderState;
+  events: number;
+  elapsedMs: number;
+  dropped: number;
+  message: string | null;
+}
+
+export type PlaybackState =
+  "idle" | "running" | "paused" | "stopping" | "finished" | "stopped" | "error";
+
+export interface PlaybackProgress {
+  index: number;
+  eventCount: number;
+  repeat: number;
+  repeatCount: number;
+}
+
+export interface PlaybackStats {
+  sent: number;
+  failed: number;
+}
+
+export interface MacroPlaybackStatus {
+  state: PlaybackState;
+  progress: PlaybackProgress;
+  stats: PlaybackStats;
+  message: string | null;
+}
+
+export interface RepairOutcome {
+  document: MacroDocument;
+  removed: number;
+  notes: string[];
+}

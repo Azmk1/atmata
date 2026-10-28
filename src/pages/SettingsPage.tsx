@@ -23,12 +23,16 @@ export function SettingsPage({ settings, onChange, loaded, loadError }: Props) {
 
   const [toggleA, setToggleA] = useState(settings.toggleAutoClickerShortcut);
   const [toggleK, setToggleK] = useState(settings.toggleKeyPresserShortcut);
+  const [toggleRec, setToggleRec] = useState(settings.toggleRecordingShortcut);
+  const [togglePlay, setTogglePlay] = useState(settings.togglePlaybackShortcut);
 
   const saveShortcuts = async () => {
     const next = {
       emergencyStopShortcut: shortcut.trim(),
       toggleAutoClickerShortcut: toggleA.trim(),
       toggleKeyPresserShortcut: toggleK.trim(),
+      toggleRecordingShortcut: toggleRec.trim(),
+      togglePlaybackShortcut: togglePlay.trim(),
     };
     if (Object.values(next).some((v) => v === "")) {
       setError("Each hotkey needs a value, such as Ctrl+Alt+F1.");
@@ -43,7 +47,9 @@ export function SettingsPage({ settings, onChange, loaded, loadError }: Props) {
   const hotkeysDirty =
     shortcut.trim() !== settings.emergencyStopShortcut ||
     toggleA.trim() !== settings.toggleAutoClickerShortcut ||
-    toggleK.trim() !== settings.toggleKeyPresserShortcut;
+    toggleK.trim() !== settings.toggleKeyPresserShortcut ||
+    toggleRec.trim() !== settings.toggleRecordingShortcut ||
+    togglePlay.trim() !== settings.togglePlaybackShortcut;
 
   const toggleReducedMotion = async (checked: boolean) => {
     setNotice(null);
@@ -61,6 +67,8 @@ export function SettingsPage({ settings, onChange, loaded, loadError }: Props) {
     setShortcut(DEFAULT_SETTINGS.emergencyStopShortcut);
     setToggleA(DEFAULT_SETTINGS.toggleAutoClickerShortcut);
     setToggleK(DEFAULT_SETTINGS.toggleKeyPresserShortcut);
+    setToggleRec(DEFAULT_SETTINGS.toggleRecordingShortcut);
+    setTogglePlay(DEFAULT_SETTINGS.togglePlaybackShortcut);
     setError(err);
     if (!err) setNotice("Defaults restored.");
   };
@@ -120,6 +128,28 @@ export function SettingsPage({ settings, onChange, loaded, loadError }: Props) {
             setNotice(null);
           }}
         />
+        <HotkeyField
+          label="Start/stop recording"
+          value={toggleRec}
+          disabled={!loaded}
+          onChange={(v) => {
+            setToggleRec(v);
+            setNotice(null);
+          }}
+        />
+        <HotkeyField
+          label="Play/stop macro"
+          value={togglePlay}
+          disabled={!loaded}
+          onChange={(v) => {
+            setTogglePlay(v);
+            setNotice(null);
+          }}
+        />
+        <p className="text-xs text-muted">
+          The recording shortcut and the emergency stop are never recorded into
+          a macro. The macro shortcut plays the last macro you opened or saved.
+        </p>
         <div>
           <button
             type="button"

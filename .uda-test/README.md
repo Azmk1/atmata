@@ -126,6 +126,49 @@ the foreground for the whole run.
 | Real-OS click suite, target receipt                                        | 5/5 pass and the target logged them: current-cursor click at physical `(500,450)`, 3 left + 2 right + 2 middle at `(400,400)`, delayed click 916 ms after start, 5 continuous clicks with 3.9 ms stop latency                  |
 | 106-cycle Auto Clicker soak                                                | 106 starts / 106 stops through the real UI; 210 clicks delivered to the target; none after the final stop; threads 11 → 8                                                                                                      |
 
+## Phase 2B: recording and playback (same machine)
+
+The recorder ignores synthetic input by design, and this machine has no physical input device the
+harness can steer, so capture was exercised with the documented test-only launch flag:
+
+```bash
+UDA_TEST_RECORD_INJECTED=1 WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--remote-debugging-port=9222" npx tauri dev
+```
+
+A normal launch ignores injected input, which is what stops playback from recording itself; the flag
+only relaxes that check in the recorder and is never set by the app. Recording used real clicks sent
+by `SendClick.ps1` to `UDA Click Target (test)` and real chords sent to `UDA Key Target (test)`, both
+confirmed by the targets' logs rather than by app counters.
+
+| Check                                            | Observation                                                                                                                                                            |
+| ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Record three real clicks                         | Six events (three down/up pairs) with the button of each, saved as `Click trio`; target log matched the click count                                                    |
+| Record mouse movement with clicks                | Moves stored as physical coordinates; `Click moves` replayed both clicks at the recorded points                                                                        |
+| Playback at 2×                                   | The 708 ms gap between two recorded clicks arrived 716 ms apart — speed scaling on real input                                                                          |
+| Record `Ctrl+Shift+H`, mouse held still          | Six events in exact order (Ctrl down, Shift down, H down, H up, Shift up, Ctrl up); the recording stop shortcut itself was excluded from the macro                     |
+| Playback of that chord at 2×                     | Same order, intervals halved; the 3 s gap before the release arrived as 1.5 s                                                                                          |
+| Recorded macros survive a restart                | All three macros were listed after a full app restart and replayed from disk                                                                                           |
+| Repeat count 2, one click macro                  | Exactly four clicks logged by the target, no more after completion                                                                                                     |
+| Pause then resume                                | Target logged nothing during the pause; the remaining events arrived after Resume                                                                                      |
+| Normal Stop during playback                      | Playback reported Stopped, no further events, OS key state clear                                                                                                       |
+| Emergency stop during a 3000 ms held `H`         | H released 39 ms after the hotkey arrived, reverse order, OS key state clear                                                                                           |
+| Ten repeated playbacks of the chord              | Ten clicks over five runs, no keys left down                                                                                                                           |
+| Record / stop / record again, three times        | Hooks installed and removed each time; no duplicate registration and no events left over between sessions                                                              |
+| Lease conflict while a macro plays               | Second start rejected with `macro playback is already playing back a macro. Stop it before starting the Key Presser.`; the running macro finished normally             |
+| Lease conflict in the other direction            | The Auto Clicker was refused with `… Stop it before starting the Auto Clicker.` while playback held the lease, and started after it stopped                            |
+| Malformed import                                 | Rejected with a validation message; the existing library was unchanged                                                                                                 |
+| Hotkey playback with another window focused      | The chord reached the target while the app was in the background                                                                                                       |
+| Graceful close during a 10 s held `Ctrl+Shift+H` | Keys were down at close; H, Shift and Ctrl were released 41 ms after `WM_CLOSE` in reverse order, process gone 50 ms after the request; idle-app close took 145–148 ms |
+| Settings after the 2B upgrade                    | File still held the Phase 2A shape; the app loaded it, filled the new recording/playback hotkeys with defaults and rewrote `schemaVersion` 3 on the next save          |
+
+Two observations worth keeping in mind when reading a run:
+
+- The **first event's `delayMs` is the gap between the click on Record and the user's first action**.
+  A macro recorded after a pause therefore starts with that pause; it is data, not a start delay.
+  Set the field to `0` when a test needs the first event immediately.
+- The key target's log records whatever is typed **while it has focus**. Unrelated keystrokes from
+  the machine show up in it, so compare only the lines bracketed by the expected run.
+
 ## Still manual
 
 - Nothing in the Phase 2A list requires a human at the keyboard, but the following remain

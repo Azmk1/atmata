@@ -2,18 +2,20 @@
 
 A free, open-source, lightweight desktop automation utility for Windows, macOS and Linux. Built with Tauri 2 (Rust backend) and React + TypeScript. No Electron, no account, no telemetry, no cloud, no AI features.
 
-## Status: Phase 2A
+## Status: Phase 2B
 
-| Area                                      | State                                                                                                                  | Verified on Windows |
-| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- | ------------------- |
-| Dashboard                                 | Working: real status for both tools, active indicator, emergency-stop control, no fabricated history                   | Desktop-tested      |
-| Auto Clicker                              | Working: left/right/middle, interval, fixed count or continuous, start delay, current or fixed position, live counters | Desktop-tested      |
-| Key Presser                               | Working: single keys and modifier combinations, interval, hold, start delay, fixed count or continuous, live counters  | Desktop-tested      |
-| Global hotkeys                            | Emergency stop plus toggles for both tools; validated, conflict-checked, persisted                                     | Desktop-tested      |
-| Shared input lease                        | Only one automation may send input at a time; a conflicting start is rejected with an explanation                      | Desktop-tested      |
-| Settings                                  | `schemaVersion` 2 with migration from Phase 1; hotkeys, Key Presser defaults, reduced motion                           | Desktop-tested      |
-| Safety Center                             | Informational                                                                                                          | Desktop-tested      |
-| Macro Recorder, Workflows, My Automations | Placeholder: "Coming in a future phase"                                                                                | —                   |
+| Area                      | State                                                                                                                  | Verified on Windows |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------- | ------------------- |
+| Dashboard                 | Working: real status for both tools, active indicator, emergency-stop control, no fabricated history                   | Desktop-tested      |
+| Auto Clicker              | Working: left/right/middle, interval, fixed count or continuous, start delay, current or fixed position, live counters | Desktop-tested      |
+| Key Presser               | Working: single keys and modifier combinations, interval, hold, start delay, fixed count or continuous, live counters  | Desktop-tested      |
+| Global hotkeys            | Emergency stop plus toggles for both tools; validated, conflict-checked, persisted                                     | Desktop-tested      |
+| Shared input lease        | Only one automation may send input at a time; a conflicting start is rejected with an explanation                      | Desktop-tested      |
+| Settings                  | `schemaVersion` 3 with migration from Phase 1 and 2A; hotkeys, Key Presser defaults, reduced motion                    | Desktop-tested      |
+| Safety Center             | Informational                                                                                                          | Desktop-tested      |
+| Macro Recorder            | Record real mouse and keyboard input, edit the timeline, save locally, replay with speed, repeats and pause/resume     | Desktop-tested      |
+| Macro library             | Save, open, rename, duplicate, delete, export and import versioned macro JSON files                                    | Desktop-tested      |
+| Workflows, My Automations | Placeholder: "Coming in a future phase"                                                                                | —                   |
 
 Terminology used in this repository:
 
@@ -67,15 +69,49 @@ Real-OS tests and the desktop acceptance harness live in [`.uda-test/`](.uda-tes
 
 Modifier combinations press modifiers first, then the main key, and release in reverse order. A normal press is always followed by a release, so a tap never turns into a held key.
 
+## Using the Macro Recorder
+
+1. Open **Macro Recorder** and press **Record**. Leave **Record keyboard input** on to capture keys, or turn it off to record mouse-only (recommended for anything that might involve a password field).
+2. Work normally in the target window. The recorder shows a live event count and timer.
+3. Press **Stop recording**, or the recording shortcut (default `Ctrl+Alt+F3`). Your own stop keystroke is never recorded.
+4. Press **Review N events** to load the recording into the editor. Nothing is on disk yet.
+5. Edit the timeline: change a delay, relabel, insert, reorder or delete events. Invalid sequences are explained and block playback.
+6. Press **Save** to store the macro, then **Play** to replay it against the focused window.
+
+Pause takes effect between events. Stop and the emergency-stop shortcut release everything playback is holding.
+
+## Macro limits
+
+| Limit                     | Value                               |
+| ------------------------- | ----------------------------------- |
+| Events per macro          | 20 000                              |
+| Delay between two events  | 10 minutes                          |
+| Recording session         | 30 minutes, then it stops by itself |
+| Macro file size           | 4 MiB                               |
+| Playback repetitions      | 1–1000                              |
+| Playback speed            | 0.1×–8× real time                   |
+| Page size of the timeline | Only the rows in view are rendered  |
+
+If the recorder cannot keep up, it counts dropped events and says so instead of silently producing an incomplete macro.
+
+## Recording privacy
+
+- Recording only runs during a session you start, and stops when the app closes.
+- Events are held in memory until you save them; there is no automatic save and no autostart recording.
+- Recordings never leave the machine, and the app has no network client.
+- The app cannot reliably detect password fields in arbitrary Windows applications. Turn keyboard recording off for sensitive work; mouse-only recording is supported for exactly that reason.
+
 ## Hotkeys
 
-| Action              | Default                |
-| ------------------- | ---------------------- |
-| Emergency stop      | `Ctrl+Alt+Shift+Pause` |
-| Toggle Auto Clicker | `Ctrl+Alt+F1`          |
-| Toggle Key Presser  | `Ctrl+Alt+F2`          |
+| Action               | Default                |
+| -------------------- | ---------------------- |
+| Emergency stop       | `Ctrl+Alt+Shift+Pause` |
+| Toggle Auto Clicker  | `Ctrl+Alt+F1`          |
+| Toggle Key Presser   | `Ctrl+Alt+F2`          |
+| Start/stop recording | `Ctrl+Alt+F3`          |
+| Play/stop macro      | `Ctrl+Alt+F4`          |
 
-All three are editable in Settings. They are validated before registration (grammar, duplicates, OS rejection), and a rejected change leaves the previous working set in place, so the emergency stop is never silently lost.
+The macro shortcut plays the last macro you opened or saved, once, at normal speed. All five are editable in Settings. They are validated before registration (grammar, duplicates, OS rejection), and a rejected change leaves the previous working set in place, so the emergency stop is never silently lost.
 
 ## Counter semantics
 
@@ -94,6 +130,10 @@ Fixed coordinates and the current cursor position are **physical screen pixels**
 - Input is sent to the focused window only. Background-window input is not implemented.
 - Holding a key and pressing Stop releases it promptly, but an OS input call already in flight cannot be interrupted; there is no hard real-time guarantee on Windows.
 - A forced kill (Task Manager "End task", `taskkill /F`) or a crash cannot release keys the app still holds. Use Stop, the emergency-stop hotkey, or close the window normally.
+- Macro **recording** is only implemented on Windows in this phase. The editor, storage and playback are platform-neutral, but recording elsewhere is not available and is not claimed.
+- Windows input hooks can be blocked by other software. If the hook cannot be installed, recording fails with a clear message and nothing is captured.
+- A macro records one canonical key per event. Left and right variants of a modifier collapse to the same name, keys outside the supported list are not recorded, and characters produced by a different keyboard layout are replayed as the named key, not the character.
+- Macro playback timing is best-effort like every other automation: waits wake every 5 ms, and an OS input call already in flight cannot be interrupted.
 - Wayland (Linux) is not supported for input; see PLATFORM_SUPPORT.md.
 - This tool does not avoid detection and does not protect against bans. Automating input in games or online services may violate their rules.
 

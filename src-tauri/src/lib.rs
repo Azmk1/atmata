@@ -2,6 +2,8 @@ pub mod clicker;
 pub mod hotkeys;
 pub mod input;
 pub mod keyboard;
+pub mod macros;
+pub mod platform;
 pub mod settings;
 
 use clicker::config::ClickerConfig;
@@ -14,6 +16,20 @@ use keyboard::combo::KeyCombo;
 use keyboard::controller::{KeyPresserController, KeyboardFactory};
 use keyboard::engine::{KeyboardInput, PressPlan};
 use keyboard::enigo_backend::EnigoKeyboard;
+use macros::controller::{
+    MacroInputFactory, MacroPlaybackStatus, PlaybackController, RecorderController, RecorderState,
+    RecorderStatus,
+};
+use macros::enigo_macro::EnigoMacroInput;
+use macros::model::{MacroDocument, MacroSummary};
+use macros::playback::{MacroInput, PlaybackPlan};
+use macros::recorder::{CaptureFactory, ExcludedKeys, InputCapture};
+use macros::store::MacroStore;
+use macros::validate;
+#[cfg(not(windows))]
+use platform::UnsupportedCapture as PlatformCapture;
+#[cfg(windows)]
+use platform::WindowsCapture as PlatformCapture;
 use settings::AppSettings;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -22,6 +38,11 @@ use tauri::{AppHandle, Manager, State};
 pub struct AppState {
     pub clicker: ClickerController,
     pub key_presser: KeyPresserController,
+    pub recorder: RecorderController,
+    pub playback: PlaybackController,
+    pub macros: MacroStore,
+    /// Macro the playback hotkey plays. Set when the user opens or saves one.
+    pub active_macro: Mutex<Option<String>>,
     pub settings: Mutex<AppSettings>,
     pub settings_path: PathBuf,
 }
@@ -35,9 +56,33 @@ fn default_keyboard_factory() -> KeyboardFactory {
 }
 
 /// Stops every automation. Used by the emergency-stop hotkey and by shutdown.
+///
+/// Recording is stopped too: the emergency stop means "stop everything now", and a
+/// recording left running would keep watching input after the user asked it to stop.
+/// Whatever was captured up to that point stays available to save.
 pub fn stop_all(state: &AppState) {
     state.clicker.stop();
     state.key_presser.stop();
+    state.playback.stop();
+    state.recorder.stop();
+}
+
+fn default_capture_factory() -> CaptureFactory {
+    Box::new(|| Ok(Box::new(PlatformCapture::new()) as Box<dyn InputCapture>))
+}
+
+fn default_macro_factory() -> MacroInputFactory {
+    Box::new(|| {
+        EnigoMacroInput::new()
+            .map(|i| Box::new(i) as Box<dyn MacroInput>)
+            .map_err(|e| e.to_string())
+    })
+}
+
+/// Keys excluded from recordings: the shortcuts that stop one.
+fn control_keys(state: &AppState) -> ExcludedKeys {
+    let settings = state.settings.lock().expect("settings lock poisoned");
+    ExcludedKeys::new(HotkeySet::from_settings(&settings).control_keys())
 }
 
 fn default_input_factory() -> InputFactory {
@@ -137,6 +182,173 @@ fn validate_press_plan(plan: &PressPlan) -> Result<(), String> {
     Ok(())
 }
 
+// ------------------------------------------------------------------ macros
+
+#[tauri::command]
+fn recorder_start(state: State<'_, AppState>, record_keys: bool) -> Result<(), String> {
+    state.recorder.start(record_keys, control_keys(&state))
+}
+
+#[tauri::command]
+fn recorder_stop(state: State<'_, AppState>) {
+    state.recorder.stop();
+}
+
+#[tauri::command]
+fn recorder_status(state: State<'_, AppState>) -> RecorderStatus {
+    state.recorder.status()
+}
+
+/// Hands the finished recording to the UI. Nothing is written to disk until it is saved.
+#[tauri::command]
+fn recorder_take(state: State<'_, AppState>) -> Option<MacroDocument> {
+    state.recorder.take()
+}
+
+#[tauri::command]
+fn recorder_discard(state: State<'_, AppState>) -> Result<(), String> {
+    state.recorder.discard()
+}
+
+/// A blank draft with a fresh id, so the editor can start from nothing.
+#[tauri::command]
+fn macro_new(name: String) -> MacroDocument {
+    let name = if name.trim().is_empty() {
+        "Untitled macro"
+    } else {
+        name.trim()
+    };
+    MacroDocument::new(name, macros::store::new_id())
+}
+
+#[tauri::command]
+fn macro_list(state: State<'_, AppState>) -> Result<Vec<MacroSummary>, String> {
+    state.macros.list()
+}
+
+#[tauri::command]
+fn macro_load(state: State<'_, AppState>, id: String) -> Result<MacroDocument, String> {
+    let doc = state.macros.load(&id)?;
+    *state
+        .active_macro
+        .lock()
+        .expect("active macro lock poisoned") = Some(doc.id.clone());
+    Ok(doc)
+}
+
+#[tauri::command]
+fn macro_save(state: State<'_, AppState>, document: MacroDocument) -> Result<(), String> {
+    state.macros.save(&document)?;
+    *state
+        .active_macro
+        .lock()
+        .expect("active macro lock poisoned") = Some(document.id);
+    Ok(())
+}
+
+#[tauri::command]
+fn macro_delete(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    state.macros.delete(&id)?;
+    let mut active = state
+        .active_macro
+        .lock()
+        .expect("active macro lock poisoned");
+    if active.as_deref() == Some(id.as_str()) {
+        *active = None;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn macro_duplicate(
+    state: State<'_, AppState>,
+    id: String,
+    name: String,
+) -> Result<MacroDocument, String> {
+    state.macros.duplicate(&id, &name)
+}
+
+#[tauri::command]
+fn macro_rename(
+    state: State<'_, AppState>,
+    id: String,
+    name: String,
+) -> Result<MacroDocument, String> {
+    state.macros.rename(&id, &name)
+}
+
+#[tauri::command]
+fn macro_export(state: State<'_, AppState>, id: String) -> Result<String, String> {
+    state.macros.export(&id)
+}
+
+#[tauri::command]
+fn macro_import(state: State<'_, AppState>, json: String) -> Result<MacroDocument, String> {
+    state.macros.import(&json)
+}
+
+/// Result of a repair: the cleaned document plus a plain description of what changed.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RepairOutcome {
+    document: MacroDocument,
+    removed: usize,
+    notes: Vec<String>,
+}
+
+/// Removes only impossible events (stray releases, duplicate or unreleased presses).
+/// It never adds an event, so the user's intent is preserved.
+#[tauri::command]
+fn macro_repair(document: MacroDocument) -> RepairOutcome {
+    let report = validate::repair(&document.events);
+    let mut document = document;
+    document.events = report.events;
+    RepairOutcome {
+        document,
+        removed: report.removed,
+        notes: report.notes,
+    }
+}
+
+#[tauri::command]
+fn macro_play(
+    state: State<'_, AppState>,
+    document: MacroDocument,
+    repeat_count: u32,
+    speed: f64,
+    start_delay_ms: u64,
+) -> Result<(), String> {
+    // Never replay a macro that is not valid: an unbalanced sequence could leave a key
+    // or button held when playback stops.
+    validate::validate(&document)?;
+    let plan = PlaybackPlan::build(&document.events, repeat_count, speed, start_delay_ms)?;
+    *state
+        .active_macro
+        .lock()
+        .expect("active macro lock poisoned") = Some(document.id);
+    state.playback.start(plan)
+}
+
+#[tauri::command]
+fn macro_pause(state: State<'_, AppState>) -> bool {
+    state.playback.pause()
+}
+
+#[tauri::command]
+fn macro_resume(state: State<'_, AppState>) -> bool {
+    state.playback.resume()
+}
+
+#[tauri::command]
+fn macro_stop_playback(state: State<'_, AppState>) {
+    state.playback.stop();
+}
+
+#[tauri::command]
+fn macro_playback_status(state: State<'_, AppState>) -> MacroPlaybackStatus {
+    state.playback.status()
+}
+
 #[tauri::command]
 fn settings_get(state: State<'_, AppState>) -> AppSettings {
     state
@@ -180,6 +392,8 @@ pub fn apply_hotkeys(app: &AppHandle, set: &HotkeySet) -> Result<(), String> {
             HotkeyAction::EmergencyStop => stop_all(&state),
             HotkeyAction::ToggleAutoClicker => toggle_auto_clicker(&state),
             HotkeyAction::ToggleKeyPresser => toggle_key_presser(&state),
+            HotkeyAction::ToggleRecording => toggle_recording(&state),
+            HotkeyAction::TogglePlayback => toggle_playback(&state),
         }
     })
 }
@@ -223,6 +437,45 @@ fn toggle_key_presser(state: &AppState) {
     }
 }
 
+/// Starts a recording with keys included, or stops the one in progress.
+/// A refused start (unsaved recording, another automation running) is reported in the
+/// recorder status, which the page and Dashboard already poll.
+fn toggle_recording(state: &AppState) {
+    match state.recorder.status().state {
+        RecorderState::Preparing | RecorderState::Recording | RecorderState::Stopping => {
+            state.recorder.stop()
+        }
+        _ => {
+            let _ = state.recorder.start(true, control_keys(state));
+        }
+    }
+}
+
+/// Plays the selected macro with its defaults, or stops playback that is running.
+/// The hotkey deliberately uses 1 repeat, 1× speed and no start delay: it is a quick
+/// run, and the page is where timing is configured.
+fn toggle_playback(state: &AppState) {
+    if state.playback.status().state.is_active() {
+        state.playback.stop();
+        return;
+    }
+    let id = state
+        .active_macro
+        .lock()
+        .expect("active macro lock poisoned")
+        .clone();
+    let Some(id) = id else { return };
+    let Ok(doc) = state.macros.load(&id) else {
+        return;
+    };
+    if validate::validate(&doc).is_err() {
+        return;
+    }
+    if let Ok(plan) = PlaybackPlan::build(&doc.events, 1, 1.0, 0) {
+        let _ = state.playback.start(plan);
+    }
+}
+
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
@@ -234,7 +487,11 @@ pub fn run() {
             let lease = InputLease::new();
             app.manage(AppState {
                 clicker: ClickerController::new(default_input_factory(), lease.clone()),
-                key_presser: KeyPresserController::new(default_keyboard_factory(), lease),
+                key_presser: KeyPresserController::new(default_keyboard_factory(), lease.clone()),
+                recorder: RecorderController::new(default_capture_factory(), lease.clone()),
+                playback: PlaybackController::new(default_macro_factory(), lease),
+                macros: MacroStore::new(dir.join("macros")),
+                active_macro: Mutex::new(None),
                 settings: Mutex::new(loaded),
                 settings_path,
             });
@@ -251,6 +508,26 @@ pub fn run() {
             key_presser_start,
             key_presser_stop,
             key_presser_status,
+            recorder_start,
+            recorder_stop,
+            recorder_status,
+            recorder_take,
+            recorder_discard,
+            macro_new,
+            macro_list,
+            macro_load,
+            macro_save,
+            macro_delete,
+            macro_duplicate,
+            macro_rename,
+            macro_export,
+            macro_import,
+            macro_repair,
+            macro_play,
+            macro_pause,
+            macro_resume,
+            macro_stop_playback,
+            macro_playback_status,
             settings_get,
             settings_save
         ])
@@ -267,6 +544,14 @@ pub fn run() {
                 .shutdown(std::time::Duration::from_millis(500));
             state
                 .key_presser
+                .shutdown(std::time::Duration::from_millis(500));
+            // Playback holds keys and buttons, and the recorder owns an OS input hook:
+            // both have to finish before the process disappears.
+            state
+                .playback
+                .shutdown(std::time::Duration::from_millis(500));
+            state
+                .recorder
                 .shutdown(std::time::Duration::from_millis(500));
         }
     });

@@ -43,11 +43,26 @@ async function connect() {
   });
   let nextId = 0;
   const pending = new Map();
+  const dialogs = [];
   ws.onmessage = (event) => {
     const msg = JSON.parse(event.data);
     if (msg.id && pending.has(msg.id)) {
       pending.get(msg.id)(msg);
       pending.delete(msg.id);
+      return;
+    }
+    // A confirm()/alert() blocks the page until it is answered, which would also block
+    // any command that triggered it. Answer it the way a user would, and record it so
+    // the run can report what was asked.
+    if (msg.method === "Page.javascriptDialogOpening") {
+      dialogs.push(msg.params.message);
+      ws.send(
+        JSON.stringify({
+          id: ++nextId,
+          method: "Page.handleJavaScriptDialog",
+          params: { accept: true },
+        }),
+      );
     }
   };
   const send = (method, params, timeoutMs = REQUEST_TIMEOUT_MS) => {
@@ -79,13 +94,23 @@ async function connect() {
     }
     return reply.result?.result?.value;
   };
-  return { evaluate, close: () => ws.close() };
+  // Page.enable is what delivers javascriptDialogOpening events.
+  await send("Page.enable", {});
+  return { evaluate, send, dialogs, close: () => ws.close() };
 }
 
 const q = (id) => `document.querySelector('[data-testid="${id}"]')`;
 
 const COMMANDS = {
   eval: async (cdp, [expression]) => cdp.evaluate(expression),
+
+  // Answers a dialog that is currently blocking the page (normally handled automatically).
+  dialog: async (cdp, [action]) => {
+    await cdp.send("Page.handleJavaScriptDialog", {
+      accept: action !== "dismiss",
+    });
+    return `dialog ${action ?? "accept"}`;
+  },
 
   click: async (cdp, [id]) =>
     cdp.evaluate(`(() => {
@@ -102,7 +127,9 @@ const COMMANDS = {
       if (!el) throw new Error("no element with data-testid '${id}'");
       const proto = el instanceof HTMLSelectElement
         ? HTMLSelectElement.prototype
-        : HTMLInputElement.prototype;
+        : el instanceof HTMLTextAreaElement
+          ? HTMLTextAreaElement.prototype
+          : HTMLInputElement.prototype;
       Object.getOwnPropertyDescriptor(proto, "value").set.call(el, ${JSON.stringify(value)});
       el.dispatchEvent(new Event(
         el instanceof HTMLSelectElement ? "change" : "input",
@@ -268,6 +295,11 @@ try {
   console.error(`ERROR: ${error.message}`);
   process.exitCode = 1;
 } finally {
+  if (cdp?.dialogs?.length) {
+    console.log(
+      `dialogs accepted (${cdp.dialogs.length}): ${cdp.dialogs.join(" | ")}`,
+    );
+  }
   // Close the debugger socket explicitly and exit, so WebView2's devtools endpoint
   // never keeps a half-open client that would make later runs hang.
   try {

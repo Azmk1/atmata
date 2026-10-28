@@ -2,7 +2,8 @@ use super::{InputError, MouseInput};
 use crate::clicker::config::MouseButton;
 use enigo::{Button, Coordinate, Direction, Enigo, Mouse, Settings};
 
-fn map_button(button: MouseButton) -> Button {
+/// Maps a configured mouse button to the enigo button. Shared with macro playback.
+pub(crate) fn map_button(button: MouseButton) -> Button {
     match button {
         MouseButton::Left => Button::Left,
         MouseButton::Right => Button::Right,

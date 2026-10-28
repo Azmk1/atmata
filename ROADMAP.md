@@ -19,12 +19,18 @@
 
 Acceptance evidence for Phase 2A is recorded in [.uda-test/README.md](.uda-test/README.md). Both tools and the hotkey system were exercised against the real desktop app with real OS input; see that file for what was and was not verified.
 
-## Phase 2B: Macro recorder
+## Phase 2B (done, Windows-accepted)
 
-- Record mouse and keyboard events with timing into a data-only macro file
-- Play back recorded macros through the same engines and input lease
-- Validated import and export of automation files (data only, no scripts)
+- Macro Recorder: real Windows mouse and keyboard capture with per-event timing, a visible recording indicator and a keyboard toggle for mouse-only recordings
+- Editable timeline: change delays, delete, reorder and insert events, with validation that refuses to replay an unbalanced key or button sequence
+- Playback engine: speed scaling, fixed repeats, start delay, pause/resume, Stop and emergency stop, through the same input lease as the other tools
+- Local macro library: atomic versioned JSON files, plus validated import and export with size and event-count limits
+- Recording and playback hotkeys, persisted with the existing settings schema (3)
 - No Lua scripting, no full workflow editor and no updater yet
+
+Acceptance evidence for Phase 2B is recorded in [.uda-test/README.md](.uda-test/README.md). Recording of synthetic input for the harness requires the documented `UDA_TEST_RECORD_INJECTED=1` launch flag; nothing else about capture changes.
+
+Known limits after 2B: recording is Windows-only, a macro records one key per event (chords are separate down/up events), Windows input timing is not hard real-time, and sensitive-field detection is best-effort (documented in [SECURITY.md](SECURITY.md)).
 
 ## Phase 3: Workflows
 

@@ -6,8 +6,11 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Current on-disk schema version. Version 1 was the Phase 1 layout (no version field).
-pub const SCHEMA_VERSION: u32 = 2;
+/// Current on-disk schema version.
+/// 1: Phase 1 layout (no version field).
+/// 2: hotkeys and Key Presser defaults.
+/// 3: macro recording and playback hotkeys.
+pub const SCHEMA_VERSION: u32 = 3;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -19,6 +22,10 @@ pub struct AppSettings {
     pub emergency_stop_shortcut: String,
     pub toggle_auto_clicker_shortcut: String,
     pub toggle_key_presser_shortcut: String,
+    /// Starts and stops a recording session.
+    pub toggle_recording_shortcut: String,
+    /// Plays the selected macro, or stops playback that is running.
+    pub toggle_playback_shortcut: String,
     pub reduced_motion: bool,
 }
 
@@ -31,14 +38,16 @@ impl Default for AppSettings {
             emergency_stop_shortcut: "Ctrl+Alt+Shift+Pause".to_string(),
             toggle_auto_clicker_shortcut: "Ctrl+Alt+F1".to_string(),
             toggle_key_presser_shortcut: "Ctrl+Alt+F2".to_string(),
+            toggle_recording_shortcut: "Ctrl+Alt+F3".to_string(),
+            toggle_playback_shortcut: "Ctrl+Alt+F4".to_string(),
             reduced_motion: false,
         }
     }
 }
 
-/// Brings older files up to the current schema. Version 1 files have no `schemaVersion`
-/// and no hotkey or key presser fields; serde's defaults fill those in, so only the
-/// version number needs setting.
+/// Brings older files up to the current schema. Older files have no `schemaVersion`
+/// (Phase 1) or no macro hotkeys (Phase 2A); serde's defaults fill in every missing
+/// field, so only the version number needs setting. No existing value is overwritten.
 pub fn migrate(mut settings: AppSettings) -> AppSettings {
     if settings.schema_version < SCHEMA_VERSION {
         settings.schema_version = SCHEMA_VERSION;
@@ -110,5 +119,37 @@ mod tests {
         let loaded = load(&path);
         assert!(loaded.reduced_motion);
         assert_eq!(loaded.clicker, ClickerConfig::default());
+    }
+
+    /// A Phase 2A file has no macro hotkeys. Loading it must keep everything it does
+    /// have and add the new fields with defaults, then report the new version.
+    #[test]
+    fn migrates_a_phase_2a_file_without_losing_settings() {
+        let path = temp_path("phase2a.json");
+        fs::write(
+            &path,
+            r#"{
+              "schemaVersion": 2,
+              "clicker": {"button":"right","intervalMs":250,"repeatMode":"count",
+                "repeatCount":7,"startDelayMs":0,"positionMode":"fixed","x":10,"y":20},
+              "keyPresser": {"combo":"Ctrl+S","holdMs":80,"intervalMs":400,
+                "startDelayMs":0,"continuous":true,"repeatCount":3},
+              "emergencyStopShortcut":"Ctrl+Alt+Shift+Pause",
+              "toggleAutoClickerShortcut":"Ctrl+Alt+F1",
+              "toggleKeyPresserShortcut":"Ctrl+Alt+F2",
+              "reducedMotion": true
+            }"#,
+        )
+        .unwrap();
+        let loaded = load(&path);
+        assert_eq!(loaded.schema_version, SCHEMA_VERSION);
+        assert_eq!(loaded.clicker.interval_ms, 250);
+        assert_eq!(loaded.clicker.button, MouseButton::Right);
+        assert_eq!(loaded.key_presser.combo, "Ctrl+S");
+        assert_eq!(loaded.toggle_key_presser_shortcut, "Ctrl+Alt+F2");
+        assert!(loaded.reduced_motion);
+        // New fields appear with their defaults.
+        assert_eq!(loaded.toggle_recording_shortcut, "Ctrl+Alt+F3");
+        assert_eq!(loaded.toggle_playback_shortcut, "Ctrl+Alt+F4");
     }
 }

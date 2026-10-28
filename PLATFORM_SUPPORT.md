@@ -2,14 +2,17 @@
 
 Status legend: **Tested** = exercised on real hardware with real OS input; **Compiles** = built locally or in CI but not exercised; **Unverified** = not built or run.
 
-| Capability                                      | Windows 10/11                                  | macOS      | Linux X11  | Linux Wayland                                              |
-| ----------------------------------------------- | ---------------------------------------------- | ---------- | ---------- | ---------------------------------------------------------- |
-| App builds and launches                         | Tested                                         | Unverified | Unverified | Unverified                                                 |
-| Mouse click (left/right/middle, fixed + cursor) | Tested (real clicks recorded by a test window) | Unverified | Unverified | Not supported                                              |
-| Keyboard press (key and modifier combinations)  | Tested (real key events recorded)              | Unverified | Unverified | Not supported                                              |
-| Key release on stop / emergency stop / app exit | Tested (OS key state checked afterwards)       | Unverified | Unverified | Not supported                                              |
-| Global hotkeys (emergency stop + toggles)       | Tested (while another window had focus)        | Unverified | Unverified | Not supported (global shortcuts are compositor-controlled) |
-| Settings persistence and migration              | Tested (survives restart; file round-trip)     | Unverified | Unverified | Unverified                                                 |
+| Capability                                                | Windows 10/11                                  | macOS                              | Linux X11       | Linux Wayland                                              |
+| --------------------------------------------------------- | ---------------------------------------------- | ---------------------------------- | --------------- | ---------------------------------------------------------- |
+| App builds and launches                                   | Tested                                         | Unverified                         | Unverified      | Unverified                                                 |
+| Mouse click (left/right/middle, fixed + cursor)           | Tested (real clicks recorded by a test window) | Unverified                         | Unverified      | Not supported                                              |
+| Keyboard press (key and modifier combinations)            | Tested (real key events recorded)              | Unverified                         | Unverified      | Not supported                                              |
+| Key release on stop / emergency stop / app exit           | Tested (OS key state checked afterwards)       | Unverified                         | Unverified      | Not supported                                              |
+| Global hotkeys (emergency stop, toggles, record/playback) | Tested (while another window had focus)        | Unverified                         | Unverified      | Not supported (global shortcuts are compositor-controlled) |
+| Settings persistence and migration                        | Tested (survives restart; file round-trip)     | Unverified                         | Unverified      | Unverified                                                 |
+| Macro recording (mouse + keyboard)                        | Tested (low-level hooks; see limitations)      | Not implemented in this phase      | Not implemented | Not implemented                                            |
+| Macro editing, storage, import/export                     | Tested                                         | Unverified (platform-neutral code) | Unverified      | Unverified                                                 |
+| Macro playback (mouse + keyboard, pause/stop)             | Tested (real input recorded by a test window)  | Unverified                         | Unverified      | Not supported                                              |
 
 ## Windows
 
@@ -20,6 +23,11 @@ Status legend: **Tested** = exercised on real hardware with real OS input; **Com
 - Timer granularity for sleeps is about 1–15 ms; interval and hold accuracy measured within a few milliseconds of the configured value (holds of a configured 50 ms were recorded as 50–51 ms, and a configured 200 ms hold as 194–195 ms including the target's message-queue delay).
 - The **first** injected action of a process can be late, because Windows initialises the input path on first use: one measured run produced a 248 ms hold where 50 ms was configured, while every later action in that session was within 1 ms. After the app has sent one action, subsequent holds and intervals meet their configured values.
 - Keyboard input is subject to UIPI like mouse input, so keys cannot reach an elevated window from a normal-privilege process.
+- **Macro recording** uses `WH_KEYBOARD_LL` and `WH_MOUSE_LL` low-level hooks on a dedicated message-pumping thread. Events flagged as injected are ignored, so playback cannot record itself. A hook cannot block or suppress input: every event is passed on with `CallNextHookEx`.
+- Hooks are global. Another application that installs a hook can see the same events; that is a property of Windows, not of this app. If Windows refuses the hook (some security software blocks low-level hooks), recording fails with a clear message and nothing is captured.
+- Keys are recorded as canonical names, not characters. Left and right variants of Ctrl/Alt/Shift collapse to one name, keys outside the supported list (media keys, layout-specific keys, AltGr characters) are not recorded, and replay presses the named physical key, so a different keyboard layout produces layout-appropriate output rather than the recorded character.
+- Mouse-move events are sampled: a move is kept when it travels at least 3 physical pixels or after 30 ms without one. Holds and clicks are always recorded.
+- A key auto-repeat is recorded as one press, not as repeated presses.
 
 ## macOS
 

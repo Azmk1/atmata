@@ -6,7 +6,7 @@ use super::engine::{KeyRef, KeyboardInput};
 use crate::input::InputError;
 use enigo::{Direction, Enigo, Key, Keyboard, Settings};
 
-fn map_modifier(m: Modifier) -> Key {
+pub(crate) fn map_modifier(m: Modifier) -> Key {
     match m {
         Modifier::Ctrl => Key::Control,
         Modifier::Alt => Key::Alt,
@@ -15,7 +15,7 @@ fn map_modifier(m: Modifier) -> Key {
     }
 }
 
-fn map_primary(key: &PrimaryKey) -> Key {
+pub(crate) fn map_primary(key: &PrimaryKey) -> Key {
     match key {
         PrimaryKey::Char(c) => Key::Unicode(*c),
         PrimaryKey::Space => Key::Space,
@@ -67,7 +67,8 @@ fn function_key(n: u8) -> Key {
     }
 }
 
-fn to_enigo(key: &KeyRef) -> Key {
+/// Maps an engine key to the enigo key. Shared with macro playback.
+pub(crate) fn to_enigo(key: &KeyRef) -> Key {
     match key {
         KeyRef::Modifier(m) => map_modifier(*m),
         KeyRef::Primary(p) => map_primary(p),

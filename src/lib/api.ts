@@ -3,7 +3,12 @@ import type {
   AppSettings,
   ClickerConfig,
   ClickerStatus,
+  MacroDocument,
+  MacroPlaybackStatus,
+  MacroSummary,
   PressConfig,
+  RecorderStatus,
+  RepairOutcome,
 } from "./types";
 
 /// True when running inside the Tauri shell (not a plain browser tab).
@@ -23,6 +28,49 @@ export const api = {
   settingsGet: () => invoke<AppSettings>("settings_get"),
   settingsSave: (settings: AppSettings) =>
     invoke<void>("settings_save", { settings }),
+
+  // Macro recording, editing and playback. Nothing here writes to disk except the
+  // explicit save, import, rename and duplicate calls.
+  recorderStart: (recordKeys: boolean) =>
+    invoke<void>("recorder_start", { recordKeys }),
+  recorderStop: () => invoke<void>("recorder_stop"),
+  recorderStatus: () => invoke<RecorderStatus>("recorder_status"),
+  /// Takes the finished recording out of the backend. It is then only in the editor.
+  recorderTake: () => invoke<MacroDocument | null>("recorder_take"),
+  recorderDiscard: () => invoke<void>("recorder_discard"),
+
+  macroNew: (name: string) => invoke<MacroDocument>("macro_new", { name }),
+  macroList: () => invoke<MacroSummary[]>("macro_list"),
+  macroLoad: (id: string) => invoke<MacroDocument>("macro_load", { id }),
+  macroSave: (document: MacroDocument) =>
+    invoke<void>("macro_save", { document }),
+  macroDelete: (id: string) => invoke<void>("macro_delete", { id }),
+  macroDuplicate: (id: string, name: string) =>
+    invoke<MacroDocument>("macro_duplicate", { id, name }),
+  macroRename: (id: string, name: string) =>
+    invoke<MacroDocument>("macro_rename", { id, name }),
+  macroExport: (id: string) => invoke<string>("macro_export", { id }),
+  macroImport: (json: string) =>
+    invoke<MacroDocument>("macro_import", { json }),
+  macroRepair: (document: MacroDocument) =>
+    invoke<RepairOutcome>("macro_repair", { document }),
+  macroPlay: (
+    document: MacroDocument,
+    repeatCount: number,
+    speed: number,
+    startDelayMs: number,
+  ) =>
+    invoke<void>("macro_play", {
+      document,
+      repeatCount,
+      speed,
+      startDelayMs,
+    }),
+  macroPause: () => invoke<boolean>("macro_pause"),
+  macroResume: () => invoke<boolean>("macro_resume"),
+  macroStopPlayback: () => invoke<void>("macro_stop_playback"),
+  macroPlaybackStatus: () =>
+    invoke<MacroPlaybackStatus>("macro_playback_status"),
 };
 
 /// Request sent to the backend for a Key Presser run. Mirrors KeyPresserRequest in Rust.

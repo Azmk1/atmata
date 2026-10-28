@@ -93,6 +93,11 @@ impl KeyCombo {
         Ok(Self { modifiers, key })
     }
 
+    /// Human-readable name of just the main key, e.g. "S" or "F5".
+    pub fn primary_label(&self) -> String {
+        primary_name(&self.key)
+    }
+
     /// Human-readable form, e.g. "Ctrl+Shift+S".
     pub fn label(&self) -> String {
         let mut out: Vec<String> = self

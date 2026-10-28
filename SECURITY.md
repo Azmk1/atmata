@@ -2,7 +2,7 @@
 
 ## What the app does
 
-Universal Desktop Automation sends synthetic mouse and keyboard input to the currently focused window on the user's own machine, and registers three global shortcuts (emergency stop plus two toggles). That is its entire external effect.
+Universal Desktop Automation sends synthetic mouse and keyboard input to the currently focused window on the user's own machine, and registers up to five global shortcuts (emergency stop, one toggle per tool, and record/playback toggles for the Macro Recorder). It also installs low-level input hooks for the length of a recording session you start. That is its entire external effect.
 
 ## What it does not do
 
@@ -15,8 +15,19 @@ Universal Desktop Automation sends synthetic mouse and keyboard input to the cur
 ## Local data
 
 - Settings live in one JSON file in the app config directory (`dev.uda.desktop/settings.json`): tool defaults, hotkey text, reduced-motion preference. Nothing else is stored.
-- Files are written atomically (temp file then rename), and a corrupt file is replaced by defaults rather than blocking startup.
-- No logs are written in production, and no keystrokes or click positions are recorded. The only counters are counts of accepted actions during a run, held in memory.
+- Saved macros live beside it in `dev.uda.desktop/macros/<id>.json`, one file each. They contain only the events you chose to save.
+- Files are written atomically (temp file then rename), and a corrupt settings file is replaced by defaults rather than blocking startup.
+- No logs are written in production, and no keystrokes or click positions are recorded except during a recording session you start. The only counters are counts of accepted actions during a run, held in memory.
+
+## Macro recording and playback
+
+- **Explicit sessions only.** Recording starts from a button or the recording shortcut, shows a live indicator, captures one session at a time and stops when the app closes. There is no hidden monitoring, no autostart and no background capture.
+- **In memory until saved.** A finished recording stays in the app's memory until you save it. There is no automatic save, and starting a new recording is refused while an unsaved one is waiting.
+- **Macros are data, not code.** A macro file is a versioned JSON list of typed events. Playback interprets five fixed event kinds; no field in the file can execute anything, add a loop or address another process.
+- **Synthetic input is ignored.** Windows marks injected events, and the recorder drops them, so playback cannot record itself. A test-only environment variable (`UDA_TEST_RECORD_INJECTED=1`) disables that filter for the desktop harness, which has no physical mouse; it is never set by the app, and the shared input lease still makes recording and playback mutually exclusive while it is on.
+- **No network.** Recordings, like settings, never leave the machine.
+- **Import is bounded and validated.** Import rejects oversized files, unknown schema versions, malformed JSON, unknown keys, impossible sequences and path-like ids, and assigns a new id so it can never overwrite an existing macro.
+- **Sensitive input cannot be detected reliably.** The app has no cross-application way to tell a password field from any other field, so it does not claim to. Keyboard recording can be turned off for that reason, which also avoids installing a keyboard hook at all.
 
 ## Privileges and scope of input
 
@@ -26,7 +37,7 @@ Universal Desktop Automation sends synthetic mouse and keyboard input to the cur
 
 ## Guard rails
 
-- **One input owner.** A shared lease prevents the Auto Clicker and Key Presser from sending input at the same time, which avoids interleaved, unpredictable input.
+- **One input owner.** A shared lease prevents the Auto Clicker, Key Presser and macro playback from sending input at the same time, and refuses a recording session while any of them runs, which avoids interleaved, unpredictable input and keeps a recording free of synthetic events.
 - **Explicit key ownership.** Every key the engine presses is released exactly once, in reverse order, on completion, cancellation, emergency stop, error and normal application exit. A forced kill cannot be handled; see README limitations.
 - **Validation on both sides.** Limits (interval, hold, delay, repeat count, coordinate integers) are enforced in the UI and again in Rust, because the frontend is not trusted.
 - **Bounded hotkey grammar.** Shortcut text is parsed against a small explicit key list, so a settings file cannot register arbitrary keys.
@@ -34,6 +45,8 @@ Universal Desktop Automation sends synthetic mouse and keyboard input to the cur
 ## Test-only surfaces
 
 The desktop acceptance harness (`.uda-test/`) launches the app with `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222` so it can drive the webview over the devtools protocol. That flag is set only by the harness when starting `tauri dev`; a normal `npm run dev` or a packaged build never enables a debugging port. Do not distribute a build launched with that variable, since any local process could then drive the UI.
+
+The harness may also set `UDA_TEST_RECORD_INJECTED=1`, which makes the recorder accept synthetic input so recording can be exercised on a machine with no physical mouse. It affects capture only, is never set by the app, and prints one line to stderr when active. Do not ship or run a build with it set: recorded macros would then include input produced by other automation.
 
 The harness sends real synthetic input to its own test windows. Never point it at other applications, games or windows containing sensitive data.
 
