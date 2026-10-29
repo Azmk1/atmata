@@ -37,14 +37,29 @@ pub enum RunOutcome {
 
 /// Sleeps for `total`, returning `false` early if `stop` is set.
 pub fn interruptible_sleep(total: Duration, stop: &AtomicBool) -> bool {
+    interruptible_sleep_checked(total, stop, || Ok(())).unwrap_or(false)
+}
+
+/// Sleeps for `total` in short slices, returning `false` early if `stop` is set.
+/// `check` runs every slice so a held key or button notices a lost target promptly;
+/// its error ends the run instead of being reported as an ordinary stop.
+pub fn interruptible_sleep_checked<F>(
+    total: Duration,
+    stop: &AtomicBool,
+    mut check: F,
+) -> Result<bool, InputError>
+where
+    F: FnMut() -> Result<(), InputError>,
+{
     let deadline = Instant::now() + total;
     loop {
         if stop.load(Ordering::Relaxed) {
-            return false;
+            return Ok(false);
         }
+        check()?;
         let now = Instant::now();
         if now >= deadline {
-            return true;
+            return Ok(true);
         }
         thread::sleep((deadline - now).min(STOP_POLL));
     }
@@ -66,8 +81,18 @@ pub fn run_clicks(
         };
     }
 
-    if !interruptible_sleep(Duration::from_millis(config.start_delay_ms), stop) {
-        return RunOutcome::Stopped(stats);
+    match interruptible_sleep_checked(Duration::from_millis(config.start_delay_ms), stop, || {
+        input.check_hold()
+    }) {
+        Ok(true) => {}
+        Ok(false) => return RunOutcome::Stopped(stats),
+        Err(e) => {
+            stats.failed_clicks += 1;
+            return RunOutcome::Failed {
+                stats,
+                message: e.to_string(),
+            };
+        }
     }
 
     let interval = Duration::from_millis(config.interval_ms);
@@ -101,8 +126,17 @@ pub fn run_clicks(
             }
         }
 
-        if !interruptible_sleep(interval, stop) {
-            return RunOutcome::Stopped(stats);
+        match interruptible_sleep_checked(interval, stop, || input.check_hold()) {
+            Ok(true) => {}
+            Ok(false) => return RunOutcome::Stopped(stats),
+            Err(e) => {
+                stats.failed_clicks += 1;
+                let _ = input.release(config.button);
+                return RunOutcome::Failed {
+                    stats,
+                    message: e.to_string(),
+                };
+            }
         }
     }
 }
@@ -118,6 +152,7 @@ fn click_once(input: &mut dyn MouseInput, config: &ClickerConfig) -> Result<(), 
 mod tests {
     use super::*;
     use crate::clicker::config::MouseButton;
+    use std::cell::Cell;
 
     #[derive(Default)]
     struct FakeInput {
@@ -125,6 +160,8 @@ mod tests {
         moves: Vec<(i32, i32)>,
         releases: Vec<MouseButton>,
         fail_after: Option<usize>,
+        hold_checks: Cell<usize>,
+        fail_hold_at: Option<usize>,
     }
 
     impl MouseInput for FakeInput {
@@ -143,6 +180,14 @@ mod tests {
         }
         fn release(&mut self, button: MouseButton) -> Result<(), InputError> {
             self.releases.push(button);
+            Ok(())
+        }
+        fn check_hold(&self) -> Result<(), InputError> {
+            let count = self.hold_checks.get() + 1;
+            self.hold_checks.set(count);
+            if self.fail_hold_at == Some(count) {
+                return Err(InputError::Safety("focus lost".into()));
+            }
             Ok(())
         }
     }
@@ -273,6 +318,48 @@ mod tests {
         );
         assert!(input.moves.is_empty());
         assert_eq!(input.clicks.len(), 3);
+    }
+
+    #[test]
+    fn focus_loss_during_start_delay_fails_without_clicking() {
+        let mut input = FakeInput {
+            fail_hold_at: Some(1),
+            ..Default::default()
+        };
+        let stop = Arc::new(AtomicBool::new(false));
+        let cfg = ClickerConfig {
+            start_delay_ms: 50,
+            ..fast_config(3)
+        };
+        match run_clicks(&mut input, &cfg, &stop) {
+            RunOutcome::Failed { stats, message } => {
+                assert_eq!(stats.successful_clicks, 0);
+                assert_eq!(stats.failed_clicks, 1);
+                assert!(message.contains("focus lost"), "{message}");
+            }
+            other => panic!("expected failure, got {other:?}"),
+        }
+        assert!(input.clicks.is_empty());
+    }
+
+    #[test]
+    fn focus_loss_between_clicks_stops_before_the_next_one() {
+        let mut input = FakeInput {
+            fail_hold_at: Some(2),
+            ..Default::default()
+        };
+        let stop = Arc::new(AtomicBool::new(false));
+        // Check 1 is the zero-length start delay; check 2 is the interval after click 1.
+        match run_clicks(&mut input, &fast_config(5), &stop) {
+            RunOutcome::Failed { stats, message } => {
+                assert_eq!(stats.successful_clicks, 1);
+                assert_eq!(stats.failed_clicks, 1);
+                assert!(message.contains("focus lost"), "{message}");
+            }
+            other => panic!("expected failure, got {other:?}"),
+        }
+        assert_eq!(input.clicks.len(), 1);
+        assert_eq!(input.releases.len(), 1);
     }
 
     #[test]

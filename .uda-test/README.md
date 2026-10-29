@@ -25,31 +25,41 @@ intended them.
 
 ## Files
 
-| File                   | Purpose                                                                                                                                                              |
-| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Dpi.ps1`              | Opts the calling script into physical screen coordinates (shared helper).                                                                                            |
-| `Diag.ps1`             | Prints the foreground window and window rects, for focus diagnosis.                                                                                                  |
-| `Activate.ps1`         | Brings a named window to the foreground and verifies it with `GetForegroundWindow`.                                                                                  |
-| `KeyTarget.ps1`        | WinForms window that logs every key-down/key-up with modifiers and timestamps.                                                                                       |
-| `ClickTarget.ps1`      | WinForms window that logs every mouse click with the button and client point.                                                                                        |
-| `KeyState.ps1`         | Reports whether keys are currently held down at the OS level.                                                                                                        |
-| `ReleaseKeys.ps1`      | Releases leftover modifiers after an intentional hard kill.                                                                                                          |
-| `SendClick.ps1`        | Sends a real click at physical coordinates.                                                                                                                          |
-| `SendCombo.ps1`        | Sends a real modifier+key combination (used for global hotkeys).                                                                                                     |     | `cdp.mjs` | Devtools driver: `ready`, `nav`, `click`, `set`, `text`, `state`, `soak`, `shot`, `evalfile`, `connect`, `selectNode`, `drag`, `wheel`, `wf`. |
-| `App.ps1`              | UI Automation helper (`dump`, `ids`, `state`). Kept for inspecting the accessibility tree; not used for the main runs, because WebView2 drops that tree mid-session. |
-| `SendShortcut.ps1`     | Sends the default emergency-stop combination.                                                                                                                        |
-| `SnapWindow.ps1`       | Saves a PNG of the app window (screen capture; can be covered by another window).                                                                                    |
-| `ResizeApp.ps1`        | Resizes the app window to a logical client size, for laptop and minimum-size checks.                                                                                 |
-| `Preflight.ps1`        | Phase 3A safety gate: verifies the target process, window, geometry, ownership of every click point and foreground, then raises the target. Refuses on any mismatch. |
-| `RaiseTarget.ps1`      | Raises the verified target with window management only (no injected input). Invoked by `Preflight.ps1`.                                                              |
-| `RestoreTarget.ps1`    | Moves the test target back to its approved rectangle after the desktop moves it (no activation).                                                                     |
-| `HeldKeyTest.ps1`      | Measures held-key release on emergency stop or graceful close from the target's own timestamps.                                                                      |
-| `SafetyCancelTest.ps1` | Measures cancellation during a held macro key and Stop during a long Delay.                                                                                          |
-| `SoakTest.ps1`         | Measures app threads, handles and private memory around a burst of repeated workflow runs.                                                                           |
-| `CloseApp.ps1`         | Posts `WM_CLOSE` and waits (bounded) for a normal exit.                                                                                                              |
+| File                     | Purpose                                                                                                                                                              |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Dpi.ps1`                | Opts the calling script into physical screen coordinates (shared helper).                                                                                            |
+| `Diag.ps1`               | Prints the foreground window and window rects, for focus diagnosis.                                                                                                  |
+| `Activate.ps1`           | Brings a named window to the foreground and verifies it with `GetForegroundWindow`.                                                                                  |
+| `KeyTarget.ps1`          | WinForms window that logs key-down/key-up with modifiers and timestamps, mouse clicks with client points, and focus activation/deactivation.                         |
+| `ClickTarget.ps1`        | WinForms window that logs every mouse click with the button and client point.                                                                                        |
+| `KeyState.ps1`           | Reports whether keys are currently held down at the OS level.                                                                                                        |
+| `ReleaseKeys.ps1`        | Releases leftover modifiers after an intentional hard kill.                                                                                                          |
+| `SendClick.ps1`          | Sends a real click at physical coordinates.                                                                                                                          |
+| `SendCombo.ps1`          | Sends a real modifier+key combination (used for global hotkeys).                                                                                                     |
+| `cdp.mjs`                | Devtools driver: `ready`, `nav`, `click`, `set`, `text`, `state`, `soak`, `shot`, `evalfile`, `connect`, `selectNode`, `drag`, `wheel`, `wf`.                        |
+| `App.ps1`                | UI Automation helper (`dump`, `ids`, `state`). Kept for inspecting the accessibility tree; not used for the main runs, because WebView2 drops that tree mid-session. |
+| `SendShortcut.ps1`       | Sends the default emergency-stop combination.                                                                                                                        |
+| `SnapWindow.ps1`         | Saves a PNG of the app window (screen capture; can be covered by another window).                                                                                    |
+| `ResizeApp.ps1`          | Resizes the app window to a logical client size, for laptop and minimum-size checks.                                                                                 |
+| `Preflight.ps1`          | Phase 3A safety gate: verifies the target process, window, geometry, ownership of every click point and foreground, then raises the target. Refuses on any mismatch. |
+| `RaiseTarget.ps1`        | Raises the verified target with window management only (no injected input). Invoked by `Preflight.ps1`.                                                              |
+| `RestoreTarget.ps1`      | Moves the test target back to its approved rectangle after the desktop moves it (no activation).                                                                     |
+| `HeldKeyTest.ps1`        | Measures held-key release on emergency stop or graceful close from the target's own timestamps.                                                                      |
+| `SafetyCancelTest.ps1`   | Measures cancellation during a held macro key and Stop during a long Delay.                                                                                          |
+| `SoakTest.ps1`           | Measures app threads, handles and private memory around a burst of repeated workflow runs.                                                                           |
+| `CloseApp.ps1`           | Posts `WM_CLOSE` and waits (bounded) for a normal exit.                                                                                                              |
+| `HoldShortcut.ps1`       | Holds a shortcut's modifiers for a measured time and fires its main key, for barrier tests. Refuses unless the approved target is foreground.                        |
+| `BarrierCancel.ps1`      | Sends the Stop or Emergency Stop chord while a hotkey start is waiting at the barrier. Refuses unless the approved target is foreground.                             |
+| `FocusAfterHold.ps1`     | Waits for a held key in the target log, then focuses the second approved target (window management only).                                                            |
+| `EmergencyAfterHold.ps1` | Waits for a held `E`, rechecks the target's foreground, then sends the emergency chord and records timestamps.                                                       |
+| `ForeignOverlay.ps1`     | A non-activating topmost test window used to cover a click point, for occlusion tests.                                                                               |
+| `Watch.ps1`              | Read-only sampling of foreground and point ownership during a run; reports every violation.                                                                          |
+| `CloseTarget.ps1`        | Posts `WM_CLOSE` to the approved test target and waits (bounded) for it to exit.                                                                                     |
 
 Run the driver as `node cdp.mjs <command> ...` from this directory. Wrap calls with `timeout`
-so a wedged webview can never hang a test run.## Procedure
+so a wedged webview can never hang a test run.
+
+## Procedure
 
 1. Start the app with the devtools port (see above) and wait for `node cdp.mjs ready`.
 2. Start the test window you need at physical `(380,350)`; put test points inside it.
@@ -61,13 +71,14 @@ so a wedged webview can never hang a test run.## Procedure
 
 These scripts inject real input, so each one is bounded to a destination it can prove:
 
-| Script                              | Sends                                                                     | Bound                                                                                                                                                                  |
-| ----------------------------------- | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `SendClick.ps1`                     | a click at given coordinates                                              | refuses unless the top-level window **under the point** is titled `UDA … Target (test)` (exit 6 otherwise). Verified: it refused a point over an unrelated application |
-| `Activate.ps1`                      | a click only on the target's own centre, then an ALT tap as a last resort | the point is computed from the target's own rectangle, and the target is selected by explicit HWND or a unique title match                                             |
-| `SendCombo.ps1`, `SendShortcut.ps1` | a modifier+key combination                                                | goes to whatever holds the foreground, so it is only used with a UDA test target focused; this is inherent to testing global hotkeys                                   |
-| `cdp.mjs`                           | nothing to the OS                                                         | drives the app's webview over the devtools protocol; every request and wait is deadline-bounded                                                                        |
-| `KeyTarget.ps1`, `ClickTarget.ps1`  | nothing                                                                   | only record what arrives; they never inject input                                                                                                                      |
+| Script                                                            | Sends                                                                     | Bound                                                                                                                                                                  |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SendClick.ps1`                                                   | a click at given coordinates                                              | refuses unless the top-level window **under the point** is titled `UDA … Target (test)` (exit 6 otherwise). Verified: it refused a point over an unrelated application |
+| `Activate.ps1`                                                    | a click only on the target's own centre, then an ALT tap as a last resort | the point is computed from the target's own rectangle, and the target is selected by explicit HWND or a unique title match                                             |
+| `SendCombo.ps1`, `SendShortcut.ps1`                               | a modifier+key combination                                                | goes to whatever holds the foreground, so it is only used with a UDA test target focused; this is inherent to testing global hotkeys                                   |
+| `HoldShortcut.ps1`, `BarrierCancel.ps1`, `EmergencyAfterHold.ps1` | a global shortcut and a stop chord while its modifiers are held           | independently verify that the approved target process and HWND still own the foreground immediately before sending; abort on any mismatch                              |
+| `cdp.mjs`                                                         | nothing to the OS                                                         | drives the app's webview over the devtools protocol; every request and wait is deadline-bounded                                                                        |
+| `KeyTarget.ps1`, `ClickTarget.ps1`                                | nothing                                                                   | only record what arrives; they never inject input                                                                                                                      |
 
 The harness therefore cannot click an unrelated window by accident, and cannot type into one except
 through the two combination senders, which the procedure keeps pointed at a test window. Never point
@@ -406,14 +417,132 @@ Notes and limits of this run:
 - One stray `E` sequence and one stray `UP W` / `Escape` appeared in the target log outside the
   bracketed intervals; another automation tool was active on this desktop. No acceptance count above
   includes them, and the preflight was re-run whenever focus or geometry changed.
-- The first injected `E` of a hotkey-started Key Presser run carries the hotkey's own `Ctrl+Alt`, because
-  the app sends the action while the shortcut modifiers are still physically down. That is inherent to
-  starting a run from a chord whose modifiers overlap the first press.
+- The first injected `E` of a hotkey-started Key Presser run carried the hotkey's own `Ctrl+Alt` in
+  this run. **That was a real defect, not an inherent limit.** Phase 3A.2 added the shortcut-release
+  barrier and re-tested the same case; see the next section. The historical observation is kept here
+  rather than rewritten.
 - Windows refused two candidate bindings (`Ctrl+Alt+F8`, `Ctrl+Alt+F12`) with `HotKey already
 registered`; the UI and backend reported this and kept the previous configuration. The final set is
   listed above.
-- Global shortcuts do not lock input to a window. All click evidence above used a fixed point inside
-  the controlled target with the preflight verifying ownership immediately before the run.
+- In this run global shortcuts did not lock input to a window. All click evidence above used a fixed
+  point inside the controlled target with the preflight verifying ownership immediately before the run.
+  Phase 3A.2 adds an optional, session-only target lock.
+
+## Phase 3A.2: hotkey isolation and target lock (Windows 11, 1920×1080 at 125%)
+
+Acceptance was run against the release executable rebuilt after the final pending-start cleanup:
+`src-tauri/target/release/universal-desktop-automation.exe`, 10,267,136 bytes, built
+2026-10-28 23:58:50 local. The desktop was the same Windows 11 build 26100 machine used for 3A.1.
+
+The controlled target was `UDA Key Target (test)`, HWND 5375890, pid 20536. `Preflight.ps1` raised it,
+checked its live command line, title and owner, every point's bounds and owner, and foreground before
+every input-injecting case. Its ready-file rect was L380 T350; the first preflight found it at L509 T270
+and refused the stale point, and it was moved to L300 T250. Later preflights observed L233 T240
+(420×260). Each case used the rect returned by its most recent successful preflight, and the test was
+refused when a point fell outside. A second target `UDA Key Target (test)`, HWND 723156, pid
+24552 at L900 T700, was the new foreground for the focus-loss case. A non-activating foreign test
+window, HWND 1116524, pid 24880 at L430 T370 (260×160), was used only to cover the click point.
+
+Bindings came from the persisted schema-4 settings: Key Presser Start `Ctrl+Alt+F6` / Stop
+`Ctrl+Alt+F7`, Auto Clicker Start `Ctrl+Alt+F9`, Workflow Start `Ctrl+Alt+F11`, Emergency Stop
+`Ctrl+Alt+Shift+Pause`. The selected workflow was `w-lock-nested-macro`, whose Run Macro node plays
+`m-1793237832191-2` (`Accept cancel hold`: Q down, 2500 ms, Q up). `hotkey_status` was `null` at the
+start of the barrier cases; the timeout case deliberately produced a runtime error and the next fresh
+start cleared it.
+
+### Shortcut-release barrier
+
+| Case                                                   | Target-side observation                                                                                                                                                                                                                                                                               |
+| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Start with modifiers held, released within the timeout | Shortcut fired at `04:00:43.231`; `F6` up `.231`; Ctrl up `.582`; **E down `.601`, E up `.701`, no Ctrl/Alt**. `E` arrived 19 ms after the last modifier up and carried `None`. Key Presser status `finished`, 1 successful.                                                                          |
+| Hold modifiers beyond the timeout                      | Shortcut fired at `04:00:51.990`; `F6` up `.990`, modifiers released at `53.582`/`53.619`; **no `E` at any point**. Error: `the Key Presser did not start: the shortcut keys were still held after 1.2 s. Release them and press the shortcut again.` Status stayed at its previous `finished` value. |
+| Stop while the start waits at the barrier              | Start chord at `04:01:14.313`, Stop chord at `.541`, both while Ctrl+Alt were still down; modifiers released `.665`/`.673`; **no `E`**. A fresh `F6` at `04:01:24.481` then produced `E` down `.849` / up `.951`, proving the cancelled start left no stale pending entry.                            |
+| Emergency Stop while the start waits at the barrier    | Start chord at `04:04:31.917`, emergency chord at `32.220`, Ctrl+Alt released `.357`/`.360`; **no `E`**. A fresh `F6` at `04:04:39.817` produced `E` down `.169` / up `.269`, with `hotkey_status` back to `null`.                                                                                    |
+| Rapid repeated Start                                   | Four `F6` presses between `04:06:53.889` and `04:06:54.228`, modifiers released `.510`; exactly **one** `E` down `.532` / up `.632`. Status `finished`, 1 successful, not four runs or four presses.                                                                                                  |
+
+### Target lock
+
+Locking to HWND 5375890 returned `locked: true`, pid 20536, process `powershell.exe`, title
+`UDA Key Target (test)`, `foreground: true`, `available: true`. The lock is session-only and was not
+written to `settings.json`.
+
+| Case                                               | Target-side observation                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Locked Auto Clicker, fixed 470,400                 | Target owned the point. `F9` start at `04:01:41.662`, last modifier up `.893`; real left clicks arrived at **client (161,112), physical 470,400** at `.914` and `42.031`; status `finished`, 2 successful. No input before the barrier passed.                                                                                                                                                                                                                                                             |
+| Clicker interval focus loss (final build)          | A continuous 100 ms clicker was started in locked mode; last target click at `04:19:09.743`. The second target activated at `.778`; the target log has **no click after that**, and the backend changed to `error`: `"UDA Key Target (test)" is not in the foreground. Focus it and try again; target lock never changes focus for you.` (71 successful, 1 failed). The newly focused target logged only `FOCUS activated`, no mouse event.                                                                |
+| Foreign window covers the click point              | The no-activate overlay owned `(470,400)` in 5/5 `Watch.ps1` samples while HWND 5375890 stayed foreground. Clicker start was refused before any mouse event: `Another window covers the point (470, 400). Bring the target to the front or turn off target lock.` The target log contains only the shortcut's own key events, no `MOUSE` line.                                                                                                                                                             |
+| Focus lost during a held key in a nested Run Macro | Workflow `F11` at `04:03:40.714`; Q down `04:03:40.969`. The second approved target activated at `04:03:41.593`; **Q up arrived there at `.596`, 3 ms later**. The original target logged no release because it was no longer focused; the newly focused target received the release, not a new press. Workflow status `failed`: `Run macro failed: Macro "Accept cancel hold" failed: "UDA Key Target (test)" is not in the foreground. Focus it and try again; target lock never changes focus for you.` |
+| Emergency Stop during a held key                   | Workflow `w-accept-hold` pressed E at `04:09:48.586`. The helper's emergency-down timestamp was `.644`; **E up at `.649`, 5 ms later**, Pause up `.713`; workflow `stopped` at node `k-1`. OS state afterwards: Control, Shift, Alt, E, Q, H and Pause all up.                                                                                                                                                                                                                                             |
+| Unlocked mode                                      | With target lock off, a hotkey start still delivered `E` down `04:08:36.034` / up `.135` with no modifiers, and `input_safety_status` reported `locked: false`. This preserves the pre-3A.2 behavior.                                                                                                                                                                                                                                                                                                      |
+
+### Repeated runs and resources
+
+Two measured batches of 20 hotkey-started Key Presser runs were made after the target-lock cases. Every
+run passed its preflight and delivered exactly one `E` down/up pair (first batch: 20/20). The second
+batch also produced 20/20 successful starts. Measurements are from the app process only; WebView2 child
+processes are separate.
+
+| Point                    | Threads | Handles | Private bytes | Working set |
+| ------------------------ | ------- | ------- | ------------- | ----------- |
+| Before batch 1           | 20      | 344     | 5,537,792     | 30,068,736  |
+| After batch 1 (2 s idle) | 20      | 351     | 5,558,272     | 30,224,384  |
+| Before batch 2           | 20      | 351     | 5,558,272     | 30,224,384  |
+| After batch 2 (2 s idle) | 17      | 345     | 5,783,552     | 30,212,096  |
+
+Thread count did not grow (it fell as WebView2 retired idle threads), and handles returned below their
+pre-batch value. Private bytes grew by 245,760 over 40 starts, mostly in the second batch; this is a
+small allocator/runtime delta, not a claim of flat memory. No synthetic key or button remained down,
+and the lease was reusable after the focus-loss failure (the recovery clicker run above started and
+completed).
+
+Idle sampling over 5.01 s measured 0.0156 CPU-seconds, **0.312% of one core**, with 17 threads, 345
+handles, 5,783,552 bytes private and 30,216,192 bytes working set. The app polls the hotkey-error status
+every 2 s and the Input safety status every 1.5 s while Settings is open, so idle CPU is not zero. No
+busy loop or extra process is added by the safety layer.
+
+End-to-end input latency with target lock was indistinguishable from unlocked at the target log's 1 ms
+resolution: locked `E` arrived 19 ms after the last modifier up; unlocked `E` also arrived 19 ms after
+it. That includes the barrier's 15 ms settle interval, one preflight and the per-action identity check.
+No separate microbenchmark is claimed for the check itself.
+
+### Other failure cases and deterministic coverage
+
+An earlier pass on the same build lineage, before the pending-start cleanup, exercised the remaining
+failure paths with target-side evidence: a target closed during macro playback ended the run with no
+input afterwards; a normal window close during a held key released it in 35 ms; focus loss during a
+held key released it in about 1 ms; and focus loss during a 15 s Delay ended the workflow before its
+next key node and released the lease. Those cases are not repeated in the table above because the
+cleanup-only change did not touch their paths.
+
+Deterministic Rust coverage for the new layer lives in `src-tauri/src/input/safety.rs` (17 tests) plus
+the trigger-key mappings in `hotkeys.rs`. It covers barrier success, timeout, cancellation, left/right
+modifier variants, target identity mismatch, disappearance, foreground loss, occluded and out-of-bounds
+points, current-cursor validation, guarded press/release behaviour, focus loss during a held macro
+key, and focus loss during an Auto Clicker start delay/interval. The total suite is 252 passed Rust
+tests (5 real-input smoke tests ignored by default) and 124 frontend tests, including the five Input
+safety component tests.
+
+### UI and visual check
+
+Settings → Input safety rendered at 1400×925 physical (1120×740 logical): heading, explanation, lock
+checkbox, target picker with 13 options (title, process name, PID, foreground marker), apply and refresh
+buttons, status panel and missing-target/focus warnings. The screenshot is
+`screenshots/3a2-input-safety.png` (untracked). The controls are labelled and keyboard-reachable through
+their native checkbox/select/button elements; frontend tests cover window listing, lock/unlock, missing
+selection and disappeared-target feedback.
+
+### Limits of this acceptance
+
+- One Windows 11 machine and one 125% display. The release build is unsigned.
+- The target lock is Windows-only and session-only. It requires the target to be foreground and never
+  raises or focuses it.
+- A focus change can occur after the last check and before `SendInput`; that race is inherent to
+  user-mode checking. The app stops and releases at the next check.
+- The barrier times out after 1.2 s. Holding the shortcut keys longer aborts the start rather than
+  waiting indefinitely, and the app never releases the user's physical keys.
+- The acceptance target is a PowerShell WinForms app; a locked process must be non-elevated, because
+  UIPI still prevents input to elevated windows from this process.
+- No attempt was made to verify anti-cheat, protected or elevated windows; those are out of scope.
 
 ## Still manual
 

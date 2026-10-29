@@ -2,7 +2,7 @@
 
 ## What the app does
 
-Universal Desktop Automation sends synthetic mouse and keyboard input to the currently focused window on the user's own machine, and registers global shortcuts for the emergency stop, the recording control and Start/Stop/Toggle actions for the Auto Clicker, Key Presser, macro playback and Workflow Runner. Up to thirteen optional bindings can be configured; only the emergency stop is mandatory. It also installs low-level input hooks for the length of a recording session you start. That is its entire external effect.
+Universal Desktop Automation sends synthetic mouse and keyboard input to the currently focused window on the user's own machine, and registers global shortcuts for the emergency stop, the recording control and Start/Stop/Toggle actions for the Auto Clicker, Key Presser, macro playback and Workflow Runner. Up to thirteen optional bindings can be configured; only the emergency stop is mandatory. It can optionally lock input to one selected window for the current session. It also installs low-level input hooks for the length of a recording session you start. That is its entire external effect.
 
 ## What it does not do
 
@@ -10,11 +10,11 @@ Universal Desktop Automation sends synthetic mouse and keyboard input to the cur
 - **No accounts, no cloud, no AI features.**
 - **No scripting.** There is no embedded interpreter, and no automation file is executed. Future macro or workflow files are data only.
 - **No process injection, no hooks, no anti-cheat bypasses.** Input is plain `SendInput` (Windows), CoreGraphics (macOS) or XTest (X11). The app does not read other processes' memory or inject code.
-- **No background-window targeting.** Input goes where the OS sends it: the focused window.
+- **No background-window targeting.** Input goes where the OS sends it: the focused window. Target lock can refuse an action, but it never injects into a window that is not foreground.
 
 ## Local data
 
-- Settings live in one JSON file in the app config directory (`dev.uda.desktop/settings.json`): tool defaults, hotkey text, reduced-motion preference. Nothing else is stored.
+- Settings live in one JSON file in the app config directory (`dev.uda.desktop/settings.json`): tool defaults, hotkey text, reduced-motion preference. Target-window selection is deliberately **not** saved: it lives in memory for one app session only, because a stored HWND can be reused by a different window after a restart.
 - Saved macros live beside it in `dev.uda.desktop/macros/<id>.json`, and saved workflows in `dev.uda.desktop/workflows/<id>.json`, one file each. They contain only the data you chose to save.
 - Files are written atomically (temp file then rename), and a corrupt settings file is replaced by defaults rather than blocking startup.
 - No logs are written in production, and no keystrokes or click positions are recorded except during a recording session you start. The only counters are counts of accepted actions during a run, held in memory.
@@ -44,7 +44,8 @@ Universal Desktop Automation sends synthetic mouse and keyboard input to the cur
 - The app runs with the privileges of the user who starts it. Input is subject to UIPI, so it cannot reach elevated windows from a normal-privilege process.
 - The app can only affect the machine it runs on, and only while the user has started a run or pressed a hotkey.
 - The emergency stop stops every automation (both tools, macro playback, recording and a running workflow), releases any key or button the engines still own, and is registered before every other binding. A rejected shortcut change leaves the previous working set registered; if restoring that set also fails, the emergency stop is registered on its own rather than losing global protection.
-- Global shortcuts are triggers, not a target lock. They start the same automations the buttons do and cannot make a fixed-coordinate run safe if the desktop changes; the Settings UI states this explicitly.
+- Global shortcuts are triggers, not a target lock by themselves. They start the same automations the buttons do. A shortcut start first waits for its own modifier and main keys to be physically released, so the target cannot inherit Ctrl/Alt from the chord; the wait is bounded and aborts with no input if the keys stay down.
+- **Target lock is optional and fail-closed.** When enabled, every press checks the selected window's identity and foreground ownership, and every click point also checks its bounds and topmost owner. A mismatch refuses or stops the run, releases automation-owned input and the lease, and reports the reason. It never continues in unlocked mode and never steals focus. The lock is session-only and Windows-only.
 
 ## Guard rails
 
@@ -52,6 +53,8 @@ Universal Desktop Automation sends synthetic mouse and keyboard input to the cur
 - **Explicit key ownership.** Every key the engine presses is released exactly once, in reverse order, on completion, cancellation, emergency stop, error and normal application exit. A forced kill cannot be handled; see README limitations.
 - **Validation on both sides.** Limits (interval, hold, delay, repeat count, coordinate integers) are enforced in the UI and again in Rust, because the frontend is not trusted.
 - **Bounded hotkey grammar.** Shortcut text is parsed against a small explicit key list, so a settings file cannot register arbitrary keys. Empty optional bindings are skipped and an empty emergency stop is rejected.
+- **Target identity is not a title.** The lock captures HWND plus the owning process ID and process creation time. A closed window, a reused handle or a replaced process fails the check; the title is shown for the user, not trusted for identity.
+- **Held input is rechecked.** Keyboard holds, macro waits and workflow delays poll the target policy, so focus loss ends the run promptly and every key the run pressed is released in reverse order. Releases are not gated by the policy: they must reach the OS even when the target has gone.
 - **Selections are ids and are re-checked.** A macro or workflow shortcut stores the saved id, not its name, and the item must still load and validate before a run. A missing, renamed or deleted item produces an error and no input; it never falls back to the last opened file.
 
 ## Release build and installer

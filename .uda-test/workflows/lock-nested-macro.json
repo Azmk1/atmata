@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "w-lock-nested-macro",
+  "name": "Lock nested macro",
+  "createdAt": "2026-10-28T23:00:00Z",
+  "modifiedAt": "2026-10-28T23:00:00Z",
+  "nodes": [
+    { "id": "start-1", "type": "start", "position": { "x": 80.0, "y": 160.0 } },
+    {
+      "id": "rm-1",
+      "type": "runMacro",
+      "macroId": "m-1793237832191-2",
+      "repeatCount": 1,
+      "speed": 1.0,
+      "position": { "x": 280.0, "y": 160.0 }
+    },
+    { "id": "end-1", "type": "end", "position": { "x": 480.0, "y": 160.0 } }
+  ],
+  "edges": [
+    { "id": "e1", "source": "start-1", "target": "rm-1" },
+    { "id": "e2", "source": "rm-1", "target": "end-1" }
+  ]
+}

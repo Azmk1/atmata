@@ -5,7 +5,7 @@
 //! in reverse press order, on every exit path (completion, stop, or error).
 
 use super::combo::{KeyCombo, Modifier, PrimaryKey};
-use crate::clicker::engine::{interruptible_sleep, RunOutcome, RunStats};
+use crate::clicker::engine::{interruptible_sleep_checked, RunOutcome, RunStats};
 use crate::input::InputError;
 use std::sync::atomic::AtomicBool;
 use std::sync::atomic::Ordering;
@@ -23,6 +23,11 @@ pub enum KeyRef {
 pub trait KeyboardInput: Send {
     fn key_down(&mut self, key: &KeyRef) -> Result<(), InputError>;
     fn key_up(&mut self, key: &KeyRef) -> Result<(), InputError>;
+    /// Checked during a hold so a lost target releases the key instead of holding it in
+    /// whatever window is now focused. Fakes and unlocked devices accept by default.
+    fn check_hold(&self) -> Result<(), InputError> {
+        Ok(())
+    }
 }
 
 /// What the Key Presser should do. Times are in milliseconds.
@@ -74,7 +79,9 @@ fn press_once(
     }
     press_key(input, KeyRef::Primary(plan.combo.key.clone()), held)?;
 
-    let completed = interruptible_sleep(Duration::from_millis(plan.hold_ms), stop);
+    let completed = interruptible_sleep_checked(Duration::from_millis(plan.hold_ms), stop, || {
+        input.check_hold()
+    })?;
     // Release the primary first, then modifiers in reverse, whatever happened.
     held.release_all(input)?;
     Ok(completed)
@@ -101,8 +108,18 @@ pub fn run_presses(
     let mut stats = RunStats::default();
     let mut held = Held::default();
 
-    if !interruptible_sleep(Duration::from_millis(plan.start_delay_ms), stop) {
-        return RunOutcome::Stopped(stats);
+    match interruptible_sleep_checked(Duration::from_millis(plan.start_delay_ms), stop, || {
+        input.check_hold()
+    }) {
+        Ok(true) => {}
+        Ok(false) => return RunOutcome::Stopped(stats),
+        Err(e) => {
+            stats.failed_clicks += 1;
+            return RunOutcome::Failed {
+                stats,
+                message: e.to_string(),
+            };
+        }
     }
 
     let mut attempted: u64 = 0;
@@ -129,8 +146,19 @@ pub fn run_presses(
             }
         }
 
-        if !interruptible_sleep(Duration::from_millis(plan.interval_ms), stop) {
-            return RunOutcome::Stopped(stats);
+        match interruptible_sleep_checked(Duration::from_millis(plan.interval_ms), stop, || {
+            input.check_hold()
+        }) {
+            Ok(true) => {}
+            Ok(false) => return RunOutcome::Stopped(stats),
+            Err(e) => {
+                stats.failed_clicks += 1;
+                let _ = held.release_all(input);
+                return RunOutcome::Failed {
+                    stats,
+                    message: e.to_string(),
+                };
+            }
         }
     }
 }

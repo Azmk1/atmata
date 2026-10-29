@@ -2,7 +2,7 @@
 
 A free, open-source, lightweight desktop automation utility for Windows, macOS and Linux. Built with Tauri 2 (Rust backend) and React + TypeScript. No Electron, no account, no telemetry, no cloud, no AI features.
 
-## Status: Phase 3A.1
+## Status: Phase 3A.2
 
 | Area                    | State                                                                                                                  | Verified on Windows |
 | ----------------------- | ---------------------------------------------------------------------------------------------------------------------- | ------------------- |
@@ -10,6 +10,7 @@ A free, open-source, lightweight desktop automation utility for Windows, macOS a
 | Auto Clicker            | Working: left/right/middle, interval, fixed count or continuous, start delay, current or fixed position, live counters | Desktop-tested      |
 | Key Presser             | Working: single keys and modifier combinations, interval, hold, start delay, fixed count or continuous, live counters  | Desktop-tested      |
 | Global hotkeys          | Start, Stop and Toggle for each tool, selected macro/workflow, recording and emergency stop; validated and persisted   | Desktop-tested      |
+| Input safety            | Shortcut-release barrier before hotkey starts; optional session-only target-window lock checked before every action    | Desktop-tested      |
 | Shared input lease      | Only one automation may send input at a time; a conflicting start is rejected with an explanation                      | Desktop-tested      |
 | Settings                | `schemaVersion` 4 with migration from Phase 1, 2A and 3A; hotkeys, selections, tool defaults, reduced motion           | Desktop-tested      |
 | Safety Center           | Informational                                                                                                          | Desktop-tested      |
@@ -115,7 +116,7 @@ Pause takes effect between events. Stop and the emergency-stop shortcut release 
 4. Press **Save** at any point: an unfinished workflow is kept as a draft. **Run** only starts when the whole path is valid.
 5. While a run is active the current node is highlighted and the panel shows progress. **Pause** takes effect at the next node boundary (or between a macro node’s own events); **Stop** and the emergency-stop shortcut release every key and button the run pressed.
 
-A running workflow owns input for its whole duration, so the Auto Clicker, Key Presser, Macro Recorder and macro playback are refused until it stops. Fixed coordinates hit whatever is at that screen point if a window moves.
+A running workflow owns input for its whole duration, so the Auto Clicker, Key Presser, Macro Recorder and macro playback are refused until it stops. Without target lock, fixed coordinates hit whatever is at that screen point if a window moves; turn on Input safety to make that a refusal instead.
 
 ## Using global shortcuts
 
@@ -128,6 +129,21 @@ Open **Settings → Global hotkeys**. Each tool has its own **Start**, **Stop** 
 For macro playback and workflows, choose a saved item in the same section. The shortcut starts exactly that saved macro or workflow, even when this window is in the background. If the item was deleted, the shortcut reports an error in Settings and starts nothing; it never falls back to whatever was opened last.
 
 Optional Start and Stop actions ship unassigned, because adding more `Ctrl+Alt+Fn` defaults would collide with common Windows shortcuts. The established toggles and the emergency stop keep their defaults. Leave a binding empty to disable it, or use **Clear**. A rejected change leaves the previous working set registered, including the emergency stop.
+
+Start and Toggle wait for the shortcut's own keys to be released before the first automated key or click. Otherwise `Ctrl+Alt+F6` could start an `E` presser while Ctrl and Alt are still down, and the target would receive `Ctrl+Alt+E`. The wait is bounded at 1.2 s: if the keys stay down, nothing is injected and the app reports which shortcut timed out. Stop cancels a start that is still waiting.
+
+## Using input safety
+
+**Settings → Input safety** can lock every automation to one window. Pick a window, then **Lock to selected window**. While locked:
+
+- The window must still exist with the same handle, process and process creation time.
+- It must be the foreground window; the app never focuses it for you.
+- For a click, the point must lie inside that window and no other window may cover it.
+- If any check fails, the start is refused or the run stops with a clear reason. The app never falls back to unlocked behaviour.
+
+The lock is session-only. A Windows handle can be reused after the app or target restarts, so saving it would be a promise the app cannot keep. Recording is unaffected: it observes input and does not target a window.
+
+Target lock does not make automation safe against every race. Windows can change focus between the final check and the input call; what the lock guarantees is that the check happens immediately before every press, and that a failure stops the run and releases what it owned.
 
 ## Macro limits
 
@@ -165,13 +181,14 @@ If the recorder cannot keep up, it counts dropped events and says so instead of 
 
 ## Hotkeys
 
-| Action                | Default                |
-| --------------------- | ---------------------- |
-| Emergency stop        | `Ctrl+Alt+Shift+Pause` |
-| Toggle Auto Clicker   | `Ctrl+Alt+F1`          |
-| Toggle Key Presser    | `Ctrl+Alt+F2`          |
-| Start/stop recording  | `Ctrl+Alt+F3`          |
-| Toggle macro playback | `Ctrl+Alt+F4`          |     | Start and Stop for every tool, plus the workflow Toggle | Not assigned |
+| Action                                                  | Default                |
+| ------------------------------------------------------- | ---------------------- |
+| Emergency stop                                          | `Ctrl+Alt+Shift+Pause` |
+| Toggle Auto Clicker                                     | `Ctrl+Alt+F1`          |
+| Toggle Key Presser                                      | `Ctrl+Alt+F2`          |
+| Start/stop recording                                    | `Ctrl+Alt+F3`          |
+| Toggle macro playback                                   | `Ctrl+Alt+F4`          |
+| Start and Stop for every tool, plus the workflow Toggle | Not assigned           |
 
 All bindings are editable in Settings and are captured as a combination containing at least one modifier. They are validated before registration (grammar, duplicates, OS rejection), and a rejected change leaves the previous working set in place, so the emergency stop is never silently lost. Shortcut starts use the saved tool configuration; a selected macro or workflow is started with one repeat, normal speed and no start delay.
 
@@ -189,17 +206,19 @@ Fixed coordinates and the current cursor position are **physical screen pixels**
 
 Measured on the installed release build, not the development build:
 
-| Check                                       | Result                                                                              |
-| ------------------------------------------- | ----------------------------------------------------------------------------------- |
-| Cold launch to a window                     | 371 ms                                                                              |
-| Launch to a usable webview                  | ~1.5 s (devtools endpoint answered at 1.55 s)                                       |
-| Idle memory                                 | 5.5 MB app + ~150 MB over six WebView2 processes (357 MB working set)               |
-| Idle CPU                                    | 0.03% of one core                                                                   |
-| Release executable / installer              | 9.7 MB / 2.1 MB                                                                     |
-| All three automation tools, hotkeys, macros | Ran against controlled test windows; see [.uda-test/README.md](.uda-test/README.md) |
-| Close during playback with keys held        | Keys released in reverse order, process gone in 120 ms, nothing stuck               |
-| Close during recording                      | Process gone in 123 ms, hooks removed, nothing written                              |
-| Auto Clicker soak                           | 120 Start/Stop cycles, no clicks after the last stop, thread count stable           |
+| Check                                       | Result                                                                                     |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| Cold launch to a window                     | 371 ms                                                                                     |
+| Launch to a usable webview                  | ~1.5 s (devtools endpoint answered at 1.55 s)                                              |
+| Idle memory                                 | 5.5 MB app + ~150 MB over six WebView2 processes (357 MB working set)                      |
+| Idle CPU                                    | 0.312% of one core (5 s sample after Phase 3A.2, including the 2 s hotkey-status poll)     |
+| Release executable / installer              | 9.7 MB / 2.1 MB                                                                            |
+| All three automation tools, hotkeys, macros | Ran against controlled test windows; see [.uda-test/README.md](.uda-test/README.md)        |
+| Hotkey-release barrier                      | No target input while shortcut modifiers were held; 1.2 s timeout refused with no key sent |
+| Target lock                                 | Foreground-only checks, covered-point refusal, focus-loss release; see acceptance record   |
+| Close during playback with keys held        | Keys released in reverse order, process gone in 120 ms, nothing stuck                      |
+| Close during recording                      | Process gone in 123 ms, hooks removed, nothing written                                     |
+| Auto Clicker soak                           | 120 Start/Stop cycles, no clicks after the last stop, thread count stable                  |
 
 Limits of that evidence: one machine, one display scale, no code signing, and macOS/Linux were not built or run. Timing figures are measurements from single runs, not benchmarks.
 
@@ -208,7 +227,12 @@ Limits of that evidence: one machine, one display scale, no code signing, and ma
 - The installer is unsigned and there is no auto-update; a new version has to be installed by hand over the old one.
 - The first action after the app starts can be late: Windows pays a one-time initialisation cost for the process's first injected input. Measured once as a 248 ms hold where 50 ms was configured; every later action in the same session matched its configured hold within 1 ms.
 - Tool pages poll the backend every 150 ms while a run is active and once a second while idle, so a run started by a global hotkey appears in the UI within about a second. An idle app is therefore not fully timer-free.
-- Global shortcuts control the automation, not the target window. They do not lock input to the window you intended, so a fixed-coordinate run still clicks whatever is at that screen point. A dedicated target-window lock remains a future safety milestone.
+- The optional target lock is **Windows-only and session-only**. It is not persisted across an app restart, because a saved HWND can point at a different window by then.
+- Target lock requires the selected window to be in the foreground. It never steals focus, never raises the window and never injects into a background window.
+- A Windows focus change can happen between the last safety check and the input call. The window can therefore lose one action even with the lock on; the app stops and releases owned input at the next check.
+- Locking is identity-based (HWND plus owning process and process creation time), not title-based. If the target is replaced or its process exits, runs are refused until you pick a window again.
+- Fixed coordinates are physical screen pixels, including negative coordinates on monitors left of or above the primary display. Moving or resizing the target after recording can put a saved point outside it; those clicks are refused rather than clamped.
+- Startup from a global shortcut waits up to 1.2 s for its own keys to come up. Holding them longer aborts that start with an error; the next press can start normally.
 - Start/Stop/Toggle share the one input lease with the buttons and the emergency stop; a shortcut cannot start a second tool while another owns input, and the refusal names the current owner.
 - Optional Start/Stop bindings are unassigned by default to avoid inventing conflicting Windows shortcuts. A combination already owned by another program is refused when saved, and the previous emergency stop stays registered.
 - The selected macro or workflow id is stored, not its name. Deleting the saved item makes the shortcut report that it is no longer available instead of running something else.
@@ -222,7 +246,7 @@ Limits of that evidence: one machine, one display scale, no code signing, and ma
 - **Export** hands the file to the webview's download handling, so it lands in the system download folder. The app does not prompt for a location, and it never overwrites a saved macro: exports are copies.
 - Workflows execute **linearly** in this phase: no conditions, variables, loops, triggers or branching. Branches and loops are rejected with an explanation rather than guessed at.
 - A workflow owns the input lease for its whole run. Recording cannot start in parallel; there is no queueing.
-- Workflow click coordinates are physical and fixed. There is no foreground-window guard yet, so a moved window means the click lands somewhere else.
+- Workflow click coordinates are physical and fixed. With target lock off there is no foreground-window guard, so a moved window means the click lands somewhere else; with it on, a covered or out-of-bounds point stops the run.
 - Workflow pause is a node-boundary pause (and event-boundary inside a macro). A Key Press hold finishes before the pause, deliberately, so pausing cannot leave a key down.
 - The Workflow Builder adds `@xyflow/react` (React Flow) for the canvas. It is loaded with the page; no other editor dependency was added.
 - Pages under automation keep polling while visible, and switching pages resets their scroll position; that is deliberate, so a page never opens half-scrolled.

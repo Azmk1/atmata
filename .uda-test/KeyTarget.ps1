@@ -53,6 +53,17 @@ $form.add_MouseDown({
   Add-Content -Path $LogPath -Value ("{0}`tMOUSE`t{1}`t{2}`t{3}" -f $ts, $e.Button, $e.X, $e.Y)
 })
 
+# Focus changes are logged too, so release latency after a focus loss can be measured
+# from the receiving target's own timestamps.
+$form.add_Activated({
+  $ts = [DateTime]::UtcNow.ToString("HH:mm:ss.fff")
+  Add-Content -Path $LogPath -Value ("{0}`tFOCUS`tactivated" -f $ts)
+})
+$form.add_Deactivated({
+  $ts = [DateTime]::UtcNow.ToString("HH:mm:ss.fff")
+  Add-Content -Path $LogPath -Value ("{0}`tFOCUS`tdeactivated" -f $ts)
+})
+
 # Log every key-down and key-up with a UTC timestamp and the modifier state.
 $form.add_KeyDown({
   param($sender, $e)

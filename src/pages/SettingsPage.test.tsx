@@ -8,6 +8,10 @@ const mocks = vi.hoisted(() => ({
   hotkeyStatus: vi.fn(),
   macroList: vi.fn(),
   workflowList: vi.fn(),
+  inputSafetyList: vi.fn(),
+  inputSafetyStatus: vi.fn(),
+  inputSafetyLock: vi.fn(),
+  inputSafetyUnlock: vi.fn(),
 }));
 
 vi.mock("../lib/api", () => ({
@@ -15,6 +19,10 @@ vi.mock("../lib/api", () => ({
     hotkeyStatus: mocks.hotkeyStatus,
     macroList: mocks.macroList,
     workflowList: mocks.workflowList,
+    inputSafetyList: mocks.inputSafetyList,
+    inputSafetyStatus: mocks.inputSafetyStatus,
+    inputSafetyLock: mocks.inputSafetyLock,
+    inputSafetyUnlock: mocks.inputSafetyUnlock,
   },
   isTauri: () => true,
 }));
@@ -49,6 +57,22 @@ describe("SettingsPage global hotkeys", () => {
     mocks.hotkeyStatus.mockResolvedValue(null);
     mocks.macroList.mockResolvedValue([]);
     mocks.workflowList.mockResolvedValue([workflow]);
+    mocks.inputSafetyList.mockResolvedValue([]);
+    mocks.inputSafetyStatus.mockResolvedValue({
+      locked: false,
+      target: null,
+      error: null,
+    });
+    mocks.inputSafetyLock.mockResolvedValue({
+      locked: false,
+      target: null,
+      error: null,
+    });
+    mocks.inputSafetyUnlock.mockResolvedValue({
+      locked: false,
+      target: null,
+      error: null,
+    });
   });
 
   it("captures a combination and shows it before saving", async () => {

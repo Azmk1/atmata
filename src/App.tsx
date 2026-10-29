@@ -8,6 +8,7 @@ import {
   ListChecks,
   ShieldCheck,
   Settings as SettingsIcon,
+  AlertTriangle,
 } from "lucide-react";
 import { Sidebar, type NavItem } from "./components/Sidebar";
 import { DashboardPage } from "./pages/DashboardPage";
@@ -19,6 +20,7 @@ import { KeyPresserPage } from "./pages/KeyPresserPage";
 import { MacroRecorderPage } from "./pages/MacroRecorderPage";
 import { WorkflowBuilderPage } from "./pages/WorkflowBuilderPage";
 import { useAppSettings } from "./hooks/useAppSettings";
+import { api, isTauri } from "./lib/api";
 
 export type PageId =
   | "dashboard"
@@ -49,6 +51,30 @@ export default function App() {
   const [page, setPage] = useState<PageId>("dashboard");
   const { settings, update, loaded, error } = useAppSettings();
   const mainRef = useRef<HTMLElement>(null);
+  const [hotkeyError, setHotkeyError] = useState<string | null>(null);
+
+  // A hotkey can be refused while this window is in the background (for example, its
+  // shortcut keys were still held at the barrier). Surface that reason on every page.
+  useEffect(() => {
+    if (!isTauri()) return;
+    let cancelled = false;
+    const read = () => {
+      api
+        .hotkeyStatus()
+        .then((message) => {
+          if (!cancelled) setHotkeyError(message);
+        })
+        .catch(() => {
+          // Advisory only; the next poll retries.
+        });
+    };
+    read();
+    const timer = window.setInterval(read, 2000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, []);
 
   // Every page starts at the top: the scroll container is shared, so without this a
   // page would open at whatever offset the previous one had been scrolled to.
@@ -92,6 +118,19 @@ export default function App() {
         className="flex-1 overflow-y-auto p-8"
         aria-live="polite"
       >
+        {page !== "settings" && hotkeyError && (
+          <div
+            role="alert"
+            className="mx-auto mb-6 flex max-w-4xl items-start gap-2 rounded-lg border border-warn/50 bg-warn/10 p-3 text-sm text-warn"
+          >
+            <AlertTriangle
+              size={16}
+              className="mt-0.5 shrink-0"
+              aria-hidden="true"
+            />
+            <span>{hotkeyError}</span>
+          </div>
+        )}
         {renderPage()}
       </main>
     </div>

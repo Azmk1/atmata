@@ -9,6 +9,8 @@ import type {
   PressConfig,
   RecorderStatus,
   RepairOutcome,
+  SafetyStatus,
+  WindowTarget,
   WorkflowDocument,
   WorkflowStatus,
   WorkflowSummary,
@@ -33,6 +35,13 @@ export const api = {
     invoke<void>("settings_save", { settings }),
   /// Why the last hotkey registration failed, if it did.
   hotkeyStatus: () => invoke<string | null>("hotkey_status"),
+
+  /// Session-only target-window lock. The identity is never persisted.
+  inputSafetyList: () => invoke<WindowTarget[]>("input_safety_list"),
+  inputSafetyStatus: () => invoke<SafetyStatus>("input_safety_status"),
+  inputSafetyLock: (hwnd: number) =>
+    invoke<SafetyStatus>("input_safety_lock", { hwnd }),
+  inputSafetyUnlock: () => invoke<SafetyStatus>("input_safety_unlock"),
 
   // Macro recording, editing and playback. Nothing here writes to disk except the
   // explicit save, import, rename and duplicate calls.

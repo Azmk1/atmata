@@ -73,7 +73,23 @@ Known limits after 3A: linear execution only, fixed click coordinates (no foregr
 
 Acceptance evidence for Phase 3A.1 is recorded in [.uda-test/README.md](.uda-test/README.md).
 
-Known limits after 3A.1: global shortcuts do not lock input to an intended window, optional Start/Stop defaults are unassigned, and a combination already owned by another program has to be changed by the user.
+Known limits after 3A.1: optional Start/Stop defaults are unassigned, and a combination already owned by another program has to be changed by the user.
+
+## Phase 3A.2 (done, Windows-accepted)
+
+- Shared shortcut-release barrier for every hotkey-started automation: tracks the triggering virtual keys, accepts either left/right modifier, settles for 15 ms, times out at 1.2 s, and is cancelled by Stop or Emergency Stop
+- No automated input before the barrier passes; a timeout is an actionable error and a pending start cannot block later starts
+- Shared `InputSafety` policy wrapped around the mouse, keyboard and macro devices, so all four tools and nested Run Macro nodes obey the same rules
+- Optional session-only target-window lock by HWND plus owning PID and process creation time
+- Foreground-only enforcement before every press, point-inside-window and `WindowFromPoint` ownership checks, current-cursor validation, and release without blocking
+- Focus-loss detection during delays, waits and held keys; failed target checks report a failure, release owned input and release the lease
+- Settings → Input safety: window picker with title, process, PID, foreground and availability; lock enable/disable, missing-target and focus warnings, lock explanation
+- Deterministic fake-probe tests for barrier success, timeout, cancellation, modifier variants, identity mismatch, disappearance, focus loss, occluded and out-of-bounds points, current cursor, guarded releases and held-key focus loss
+- Acceptance against the release build with real Windows input, including target-side key logs and a foreign overlay
+
+Acceptance evidence for Phase 3A.2 is recorded in [.uda-test/README.md](.uda-test/README.md).
+
+Known limits after 3A.2: target lock is Windows-only and session-only, it requires the target to be foreground and never raises it, and a focus change between the final check and the OS call remains an unavoidable race. The barrier waits at most 1.2 s and cannot release a user's physical keys.
 
 ## Phase 3B: Richer workflows
 

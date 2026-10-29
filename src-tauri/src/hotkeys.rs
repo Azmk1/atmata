@@ -289,24 +289,30 @@ fn code_for(key: &crate::keyboard::combo::PrimaryKey) -> Option<Code> {
     })
 }
 
-/// Registers the full set. `on_press` receives the action for each key-down.
+/// Registers the full set. `on_press` receives the action and the physical virtual-key
+/// codes of the triggering shortcut, so the caller can wait for those keys to be released
+/// before injecting input.
 /// Validation runs first; on any OS failure every shortcut from this call is removed.
 pub fn register_all<F>(app: &AppHandle, set: &HotkeySet, on_press: F) -> Result<(), String>
 where
-    F: Fn(&AppHandle, HotkeyAction) + Send + Sync + Clone + 'static,
+    F: Fn(&AppHandle, HotkeyAction, &[u16]) + Send + Sync + Clone + 'static,
 {
     let plan = validate(set)?;
+    let plan: Vec<(HotkeyAction, Shortcut, Vec<u16>)> = plan
+        .into_iter()
+        .map(|(action, shortcut)| (action, shortcut, trigger_keys(set, action)))
+        .collect();
     let manager = app.global_shortcut();
     let _ = manager.unregister_all();
 
-    register_plan(
+    register_plan_with_keys(
         &plan,
-        |action, shortcut| {
+        |action, shortcut, keys| {
             let callback = on_press.clone();
             manager
                 .on_shortcut(shortcut, move |app, _shortcut, event| {
                     if event.state() == ShortcutState::Pressed {
-                        callback(app, action);
+                        callback(app, action, &keys);
                     }
                 })
                 .map_err(|e| e.to_string())
@@ -317,21 +323,112 @@ where
     )
 }
 
+/// The physical keys that can still be down after a shortcut fires. Modifiers include
+/// the generic code and both left/right variants: Windows reports either, and the barrier
+/// must not pass while one side is still held.
+fn trigger_keys(set: &HotkeySet, action: HotkeyAction) -> Vec<u16> {
+    let text = set
+        .entries()
+        .into_iter()
+        .find(|(a, _)| *a == action)
+        .map(|(_, text)| text)
+        .unwrap_or("");
+    virtual_keys(text)
+}
+
+/// Virtual-key codes for a shortcut's modifiers and main key. Empty or unparsable text
+/// yields an empty list, which makes the barrier pass immediately.
+fn virtual_keys(text: &str) -> Vec<u16> {
+    let Ok(combo) = KeyCombo::parse(text) else {
+        return Vec::new();
+    };
+    let mut keys = Vec::new();
+    for modifier in &combo.modifiers {
+        let mut codes: Vec<u16> = match modifier {
+            crate::keyboard::combo::Modifier::Ctrl => vec![0x11, 0xA2, 0xA3],
+            crate::keyboard::combo::Modifier::Alt => vec![0x12, 0xA4, 0xA5],
+            crate::keyboard::combo::Modifier::Shift => vec![0x10, 0xA0, 0xA1],
+            crate::keyboard::combo::Modifier::Meta => vec![0x5B, 0x5C],
+        };
+        for code in codes.drain(..) {
+            if !keys.contains(&code) {
+                keys.push(code);
+            }
+        }
+    }
+    if let Some(vk) = primary_virtual_key(&combo.key) {
+        if !keys.contains(&vk) {
+            keys.push(vk);
+        }
+    }
+    keys
+}
+
+fn primary_virtual_key(key: &crate::keyboard::combo::PrimaryKey) -> Option<u16> {
+    use crate::keyboard::combo::PrimaryKey as K;
+    Some(match key {
+        K::Char(c) => match c.to_ascii_uppercase() {
+            'A'..='Z' => c.to_ascii_uppercase() as u16,
+            '0'..='9' => c.to_ascii_uppercase() as u16,
+            _ => return None,
+        },
+        K::Space => 0x20,
+        K::Enter => 0x0D,
+        K::Tab => 0x09,
+        K::Escape => 0x1B,
+        K::Backspace => 0x08,
+        K::Delete => 0x2E,
+        K::Insert => 0x2D,
+        K::Home => 0x24,
+        K::End => 0x23,
+        K::PageUp => 0x21,
+        K::PageDown => 0x22,
+        K::Up => 0x26,
+        K::Down => 0x28,
+        K::Left => 0x25,
+        K::Right => 0x27,
+        K::Pause => 0x13,
+        K::F(n) if (1..=12).contains(n) => 0x70 + (*n as u16 - 1),
+        K::F(_) => return None,
+    })
+}
+
 /// Registers a validated plan in order and undoes this call's registrations on failure.
 /// Separated from the plugin so the rollback rules are unit-tested.
+#[cfg(test)]
 fn register_plan<R, U>(
     plan: &[(HotkeyAction, Shortcut)],
     mut register: R,
-    mut unregister: U,
+    unregister: U,
 ) -> Result<(), String>
 where
     R: FnMut(HotkeyAction, Shortcut) -> Result<(), String>,
     U: FnMut(Shortcut),
 {
+    let with_keys: Vec<(HotkeyAction, Shortcut, Vec<u16>)> = plan
+        .iter()
+        .map(|(action, shortcut)| (*action, *shortcut, Vec::new()))
+        .collect();
+    register_plan_with_keys(
+        &with_keys,
+        |action, shortcut, _| register(action, shortcut),
+        unregister,
+    )
+}
+
+fn register_plan_with_keys<R, U>(
+    plan: &[(HotkeyAction, Shortcut, Vec<u16>)],
+    mut register: R,
+    mut unregister: U,
+) -> Result<(), String>
+where
+    R: FnMut(HotkeyAction, Shortcut, Vec<u16>) -> Result<(), String>,
+    U: FnMut(Shortcut),
+{
     let mut registered: Vec<Shortcut> = Vec::new();
-    for (action, shortcut) in plan.iter().copied() {
-        match register(action, shortcut) {
-            Ok(()) => registered.push(shortcut),
+    for (action, shortcut, keys) in plan.iter() {
+        match register(*action, *shortcut, keys.clone()) {
+            Ok(()) => registered.push(*shortcut),
             Err(e) => {
                 for s in registered {
                     unregister(s);
@@ -496,6 +593,31 @@ mod tests {
     fn unsupported_keys_are_rejected_before_registration() {
         assert!(parse_shortcut("Ctrl+F13").is_err());
         assert!(parse_shortcut("Ctrl+%").is_err());
+    }
+
+    #[test]
+    fn trigger_keys_cover_both_modifier_sides_and_the_main_key() {
+        let keys = virtual_keys("Ctrl+Alt+F6");
+        assert!(keys.contains(&0x11) && keys.contains(&0xA2) && keys.contains(&0xA3));
+        assert!(keys.contains(&0x12) && keys.contains(&0xA4) && keys.contains(&0xA5));
+        assert!(keys.contains(&0x75), "F6 should be 0x75: {keys:?}");
+        assert_eq!(virtual_keys("Shift+Escape"), vec![0x10, 0xA0, 0xA1, 0x1B]);
+        assert!(virtual_keys("Meta+Space").contains(&0x5B));
+        assert!(virtual_keys("Ctrl+Pause").contains(&0x13));
+        assert!(virtual_keys("").is_empty());
+    }
+
+    #[test]
+    fn every_default_binding_has_trigger_keys() {
+        let set = set();
+        for (action, _) in validate(&set).unwrap() {
+            // An empty list would silently skip the barrier, so every configured default
+            // must map to physical virtual-key codes.
+            assert!(
+                !trigger_keys(&set, action).is_empty(),
+                "{action} has no virtual keys"
+            );
+        }
     }
 
     #[test]

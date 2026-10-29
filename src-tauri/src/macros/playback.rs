@@ -147,6 +147,11 @@ pub trait MacroInput: Send {
     fn mouse_up(&mut self, button: MouseButton) -> Result<(), InputError>;
     fn key_down(&mut self, key: &KeyRef) -> Result<(), InputError>;
     fn key_up(&mut self, key: &KeyRef) -> Result<(), InputError>;
+    /// Checked during waits and holds. A guarded device verifies the target lock here;
+    /// fakes and unlocked devices accept by default.
+    fn check_hold(&self) -> Result<(), InputError> {
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -187,6 +192,9 @@ pub struct Control {
     progress: Arc<Mutex<Progress>>,
     sent: Arc<AtomicU64>,
     failed: Arc<AtomicU64>,
+    /// Shared target policy, checked during delays and holds so focus loss cancels a
+    /// playback between events, not only when the next press is attempted.
+    safety: Arc<Mutex<Option<crate::input::safety::InputSafety>>>,
 }
 
 impl Control {
@@ -197,7 +205,16 @@ impl Control {
             progress: Arc::new(Mutex::new(progress)),
             sent: Arc::new(AtomicU64::new(0)),
             failed: Arc::new(AtomicU64::new(0)),
+            safety: Arc::new(Mutex::new(None)),
         }
+    }
+
+    pub fn set_safety(&self, safety: crate::input::safety::InputSafety) {
+        *self.safety.lock().expect("safety lock poisoned") = Some(safety);
+    }
+
+    fn safety(&self) -> Option<crate::input::safety::InputSafety> {
+        self.safety.lock().expect("safety lock poisoned").clone()
     }
 
     /// Live counters, so the UI can show progress during a run.
@@ -245,6 +262,7 @@ enum Wait {
     Reached,
     Stopped,
     Paused(Duration),
+    Failed(String),
 }
 
 /// Waits until `target`, honouring stop and pause. Returns how long a pause lasted so
@@ -254,11 +272,21 @@ fn wait_until(target: Instant, control: &Control) -> Wait {
         if control.stop_requested() {
             return Wait::Stopped;
         }
+        if let Some(safety) = control.safety() {
+            if let Err(e) = safety.check_hold() {
+                return Wait::Failed(e.to_string());
+            }
+        }
         if control.is_paused() {
             let paused_at = Instant::now();
             while control.is_paused() {
                 if control.stop_requested() {
                     return Wait::Stopped;
+                }
+                if let Some(safety) = control.safety() {
+                    if let Err(e) = safety.check_hold() {
+                        return Wait::Failed(e.to_string());
+                    }
                 }
                 thread::sleep(PAUSE_POLL);
             }
@@ -274,13 +302,14 @@ fn wait_until(target: Instant, control: &Control) -> Wait {
 
 /// Waits for a target, sliding it by any pause that happens on the way.
 /// Returns false when playback was stopped instead.
-fn wait_sliding(target: Instant, control: &Control) -> bool {
+fn wait_sliding(target: Instant, control: &Control) -> Result<bool, String> {
     let mut target = target;
     loop {
         match wait_until(target, control) {
-            Wait::Reached => return true,
-            Wait::Stopped => return false,
+            Wait::Reached => return Ok(true),
+            Wait::Stopped => return Ok(false),
             Wait::Paused(paused_for) => target += paused_for,
+            Wait::Failed(message) => return Err(message),
         }
     }
 }
@@ -320,16 +349,28 @@ pub fn run_playback(
     let repetition = plan.repetition();
     let origin = Instant::now();
 
-    if !wait_sliding(origin + Duration::from_millis(plan.start_delay_ms), control) {
-        return PlaybackOutcome::Stopped(stats);
+    match wait_sliding(origin + Duration::from_millis(plan.start_delay_ms), control) {
+        Ok(true) => {}
+        Ok(false) => return PlaybackOutcome::Stopped(stats),
+        Err(message) => {
+            let _ = release_all(input, &mut held);
+            return PlaybackOutcome::Failed { stats, message };
+        }
     }
 
     for repeat in 0..plan.repeat_count {
         for (index, step) in plan.steps.iter().enumerate() {
             let target = origin + repetition * repeat + offsets[index];
-            if !wait_sliding(target, control) {
-                let _ = release_all(input, &mut held);
-                return PlaybackOutcome::Stopped(stats);
+            match wait_sliding(target, control) {
+                Ok(true) => {}
+                Ok(false) => {
+                    let _ = release_all(input, &mut held);
+                    return PlaybackOutcome::Stopped(stats);
+                }
+                Err(message) => {
+                    let _ = release_all(input, &mut held);
+                    return PlaybackOutcome::Failed { stats, message };
+                }
             }
             control.publish(Progress {
                 index,

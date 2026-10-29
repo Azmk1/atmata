@@ -2,7 +2,7 @@
 # Refuses (exit 1) unless ALL of these hold:
 #   - the ready file names a live process whose HWND is the approved test target
 #   - the target window is visible and its title matches the test target
-#   - every planned click point lies inside the target's client rectangle
+#   - every planned click point lies inside the target's window rectangle
 #   - the top-most window at each click point IS the target (nothing foreign overlaps)
 #   - after activation, the target is the foreground window
 # CmdletBinding makes a misspelled parameter (-X instead of -ClickX) a hard error, so a

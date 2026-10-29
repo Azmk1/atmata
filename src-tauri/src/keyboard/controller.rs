@@ -5,6 +5,7 @@ use super::engine::{run_presses, KeyboardInput, PressPlan};
 use crate::clicker::controller::ClickerStatus;
 use crate::clicker::engine::{RunOutcome, RunStats};
 use crate::input::lease::{InputLease, LeaseGuard, Owner};
+use crate::input::safety::{InputSafety, SafetyAction};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -23,6 +24,7 @@ pub struct KeyPresserController {
     lease: InputLease,
     state: Arc<Mutex<ClickerStatus>>,
     active: Mutex<Option<ActiveRun>>,
+    safety: InputSafety,
 }
 
 impl KeyPresserController {
@@ -32,7 +34,13 @@ impl KeyPresserController {
             lease,
             state: Arc::new(Mutex::new(ClickerStatus::Idle)),
             active: Mutex::new(None),
+            safety: InputSafety::unlocked(),
         }
+    }
+
+    pub fn with_safety(mut self, safety: InputSafety) -> Self {
+        self.safety = safety;
+        self
     }
 
     pub fn status(&self) -> ClickerStatus {
@@ -50,6 +58,10 @@ impl KeyPresserController {
         if let Some(old) = active.take() {
             let _ = old.handle.join();
         }
+
+        // A locked target must already be valid and foreground; otherwise nothing starts.
+        self.safety.begin_run();
+        self.safety.preflight(SafetyAction::Key)?;
 
         // Take the lease before flipping state, so a rejected start leaves status untouched.
         let guard: LeaseGuard = self

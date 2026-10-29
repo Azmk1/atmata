@@ -4,6 +4,7 @@
 use super::config::ClickerConfig;
 use super::engine::{run_clicks, RunOutcome, RunStats};
 use crate::input::lease::{InputLease, Owner};
+use crate::input::safety::{InputSafety, SafetyAction};
 use crate::input::MouseInput;
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -29,6 +30,8 @@ pub enum ControllerError {
     AlreadyRunning,
     #[error("{0}")]
     LeaseConflict(String),
+    #[error("{0}")]
+    Safety(String),
 }
 
 /// Creates a mouse device on demand. Lets tests inject a fake without touching the OS.
@@ -44,6 +47,7 @@ pub struct ClickerController {
     lease: InputLease,
     state: Arc<Mutex<ClickerStatus>>,
     active: Mutex<Option<ActiveRun>>,
+    safety: InputSafety,
 }
 
 impl ClickerController {
@@ -53,7 +57,14 @@ impl ClickerController {
             lease,
             state: Arc::new(Mutex::new(ClickerStatus::Idle)),
             active: Mutex::new(None),
+            safety: InputSafety::unlocked(),
         }
+    }
+
+    /// Shares the application's target policy with this controller.
+    pub fn with_safety(mut self, safety: InputSafety) -> Self {
+        self.safety = safety;
+        self
     }
 
     pub fn status(&self) -> ClickerStatus {
@@ -79,6 +90,21 @@ impl ClickerController {
                 message: message.to_string(),
             };
             return Ok(());
+        }
+
+        // Refuse before taking the lease when the locked target is missing, closed, or
+        // not in the foreground. No worker starts and no input is injected.
+        self.safety.begin_run();
+        let action = match config.position_mode {
+            super::config::PositionMode::Fixed => SafetyAction::Point(config.x, config.y),
+            super::config::PositionMode::Current => SafetyAction::Cursor,
+        };
+        if let Err(message) = self.safety.preflight(action) {
+            *self.state.lock().expect("status lock poisoned") = ClickerStatus::Error {
+                stats: RunStats::default(),
+                message: message.clone(),
+            };
+            return Err(ControllerError::Safety(message));
         }
 
         // Another automation may be sending input; reject instead of interleaving.

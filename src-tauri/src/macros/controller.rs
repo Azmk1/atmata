@@ -15,6 +15,7 @@ use super::playback::{
 use super::recorder::{CaptureFactory, CaptureSink, ExcludedKeys, InputCapture, RecorderCore};
 use super::store::new_id;
 use crate::input::lease::{InputLease, Owner};
+use crate::input::safety::{InputSafety, SafetyAction};
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc;
@@ -385,6 +386,7 @@ pub struct PlaybackController {
     state: Arc<Mutex<PlaybackState>>,
     message: Arc<Mutex<Option<String>>>,
     active: Mutex<Option<ActivePlayback>>,
+    safety: InputSafety,
 }
 
 impl PlaybackController {
@@ -395,7 +397,13 @@ impl PlaybackController {
             state: Arc::new(Mutex::new(PlaybackState::Idle)),
             message: Arc::new(Mutex::new(None)),
             active: Mutex::new(None),
+            safety: InputSafety::unlocked(),
         }
+    }
+
+    pub fn with_safety(mut self, safety: InputSafety) -> Self {
+        self.safety = safety;
+        self
     }
 
     pub fn status(&self) -> MacroPlaybackStatus {
@@ -427,6 +435,14 @@ impl PlaybackController {
             let _ = old.handle.join();
         }
 
+        self.safety.begin_run();
+        self.safety
+            .preflight(SafetyAction::Key)
+            .inspect_err(|message| {
+                *self.message.lock().expect("message lock poisoned") = Some(message.clone());
+                *self.state.lock().expect("state lock poisoned") = PlaybackState::Error;
+            })?;
+
         let guard = self
             .lease
             .acquire(Owner::MacroPlayback)
@@ -438,6 +454,7 @@ impl PlaybackController {
             repeat: 1,
             repeat_count: plan.repeat_count,
         }));
+        control.set_safety(self.safety.clone());
         *self.state.lock().expect("state lock poisoned") = PlaybackState::Running;
         *self.message.lock().expect("message lock poisoned") = None;
 

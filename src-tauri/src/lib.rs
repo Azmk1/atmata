@@ -13,10 +13,10 @@ use clicker::controller::{ClickerController, ClickerStatus, ControllerError, Inp
 use hotkeys::{HotkeyAction, HotkeySet};
 use input::enigo_backend::EnigoMouse;
 use input::lease::InputLease;
-use input::MouseInput;
+use input::safety::{InputSafety, SafetyStatus, WindowTarget};
 use keyboard::combo::KeyCombo;
 use keyboard::controller::{KeyPresserController, KeyboardFactory};
-use keyboard::engine::{KeyboardInput, PressPlan};
+use keyboard::engine::PressPlan;
 use keyboard::enigo_backend::EnigoKeyboard;
 use macros::controller::{
     MacroInputFactory, MacroPlaybackStatus, PlaybackController, RecorderController, RecorderState,
@@ -24,7 +24,7 @@ use macros::controller::{
 };
 use macros::enigo_macro::EnigoMacroInput;
 use macros::model::{MacroDocument, MacroSummary};
-use macros::playback::{MacroInput, PlaybackPlan};
+use macros::playback::PlaybackPlan;
 use macros::recorder::{CaptureFactory, ExcludedKeys, InputCapture};
 use macros::store::MacroStore;
 use macros::validate;
@@ -33,9 +33,11 @@ use platform::UnsupportedCapture as PlatformCapture;
 #[cfg(windows)]
 use platform::WindowsCapture as PlatformCapture;
 use settings::AppSettings;
-use shortcuts::{ShortcutAction, ShortcutTarget};
+use shortcuts::ShortcutTarget;
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tauri::{AppHandle, Manager, State};
 use workflows::controller::WorkflowController;
 use workflows::model::{WorkflowDocument, WorkflowSummary};
@@ -56,12 +58,49 @@ pub struct AppState {
     pub settings_path: PathBuf,
     /// Why the last hotkey registration failed, if it did. Shown in Settings.
     pub hotkey_error: Mutex<Option<String>>,
+    /// Shared shortcut-release barrier and target-window policy.
+    pub safety: InputSafety,
+    /// Starts waiting at the shortcut barrier. Stop/Toggle cancel an entry; the barrier
+    /// thread only starts a controller after removing its own entry, holding this lock,
+    /// so a Stop can never race a start into "started after stopped".
+    pending_starts: Mutex<Vec<PendingStart>>,
+    next_pending: AtomicU64,
+    shutting_down: AtomicBool,
 }
 
-fn default_keyboard_factory() -> KeyboardFactory {
-    Box::new(|| {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HotkeyTool {
+    Clicker,
+    KeyPresser,
+    Playback,
+    Workflow,
+}
+
+impl HotkeyTool {
+    fn label(self) -> &'static str {
+        match self {
+            HotkeyTool::Clicker => "the Auto Clicker",
+            HotkeyTool::KeyPresser => "the Key Presser",
+            HotkeyTool::Playback => "macro playback",
+            HotkeyTool::Workflow => "the Workflow Runner",
+        }
+    }
+}
+
+struct PendingStart {
+    id: u64,
+    tool: HotkeyTool,
+    cancel: Arc<AtomicBool>,
+}
+
+/// How long a global-shortcut start waits for its physical keys to come up. Long enough
+/// for a normal human release, short enough to abort visibly instead of hanging.
+const SHORTCUT_RELEASE_TIMEOUT: Duration = Duration::from_millis(1_200);
+
+fn default_keyboard_factory(safety: InputSafety) -> KeyboardFactory {
+    Box::new(move || {
         EnigoKeyboard::new()
-            .map(|k| Box::new(k) as Box<dyn KeyboardInput>)
+            .map(|k| safety.guard_keyboard(Box::new(k)))
             .map_err(|e| e.to_string())
     })
 }
@@ -83,10 +122,10 @@ fn default_capture_factory() -> CaptureFactory {
     Box::new(|| Ok(Box::new(PlatformCapture::new()) as Box<dyn InputCapture>))
 }
 
-fn default_macro_factory() -> MacroInputFactory {
-    Box::new(|| {
+fn default_macro_factory(safety: InputSafety) -> MacroInputFactory {
+    Box::new(move || {
         EnigoMacroInput::new()
-            .map(|i| Box::new(i) as Box<dyn MacroInput>)
+            .map(|i| safety.guard_macro(Box::new(i)))
             .map_err(|e| e.to_string())
     })
 }
@@ -97,10 +136,10 @@ fn control_keys(state: &AppState) -> ExcludedKeys {
     ExcludedKeys::new(HotkeySet::from_settings(&settings).control_keys())
 }
 
-fn default_input_factory() -> InputFactory {
-    Box::new(|| {
+fn default_input_factory(safety: InputSafety) -> InputFactory {
+    Box::new(move || {
         EnigoMouse::new()
-            .map(|m| Box::new(m) as Box<dyn MouseInput>)
+            .map(|m| safety.guard_mouse(Box::new(m)))
             .map_err(|e| e.to_string())
     })
 }
@@ -116,6 +155,7 @@ fn clicker_start(state: State<'_, AppState>, config: ClickerConfig) -> Result<()
 
 #[tauri::command]
 fn clicker_stop(state: State<'_, AppState>) {
+    cancel_pending(&state, HotkeyTool::Clicker);
     state.clicker.stop();
 }
 
@@ -156,6 +196,7 @@ fn key_presser_start(state: State<'_, AppState>, request: KeyPresserRequest) -> 
 
 #[tauri::command]
 fn key_presser_stop(state: State<'_, AppState>) {
+    cancel_pending(&state, HotkeyTool::KeyPresser);
     state.key_presser.stop();
 }
 
@@ -353,6 +394,7 @@ fn macro_resume(state: State<'_, AppState>) -> bool {
 
 #[tauri::command]
 fn macro_stop_playback(state: State<'_, AppState>) {
+    cancel_pending(&state, HotkeyTool::Playback);
     state.playback.stop();
 }
 
@@ -454,6 +496,7 @@ fn workflow_run(
 
 #[tauri::command]
 fn workflow_stop(state: State<'_, AppState>) {
+    cancel_pending(&state, HotkeyTool::Workflow);
     state.workflow_runner.stop();
 }
 
@@ -556,74 +599,230 @@ fn hotkey_status(state: State<'_, AppState>) -> Option<String> {
         .clone()
 }
 
+#[tauri::command]
+fn input_safety_list(state: State<'_, AppState>) -> Vec<WindowTarget> {
+    state.safety.list_windows()
+}
+
+#[tauri::command]
+fn input_safety_status(state: State<'_, AppState>) -> SafetyStatus {
+    state.safety.status()
+}
+
+/// Locks automation to one existing top-level window for this session. The identity is
+/// captured now; it is never persisted and never silently replaced.
+#[tauri::command]
+fn input_safety_lock(state: State<'_, AppState>, hwnd: i64) -> Result<SafetyStatus, String> {
+    state.safety.lock_to(hwnd)?;
+    Ok(state.safety.status())
+}
+
+#[tauri::command]
+fn input_safety_unlock(state: State<'_, AppState>) -> SafetyStatus {
+    state.safety.unlock();
+    state.safety.status()
+}
+
 /// Registers every configured hotkey. Callbacks only send a request to the controllers;
 /// they never click the app's own buttons and never run work on the callback thread.
 pub fn apply_hotkeys(app: &AppHandle, set: &HotkeySet) -> Result<(), String> {
-    hotkeys::register_all(app, set, |app, action| {
+    hotkeys::register_all(app, set, |app, action, keys| {
         let state = app.state::<AppState>();
-        hotkey_pressed(&state, action);
+        hotkey_pressed(app, &state, action, keys);
     })
 }
 
-/// Dispatch for one global hotkey. Start/Stop/Toggle semantics live in `shortcuts`.
-fn hotkey_pressed(state: &AppState, action: HotkeyAction) {
-    match action {
-        HotkeyAction::EmergencyStop => stop_all(state),
-        HotkeyAction::StartAutoClicker => {
-            run_shortcut(state, &ClickerShortcut(state), ShortcutAction::Start)
-        }
-        HotkeyAction::StopAutoClicker => {
-            run_shortcut(state, &ClickerShortcut(state), ShortcutAction::Stop)
-        }
-        HotkeyAction::ToggleAutoClicker => {
-            run_shortcut(state, &ClickerShortcut(state), ShortcutAction::Toggle)
-        }
-        HotkeyAction::StartKeyPresser => {
-            run_shortcut(state, &KeyPresserShortcut(state), ShortcutAction::Start)
-        }
-        HotkeyAction::StopKeyPresser => {
-            run_shortcut(state, &KeyPresserShortcut(state), ShortcutAction::Stop)
-        }
-        HotkeyAction::ToggleKeyPresser => {
-            run_shortcut(state, &KeyPresserShortcut(state), ShortcutAction::Toggle)
-        }
-        HotkeyAction::StartPlayback => {
-            run_shortcut(state, &PlaybackShortcut(state), ShortcutAction::Start)
-        }
-        HotkeyAction::StopPlayback => {
-            run_shortcut(state, &PlaybackShortcut(state), ShortcutAction::Stop)
-        }
-        HotkeyAction::TogglePlayback => {
-            run_shortcut(state, &PlaybackShortcut(state), ShortcutAction::Toggle)
-        }
-        HotkeyAction::StartWorkflow => {
-            run_shortcut(state, &WorkflowShortcut(state), ShortcutAction::Start)
-        }
-        HotkeyAction::StopWorkflow => {
-            run_shortcut(state, &WorkflowShortcut(state), ShortcutAction::Stop)
-        }
-        HotkeyAction::ToggleWorkflow => {
-            run_shortcut(state, &WorkflowShortcut(state), ShortcutAction::Toggle)
-        }
-        HotkeyAction::ToggleRecording => toggle_recording(state),
+fn set_hotkey_error(state: &AppState, message: Option<String>) {
+    *state
+        .hotkey_error
+        .lock()
+        .expect("hotkey error lock poisoned") = message;
+}
+
+fn target_for<'a>(state: &'a AppState, tool: HotkeyTool) -> Box<dyn ShortcutTarget + 'a> {
+    match tool {
+        HotkeyTool::Clicker => Box::new(ClickerShortcut(state)),
+        HotkeyTool::KeyPresser => Box::new(KeyPresserShortcut(state)),
+        HotkeyTool::Playback => Box::new(PlaybackShortcut(state)),
+        HotkeyTool::Workflow => Box::new(WorkflowShortcut(state)),
     }
 }
 
-/// Runs one shortcut and keeps its error for Settings. A refused start (missing
-/// selection, invalid config, another tool owning input) therefore never fails silently.
-fn run_shortcut<T: ShortcutTarget + ?Sized>(state: &AppState, target: &T, action: ShortcutAction) {
-    // Do the work before taking the error lock: starting a workflow can load and
-    // validate files, and Settings must never wait on that to read the status.
-    let result = shortcuts::apply(target, action);
-    let mut error = state
-        .hotkey_error
+fn pending_for(state: &AppState, tool: HotkeyTool) -> bool {
+    state
+        .pending_starts
         .lock()
-        .expect("hotkey error lock poisoned");
-    match result {
-        Some(Err(message)) => *error = Some(message),
-        // A later successful action clears an older refusal, so Settings never shows a
-        // stale problem after the user has fixed it.
-        _ => *error = None,
+        .expect("pending lock poisoned")
+        .iter()
+        .any(|pending| pending.tool == tool)
+}
+
+/// Marks every pending start for one tool cancelled. The entry stays until its barrier
+/// thread removes it, so a quick Start/Stop/Start sequence cannot overlap two starts.
+fn cancel_pending(state: &AppState, tool: HotkeyTool) -> bool {
+    let pending = state.pending_starts.lock().expect("pending lock poisoned");
+    let mut found = false;
+    for entry in pending.iter() {
+        if entry.tool == tool {
+            entry.cancel.store(true, Ordering::Relaxed);
+            found = true;
+        }
+    }
+    found
+}
+
+fn cancel_all_pending(state: &AppState) {
+    for entry in state
+        .pending_starts
+        .lock()
+        .expect("pending lock poisoned")
+        .iter()
+    {
+        entry.cancel.store(true, Ordering::Relaxed);
+    }
+}
+
+fn remove_pending(state: &AppState, id: u64) {
+    state
+        .pending_starts
+        .lock()
+        .expect("pending lock poisoned")
+        .retain(|entry| entry.id != id);
+}
+
+/// Queues a hotkey start behind the shortcut-release barrier. The callback returns at
+/// once; a short-lived helper thread waits, then starts the controller only if Stop or
+/// Emergency Stop has not cancelled it. No input exists before the barrier passes.
+fn request_hotkey_start(app: &AppHandle, state: &AppState, tool: HotkeyTool, keys: &[u16]) {
+    if state.shutting_down.load(Ordering::Relaxed) {
+        return;
+    }
+    if target_for(state, tool).is_active() || pending_for(state, tool) {
+        // Start never restarts an active run and repeated presses never duplicate one.
+        return;
+    }
+
+    let id = state.next_pending.fetch_add(1, Ordering::Relaxed);
+    let cancel = Arc::new(AtomicBool::new(false));
+    state
+        .pending_starts
+        .lock()
+        .expect("pending lock poisoned")
+        .push(PendingStart {
+            id,
+            tool,
+            cancel: Arc::clone(&cancel),
+        });
+
+    let app = app.clone();
+    let keys = keys.to_vec();
+    let spawn = std::thread::Builder::new()
+        .name("hotkey-barrier".into())
+        .spawn(move || {
+            let state = app.state::<AppState>();
+            let outcome = state.safety.wait_for_keys_released(
+                &keys,
+                SHORTCUT_RELEASE_TIMEOUT,
+                &cancel,
+            );
+            match outcome {
+                crate::input::safety::BarrierOutcome::Cancelled => {
+                    // Stop, Emergency Stop or shutdown cancelled this start. Remove the
+                    // entry, otherwise it would block every later start for this tool.
+                    remove_pending(&state, id);
+                }
+                crate::input::safety::BarrierOutcome::TimedOut => {
+                    remove_pending(&state, id);
+                    set_hotkey_error(
+                        &state,
+                        Some(format!(
+                            "{} did not start: the shortcut keys were still held after {:.1} s. Release them and press the shortcut again.",
+                            tool.label(),
+                            SHORTCUT_RELEASE_TIMEOUT.as_secs_f64()
+                        )),
+                    );
+                }
+                crate::input::safety::BarrierOutcome::Released => {
+                    // Hold the pending lock across the start so a concurrent Stop either
+                    // cancels before any start, or stops the run after it is active.
+                    let mut pending = state.pending_starts.lock().expect("pending lock poisoned");
+                    let Some(index) = pending.iter().position(|entry| entry.id == id) else {
+                        return;
+                    };
+                    if cancel.load(Ordering::Relaxed)
+                        || state.shutting_down.load(Ordering::Relaxed)
+                    {
+                        pending.remove(index);
+                        return;
+                    }
+                    let result = target_for(&state, tool).start();
+                    pending.remove(index);
+                    drop(pending);
+                    match result {
+                        Ok(()) => set_hotkey_error(&state, None),
+                        Err(message) => set_hotkey_error(&state, Some(message)),
+                    }
+                }
+            }
+        });
+    if spawn.is_err() {
+        remove_pending(state, id);
+        set_hotkey_error(
+            state,
+            Some(format!(
+                "{} could not start: no helper thread was available.",
+                tool.label()
+            )),
+        );
+    }
+}
+
+fn stop_from_hotkey(state: &AppState, tool: HotkeyTool) {
+    cancel_pending(state, tool);
+    target_for(state, tool).stop();
+}
+
+fn toggle_from_hotkey(app: &AppHandle, state: &AppState, tool: HotkeyTool, keys: &[u16]) {
+    if target_for(state, tool).is_active() {
+        target_for(state, tool).stop();
+        return;
+    }
+    if cancel_pending(state, tool) {
+        // A pending start is waiting at the barrier; the toggle's stop half cancels it.
+        return;
+    }
+    request_hotkey_start(app, state, tool, keys);
+}
+
+/// Dispatch for one global hotkey. Start and Toggle start through the release barrier;
+/// Stop cancels a pending start and then stops an active run.
+fn hotkey_pressed(app: &AppHandle, state: &AppState, action: HotkeyAction, keys: &[u16]) {
+    match action {
+        HotkeyAction::EmergencyStop => {
+            cancel_all_pending(state);
+            stop_all(state);
+        }
+        HotkeyAction::StartAutoClicker => {
+            request_hotkey_start(app, state, HotkeyTool::Clicker, keys)
+        }
+        HotkeyAction::StopAutoClicker => stop_from_hotkey(state, HotkeyTool::Clicker),
+        HotkeyAction::ToggleAutoClicker => {
+            toggle_from_hotkey(app, state, HotkeyTool::Clicker, keys)
+        }
+        HotkeyAction::StartKeyPresser => {
+            request_hotkey_start(app, state, HotkeyTool::KeyPresser, keys)
+        }
+        HotkeyAction::StopKeyPresser => stop_from_hotkey(state, HotkeyTool::KeyPresser),
+        HotkeyAction::ToggleKeyPresser => {
+            toggle_from_hotkey(app, state, HotkeyTool::KeyPresser, keys)
+        }
+        HotkeyAction::StartPlayback => request_hotkey_start(app, state, HotkeyTool::Playback, keys),
+        HotkeyAction::StopPlayback => stop_from_hotkey(state, HotkeyTool::Playback),
+        HotkeyAction::TogglePlayback => toggle_from_hotkey(app, state, HotkeyTool::Playback, keys),
+        HotkeyAction::StartWorkflow => request_hotkey_start(app, state, HotkeyTool::Workflow, keys),
+        HotkeyAction::StopWorkflow => stop_from_hotkey(state, HotkeyTool::Workflow),
+        HotkeyAction::ToggleWorkflow => toggle_from_hotkey(app, state, HotkeyTool::Workflow, keys),
+        HotkeyAction::ToggleRecording => toggle_recording(state),
     }
 }
 
@@ -752,18 +951,39 @@ pub fn run() {
             let loaded = settings::load(&settings_path);
             let hotkey_set = HotkeySet::from_settings(&loaded);
             let lease = InputLease::new();
+            let safety = InputSafety::system();
             app.manage(AppState {
-                clicker: ClickerController::new(default_input_factory(), lease.clone()),
-                key_presser: KeyPresserController::new(default_keyboard_factory(), lease.clone()),
+                clicker: ClickerController::new(
+                    default_input_factory(safety.clone()),
+                    lease.clone(),
+                )
+                .with_safety(safety.clone()),
+                key_presser: KeyPresserController::new(
+                    default_keyboard_factory(safety.clone()),
+                    lease.clone(),
+                )
+                .with_safety(safety.clone()),
                 recorder: RecorderController::new(default_capture_factory(), lease.clone()),
-                playback: PlaybackController::new(default_macro_factory(), lease.clone()),
+                playback: PlaybackController::new(
+                    default_macro_factory(safety.clone()),
+                    lease.clone(),
+                )
+                .with_safety(safety.clone()),
                 macros: MacroStore::new(dir.join("macros")),
-                workflow_runner: WorkflowController::new(default_macro_factory(), lease),
+                workflow_runner: WorkflowController::new(
+                    default_macro_factory(safety.clone()),
+                    lease,
+                )
+                .with_safety(safety.clone()),
                 workflows: WorkflowStore::new(dir.join("workflows")),
                 active_macro: Mutex::new(None),
                 settings: Mutex::new(loaded),
                 settings_path,
                 hotkey_error: Mutex::new(None),
+                safety,
+                pending_starts: Mutex::new(Vec::new()),
+                next_pending: AtomicU64::new(1),
+                shutting_down: AtomicBool::new(false),
             });
             if let Err(message) = apply_hotkeys(app.handle(), &hotkey_set) {
                 // Optional bindings may collide with another program. Keep the emergency
@@ -828,16 +1048,23 @@ pub fn run() {
             workflow_status,
             settings_get,
             settings_save,
-            hotkey_status
+            hotkey_status,
+            input_safety_list,
+            input_safety_status,
+            input_safety_lock,
+            input_safety_unlock
         ])
         .build(tauri::generate_context!())
         .expect("error while building Universal Desktop Automation");
 
     app.run(|app_handle, event| {
         if matches!(event, tauri::RunEvent::ExitRequested { .. }) {
-            // Closing the app must not leave a synthetic button or key held down. Ask both
-            // workers to stop and wait (bounded) while each releases what it owns.
+            // Closing the app must not leave a synthetic button or key held down. Cancel
+            // pending hotkey starts first, then ask every worker to stop and wait
+            // (bounded) while it releases what it owns.
             let state = app_handle.state::<AppState>();
+            state.shutting_down.store(true, Ordering::Relaxed);
+            cancel_all_pending(&state);
             state
                 .clicker
                 .shutdown(std::time::Duration::from_millis(500));

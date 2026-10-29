@@ -9,6 +9,7 @@
 use super::executor::{run_plan, Control, Outcome, Progress};
 use super::validate::WorkflowPlan;
 use crate::input::lease::{InputLease, Owner};
+use crate::input::safety::{InputSafety, SafetyAction};
 use crate::macros::controller::MacroInputFactory;
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
@@ -65,6 +66,8 @@ pub enum WorkflowError {
     AlreadyRunning,
     #[error("{0}")]
     LeaseConflict(String),
+    #[error("{0}")]
+    Safety(String),
 }
 
 struct ActiveRun {
@@ -77,6 +80,7 @@ pub struct WorkflowController {
     lease: InputLease,
     status: Arc<Mutex<WorkflowStatus>>,
     active: Mutex<Option<ActiveRun>>,
+    safety: InputSafety,
 }
 
 impl WorkflowController {
@@ -86,7 +90,13 @@ impl WorkflowController {
             lease,
             status: Arc::new(Mutex::new(WorkflowStatus::default())),
             active: Mutex::new(None),
+            safety: InputSafety::unlocked(),
         }
+    }
+
+    pub fn with_safety(mut self, safety: InputSafety) -> Self {
+        self.safety = safety;
+        self
     }
 
     pub fn status(&self) -> WorkflowStatus {
@@ -123,6 +133,14 @@ impl WorkflowController {
             let _ = old.handle.join();
         }
 
+        self.safety.begin_run();
+        if let Err(message) = self.safety.preflight(SafetyAction::Key) {
+            let mut status = self.status.lock().expect("status lock poisoned");
+            status.state = RunState::Failed;
+            status.message = Some(message.clone());
+            return Err(WorkflowError::Safety(message));
+        }
+
         let guard = self
             .lease
             .acquire(Owner::Workflow)
@@ -135,6 +153,7 @@ impl WorkflowController {
             completed: 0,
             node_id: None,
         });
+        control.set_safety(self.safety.clone());
         let workflow_id = workflow_id.into();
         let workflow_name = workflow_name.into();
         {

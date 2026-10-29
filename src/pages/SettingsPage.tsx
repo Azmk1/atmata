@@ -4,6 +4,7 @@ import { api, isTauri } from "../lib/api";
 import { DEFAULT_SETTINGS } from "../lib/defaults";
 import { normalizeCombo } from "../lib/hotkeys";
 import { ShortcutInput } from "../components/ShortcutInput";
+import { InputSafetySettings } from "../components/InputSafetySettings";
 import type { AppSettings, MacroSummary, WorkflowSummary } from "../lib/types";
 
 type ShortcutField =
@@ -390,11 +391,14 @@ export function SettingsPage({ settings, onChange, loaded, loadError }: Props) {
           </p>
         )}
         <p className="text-xs text-muted">
-          Global shortcuts control the automation; they do not lock it to a
-          window. Fixed-coordinate runs still click whatever is under that point
-          on the Windows desktop, so check the target before starting one.
+          A global shortcut only starts work after the shortcut's own modifier
+          keys have been released, so the target never receives Ctrl or Alt with
+          your automated key. Shortcuts do not focus or lock a window; use Input
+          safety below for that.
         </p>
       </section>
+
+      <InputSafetySettings />
 
       <section
         className="system-panel flex flex-col gap-3 p-5"

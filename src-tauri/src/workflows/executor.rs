@@ -52,6 +52,9 @@ pub struct Control {
     /// Playback control of the Run Macro node that is executing right now, so a stop
     /// or pause reaches the macro engine between its own events.
     macro_control: Arc<Mutex<Option<PlaybackControl>>>,
+    /// Shared target policy. Nested macro playback receives the same handle, so it
+    /// cannot bypass the workflow's lock.
+    safety: Arc<Mutex<Option<crate::input::safety::InputSafety>>>,
 }
 
 impl Control {
@@ -61,6 +64,28 @@ impl Control {
             paused: Arc::new(AtomicBool::new(false)),
             progress: Arc::new(Mutex::new(progress)),
             macro_control: Arc::new(Mutex::new(None)),
+            safety: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    pub fn set_safety(&self, safety: crate::input::safety::InputSafety) {
+        *self.safety.lock().expect("safety lock poisoned") = Some(safety);
+    }
+
+    pub fn safety(&self) -> Option<crate::input::safety::InputSafety> {
+        self.safety.lock().expect("safety lock poisoned").clone()
+    }
+
+    pub fn safety_failure(&self) -> Option<String> {
+        self.safety()
+            .as_ref()
+            .and_then(crate::input::safety::safety_failure)
+    }
+
+    fn check_safety(&self) -> Result<(), String> {
+        match self.safety() {
+            Some(safety) => safety.check_hold(),
+            None => Ok(()),
         }
     }
 
@@ -146,12 +171,12 @@ pub enum Outcome {
 /// Holds the run's flags for tests and shares the pause/stop state with the executor.
 fn wait_while_paused(control: &Control) -> bool {
     while control.is_paused() {
-        if control.stop_requested() {
+        if control.stop_requested() || control.check_safety().is_err() {
             return false;
         }
         thread::sleep(POLL);
     }
-    !control.stop_requested()
+    !control.stop_requested() && control.check_safety().is_ok()
 }
 
 /// Waits `duration`, pausing the countdown while paused. Returns false when stopped.
@@ -161,7 +186,7 @@ fn delay(duration: Duration, control: &Control) -> bool {
         if !wait_while_paused(control) {
             return false;
         }
-        if control.stop_requested() {
+        if control.stop_requested() || control.check_safety().is_err() {
             return false;
         }
         let started = Instant::now();
@@ -215,6 +240,9 @@ impl KeyboardInput for WorkflowKeys<'_> {
     fn key_up(&mut self, key: &KeyRef) -> Result<(), crate::input::InputError> {
         self.input.key_up(key)
     }
+    fn check_hold(&self) -> Result<(), crate::input::InputError> {
+        self.input.check_hold()
+    }
 }
 
 fn key_press(
@@ -240,6 +268,9 @@ fn run_macro(
     control: &Control,
 ) -> Result<bool, String> {
     let playback = PlaybackControl::new(Default::default());
+    if let Some(safety) = control.safety() {
+        playback.set_safety(safety);
+    }
     playback.set_paused(control.is_paused());
     control.install_macro(playback.clone());
     let outcome = run_playback(input, plan, &playback);
@@ -284,6 +315,13 @@ pub fn run_plan(input: &mut dyn MacroInput, plan: &WorkflowPlan, control: &Contr
     let mut completed = 0;
     for (index, step) in plan.steps.iter().enumerate() {
         if !wait_while_paused(control) {
+            if let Some(message) = control.safety_failure() {
+                return Outcome::Failed {
+                    completed,
+                    node_id: step.node_id.clone(),
+                    message: format!("{} failed: {message}", step.title),
+                };
+            }
             return Outcome::Stopped { completed };
         }
         control.publish(Progress {
@@ -302,7 +340,16 @@ pub fn run_plan(input: &mut dyn MacroInput, plan: &WorkflowPlan, control: &Contr
                     node_id: Some(step.node_id.clone()),
                 });
             }
-            Ok(false) => return Outcome::Stopped { completed },
+            Ok(false) => {
+                if let Some(message) = control.safety_failure() {
+                    return Outcome::Failed {
+                        completed,
+                        node_id: step.node_id.clone(),
+                        message: format!("{} failed: {message}", step.title),
+                    };
+                }
+                return Outcome::Stopped { completed };
+            }
             Err(message) => {
                 return Outcome::Failed {
                     completed,

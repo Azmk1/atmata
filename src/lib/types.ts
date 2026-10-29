@@ -60,6 +60,23 @@ export interface AppSettings {
   reducedMotion: boolean;
 }
 
+// ------------------------------------------------------------- input safety
+
+export interface WindowTarget {
+  hwnd: number;
+  pid: number;
+  processName: string;
+  title: string;
+  foreground: boolean;
+  available: boolean;
+}
+
+export interface SafetyStatus {
+  locked: boolean;
+  target: WindowTarget | null;
+  error: string | null;
+}
+
 export type HotkeyAction =
   | "emergencyStop"
   | "startAutoClicker"

@@ -18,10 +18,14 @@ Engines (clicker/engine.rs, keyboard/engine.rs)
   generic over MouseInput / KeyboardInput, cancellable loops
         │
 Input abstraction (input/mod.rs, keyboard/engine.rs traits)
-  traits MouseInput and KeyboardInput
+  traits MouseInput, KeyboardInput and MacroInput
+        │
+Input safety (input/safety.rs)
+  shortcut-release barrier, optional target-window lock, guarded devices
         │
 Platform adapters (input/enigo_backend.rs, keyboard/enigo_backend.rs)
   enigo → SendInput / CoreGraphics / XTest
+  input/windows_probe.rs   HWND/process identity, rects, point ownership, key state
 
 Macros (macros/)
   model.rs      typed, versioned event list (data only, nothing executable)
@@ -42,7 +46,7 @@ Workflows (workflows/)
   store.rs      one atomic versioned JSON file per workflow in the app config folder
 ```
 
-Persistence (`settings.rs`), the macro store (`macros/store.rs`), the workflow store (`workflows/store.rs`), hotkey registration (`hotkeys.rs`) and Start/Stop/Toggle dispatch (`shortcuts.rs`) are independent of the engines. `input/lease.rs` is the only shared state between the five things that can act on input.
+Persistence (`settings.rs`), the macro store (`macros/store.rs`), the workflow store (`workflows/store.rs`), hotkey registration (`hotkeys.rs`) and Start/Stop/Toggle dispatch (`shortcuts.rs`) are independent of the engines. `input/lease.rs` is the only shared state between the five things that can act on input; `input/safety.rs` is the one policy every one of them consults before a press.
 
 ## Release packaging
 
@@ -60,9 +64,13 @@ Persistence (`settings.rs`), the macro store (`macros/store.rs`), the workflow s
 
 - **Engines are UI-free and device-free.** `run_clicks` and `run_presses` take a trait object plus a stop flag, so unit tests use fake devices and cover cancellation, error release, modifier ordering and positioning without touching the OS.
 - **Cancellation is cooperative.** Sleeps are sliced into 10 ms steps that check an `AtomicBool`, so a stop is observed within about 10 ms. Tauri commands never block: each start spawns a worker thread.
-- **One input owner at a time.** `InputLease` is an exclusive foreground-input lease shared by both controllers. A conflicting start is rejected immediately with a message naming the current owner; there is no queueing and no blocking, so no deadlock is possible. The guard is dropped when the worker ends, including on panic, so completion, cancellation, failure and thread death all release it. This is deliberately small: a future workflow scheduler can replace the lease with per-action reservations without touching the engines.
+- **One input owner at a time.** `InputLease` is an exclusive foreground-input lease shared by the clicker, key presser, playback, recorder and workflow runner. A conflicting start is rejected immediately with a message naming the current owner; there is no queueing and no blocking, so no deadlock is possible. The guard is dropped when the worker ends, including on panic, so completion, cancellation, failure and thread death all release it. This is deliberately small: a future workflow scheduler can replace the lease with per-action reservations without touching the engines.
+- **Safety is a device wrapper, not a controller feature.** `InputSafety::guard_mouse`, `guard_keyboard` and `guard_macro` wrap the platform device, so the clicker, Key Presser, playback and workflow (including a nested Run Macro) all pass through the same checks. A press is checked immediately before the OS call; a release is never blocked, because input this run owns must come up even after the target disappears. Fakes and unlocked devices use the default `check_hold`, so engine tests stay device-free.
+- **The hotkey barrier tracks physical keys.** Each registered shortcut carries the virtual-key codes of its modifiers (generic plus left/right variants) and main key. A hotkey start is queued, then a short-lived helper thread waits on `GetAsyncKeyState` until those keys have been up for a 15 ms settle interval, with a 1.2 s bound. It does not use a fixed sleep, and a synthetic release cannot satisfy it because the probe reads physical state. Stop and Emergency Stop cancel a pending entry; the pending list is the single place that prevents two starts for the same tool.
+- **The target lock is fail-closed.** The lock records HWND, owning PID and process creation time, not the title. Every check verifies all three, foreground ownership, and for a point its window rect and `WindowFromPoint` owner. A failure is recorded once as the run's message, the device returns an error, the engine releases held input in reverse order, and the controller reports `Failed`/`Error` instead of `Stopped`. There is no fallback to unlocked mode.
+- **Focus is rechecked during waits, not only at presses.** Playback waits and workflow delays call `check_hold` every poll, and a Key Press hold does the same, so losing the target during a long delay ends the run promptly rather than at the next node. A release after that still goes to the OS, but never as a new press into the newly focused window.
 - **Keyboard ownership is explicit.** The keyboard engine records every successful key-down in a `Held` list and releases by popping that list, so each key is released exactly once, in reverse press order, on every exit path. A failed modifier press still releases whatever went down before it.
-- **Exit releases held input.** `run()` handles `RunEvent::ExitRequested` and calls `shutdown(500 ms)` on every controller (clicker, key presser, playback, recorder). Each shutdown sets the stop flag and waits for its worker, because the engine releases keys as part of stopping and the recorder owns an OS hook. Without that wait, closing the app mid-hold left Ctrl/Shift/main key down at the OS level (observed, then fixed).
+- **Exit releases held input.** `run()` handles `RunEvent::ExitRequested`: it sets the shutdown flag, cancels pending hotkey starts, then calls `shutdown(500 ms)` on every controller (clicker, key presser, playback, recorder, workflow runner). Each shutdown sets the stop flag and waits for its worker, because the engine releases keys as part of stopping and the recorder owns an OS hook. Without that wait, closing the app mid-hold left Ctrl/Shift/main key down at the OS level (observed, then fixed).
 - **A macro is data.** `MacroDocument` is a versioned list of typed events with an explicit delay before each one. There is no script, no expression and no file-controlled behaviour: playback interprets a fixed set of five event kinds, so an imported file can only describe input, never execute anything.
 - **Recording never blocks the OS hook.** The low-level hook callbacks only read the event struct, skip synthetic input (`LLKHF_INJECTED` / `LLMHF_INJECTED`) and `try_send` a `Copy` event into a bounded channel. All filtering, timing and allocation happens on the recorder thread. A full channel increments a dropped counter instead of stalling the hook.
 - **Recording filtering is explicit.** Auto-repeat is collapsed to one press, stray releases are dropped, the stop shortcut's own key and the emergency-stop key are excluded, mouse moves are coalesced by distance or time, and presses still held when recording stops are removed. The last rule is what makes a stop in the middle of a chord produce a replayable macro instead of a stuck modifier.
