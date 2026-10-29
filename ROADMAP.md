@@ -45,10 +45,27 @@ Release evidence, including what was not verified, is in [.uda-test/README.md](.
 
 Known limits after 2C: unsigned installer, no auto-update, Windows-only release, and the UI was reviewed at three viewport sizes on one display scale.
 
-## Phase 3: Workflows
+## Phase 3A (done, Windows-accepted)
 
-- Sequences of actions with delays and simple conditions
-- My Automations library with save, rename and delete
+- Versioned workflow schema: typed nodes, explicit edges, stable ids, presentation stored separately
+- Supported nodes: Start, Mouse Click, Key Press, Delay, Run Macro (saved macro by id), End
+- Linear execution engine composing the existing mouse, keyboard and macro engines, one worker thread, the shared input lease for the whole run
+- Strict validation before a run: one Start and one End, a single connected path, no branches, merges, loops or disconnected nodes, resolved macros, bounded values
+- Visual builder with React Flow: pan, zoom, drag, connect, palette, inspector, delete, fit view, local library (save, open, rename, duplicate, delete, import, export), unsaved indicator
+- Run status with current-node highlighting, pause at node boundaries, stop, emergency stop, bounded shutdown
+- Dashboard workflow card; recording, playback and the other tools are refused while a workflow owns input
+- Phase 2C usability fixes: Record disabled during playback with an explanation, retained recorder time labelled as the previous recording, same-named saved macros distinguished by id and date
+
+Acceptance evidence for Phase 3A is recorded in [.uda-test/README.md](.uda-test/README.md).
+
+Known limits after 3A: linear execution only, fixed click coordinates (no foreground-window guard), pause at node boundaries rather than mid-hold, and no variables, conditions, loops or triggers.
+
+## Phase 3B: Richer workflows
+
+- Branching and conditions with an explicit, validated graph interpreter
+- Variables and simple triggers, still as data rather than scripts
+- Node duplication and multi-select editing
+- My Automations library on top of the saved workflow library
 - A concurrency model beyond the single input lease (per-action reservations, queueing)
 
 ## Phase 4: Platform hardening

@@ -153,9 +153,16 @@ export function MacroLibrary({
                   >
                     {summary.name}
                   </button>
-                  <span className="text-xs text-muted">
-                    {summary.eventCount} events ·{" "}
-                    {formatDuration(summary.durationMs)}
+                  {/* Names are user-chosen and may repeat, so every row also shows an
+                      id suffix and the saved date to tell identical names apart. */}
+                  <span
+                    className="text-xs text-muted tabular-nums"
+                    data-testid={`macro-meta-${summary.name}`}
+                    title={`Macro id ${summary.id}`}
+                  >
+                    {shortId(summary.id)} · {summary.eventCount} events ·{" "}
+                    {formatDuration(summary.durationMs)} ·{" "}
+                    {savedOn(summary.modifiedAt)}
                   </span>
                   <IconButton
                     label={`Rename ${summary.name}`}
@@ -290,4 +297,15 @@ function IconButton({
 /// File names are display-only; the actual on-disk name always uses the macro id.
 function safeFileName(name: string): string {
   return name.replace(/[^a-zA-Z0-9 _-]/g, "").trim() || "macro";
+}
+
+/// Last six characters of a macro id: enough to tell two same-named macros apart.
+function shortId(id: string): string {
+  return id.length <= 6 ? id : `…#${id.slice(-6)}`;
+}
+
+/// `2026-10-27T22:25:03Z` becomes `2026-10-27 22:25`; a malformed value is shown as-is.
+function savedOn(iso: string): string {
+  const match = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})/.exec(iso);
+  return match ? `${match[1]} ${match[2]}` : iso;
 }

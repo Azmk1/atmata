@@ -19,7 +19,7 @@
 //   state                          print state, counters and any error text
 //   wait <testid> <text> [ms]      wait until the element's text equals <text>
 
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 
 const ENDPOINT = "http://127.0.0.1:9222";
 const APP_TITLE = "Universal Desktop Automation";
@@ -107,6 +107,13 @@ const q = (id) => `document.querySelector('[data-testid="${id}"]')`;
 const COMMANDS = {
   eval: async (cdp, [expression]) => cdp.evaluate(expression),
 
+  // Evaluates a script file in the page. Multi-step acceptance scenarios live in files,
+  // which keeps their JSON and quoting out of the shell command line.
+  evalfile: async (cdp, [path]) => {
+    if (!path) throw new Error("evalfile needs a script path");
+    return cdp.evaluate(readFileSync(path, "utf8"), 30000);
+  },
+
   // Captures the app's own webview. Used for visual review because a screen grab of the
   // window races with whatever else is on the desktop; this always shows the app.
   shot: async (cdp, [path]) => {
@@ -128,6 +135,195 @@ const COMMANDS = {
     });
     return `dialog ${action ?? "accept"}`;
   },
+
+  // Scrolls a control into the middle of the scrolling page, so a real click or
+  // drag lands inside the visible webview instead of below the fold.
+  scrollTo: async (cdp, [id]) =>
+    cdp.evaluate(`(() => {
+      const el = ${q(id)};
+      if (!el) throw new Error("no element with data-testid '${id}'");
+      el.scrollIntoView({ block: "center", inline: "nearest" });
+      return "scrolled to ${id}";
+    })()`),
+
+  // Real mouse events at webview coordinates, for React Flow's canvas.
+  mouse: async (cdp, [x, y]) => {
+    const at = { x: Number(x), y: Number(y) };
+    await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...at });
+    await cdp.send("Input.dispatchMouseEvent", {
+      type: "mousePressed",
+      ...at,
+      button: "left",
+      buttons: 1,
+      clickCount: 1,
+    });
+    await cdp.send("Input.dispatchMouseEvent", {
+      type: "mouseReleased",
+      ...at,
+      button: "left",
+      buttons: 0,
+      clickCount: 1,
+    });
+    return `clicked at ${at.x},${at.y}`;
+  },
+
+  // Drags between two webview points. Used for moving a node and for panning the canvas.
+  drag: async (cdp, [x1, y1, x2, y2]) => {
+    const a = { x: Number(x1), y: Number(y1) };
+    const b = { x: Number(x2), y: Number(y2) };
+    await cdp.send("Input.dispatchMouseEvent", { type: "mouseMoved", ...a });
+    await cdp.send("Input.dispatchMouseEvent", {
+      type: "mousePressed",
+      ...a,
+      button: "left",
+      buttons: 1,
+      clickCount: 1,
+    });
+    const steps = 12;
+    for (let i = 1; i <= steps; i++) {
+      await cdp.send("Input.dispatchMouseEvent", {
+        type: "mouseMoved",
+        x: a.x + ((b.x - a.x) * i) / steps,
+        y: a.y + ((b.y - a.y) * i) / steps,
+        button: "left",
+        buttons: 1,
+      });
+      await new Promise((r) => setTimeout(r, 15));
+    }
+    await cdp.send("Input.dispatchMouseEvent", {
+      type: "mouseReleased",
+      ...b,
+      button: "left",
+      buttons: 0,
+      clickCount: 1,
+    });
+    await new Promise((r) => setTimeout(r, 200));
+    return `dragged ${x1},${y1} -> ${x2},${y2}`;
+  },
+
+  // One wheel tick at a point, for zooming the workflow canvas.
+  wheel: async (cdp, [x, y, delta]) => {
+    await cdp.send("Input.dispatchMouseEvent", {
+      type: "mouseWheel",
+      x: Number(x),
+      y: Number(y),
+      deltaX: 0,
+      deltaY: Number(delta),
+    });
+    await new Promise((r) => setTimeout(r, 250));
+    return `wheel ${delta} at ${x},${y}`;
+  },
+
+  // Drags from one node's output handle to another node's input handle. React Flow only
+  // creates a connection from real pointer events, so this goes through CDP input rather
+  // than calling the app's state directly.
+  connect: async (cdp, [from, to]) => {
+    const points = await cdp.evaluate(`(() => {
+      const a = document.querySelector('[data-testid="wf-node-${from}"] .react-flow__handle.source');
+      const b = document.querySelector('[data-testid="wf-node-${to}"] .react-flow__handle.target');
+      if (!a || !b) throw new Error("connection handles not found: ${from} -> ${to}");
+      const ra = a.getBoundingClientRect();
+      const rb = b.getBoundingClientRect();
+      return {
+        ax: ra.x + ra.width / 2, ay: ra.y + ra.height / 2,
+        bx: rb.x + rb.width / 2, by: rb.y + rb.height / 2,
+      };
+    })()`);
+    await cdp.send("Input.dispatchMouseEvent", {
+      type: "mouseMoved",
+      x: points.ax,
+      y: points.ay,
+    });
+    await cdp.send("Input.dispatchMouseEvent", {
+      type: "mousePressed",
+      x: points.ax,
+      y: points.ay,
+      button: "left",
+      buttons: 1,
+      clickCount: 1,
+    });
+    const steps = 12;
+    for (let i = 1; i <= steps; i++) {
+      await cdp.send("Input.dispatchMouseEvent", {
+        type: "mouseMoved",
+        x: points.ax + ((points.bx - points.ax) * i) / steps,
+        y: points.ay + ((points.by - points.ay) * i) / steps,
+        button: "left",
+        buttons: 1,
+      });
+      await new Promise((r) => setTimeout(r, 15));
+    }
+    await cdp.send("Input.dispatchMouseEvent", {
+      type: "mouseReleased",
+      x: points.bx,
+      y: points.by,
+      button: "left",
+      buttons: 0,
+      clickCount: 1,
+    });
+    await new Promise((r) => setTimeout(r, 250));
+    return `dragged ${from} -> ${to}`;
+  },
+
+  // Clicks the centre of a workflow node, selecting it in the inspector.
+  selectNode: async (cdp, [type]) => {
+    const point = await cdp.evaluate(`(() => {
+      const el = document.querySelector('[data-testid="wf-node-${type}"]');
+      if (!el) throw new Error("no workflow node of type ${type}");
+      el.scrollIntoView({ block: "center", inline: "nearest" });
+      const r = el.getBoundingClientRect();
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+    })()`);
+    await cdp.send("Input.dispatchMouseEvent", {
+      type: "mouseMoved",
+      x: point.x,
+      y: point.y,
+    });
+    await cdp.send("Input.dispatchMouseEvent", {
+      type: "mousePressed",
+      x: point.x,
+      y: point.y,
+      button: "left",
+      buttons: 1,
+      clickCount: 1,
+    });
+    await cdp.send("Input.dispatchMouseEvent", {
+      type: "mouseReleased",
+      x: point.x,
+      y: point.y,
+      button: "left",
+      buttons: 0,
+      clickCount: 1,
+    });
+    await new Promise((r) => setTimeout(r, 200));
+    return `selected ${type}`;
+  },
+
+  // Compact workflow-runner snapshot, so an acceptance step does not need six round-trips.
+  wf: async (cdp) =>
+    cdp.evaluate(`(() => {
+      const read = (id) => {
+        const el = document.querySelector('[data-testid="' + id + '"]');
+        return el ? (el.textContent || "").trim() : null;
+      };
+      return {
+        page: (document.querySelector("h2")?.textContent || "").trim(),
+        status: read("wf-status"),
+        progress: read("wf-progress"),
+        active: read("wf-active-node"),
+        error: read("wf-error"),
+        notice: read("wf-notice"),
+        statusMessage: read("wf-status-message"),
+        name: document.querySelector('[data-testid="wf-name"]')?.value ?? null,
+        dirty: !!document.querySelector('[data-testid="wf-dirty"]'),
+        clean: !!document.querySelector('[data-testid="wf-clean"]'),
+        nodes: document.querySelectorAll(".react-flow__node").length,
+        edges: document.querySelectorAll(".react-flow__edge").length,
+        activeNodes: [...document.querySelectorAll(".react-flow__node [data-active]")]
+          .filter((el) => el.getAttribute("data-active") === "true")
+          .map((el) => el.getAttribute("data-testid")),
+      };
+    })()`),
 
   click: async (cdp, [id]) =>
     cdp.evaluate(`(() => {

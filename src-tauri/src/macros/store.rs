@@ -38,15 +38,20 @@ pub fn is_valid_id(id: &str) -> bool {
     id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
 }
 
-/// Generates a fresh id. Deterministic inputs (time plus a counter) keep ids unique
-/// within a run without pulling in a UUID dependency.
+/// Generates a fresh macro id.
 pub fn new_id() -> String {
+    new_id_for("m")
+}
+
+/// Generates a fresh id with the given prefix. Deterministic inputs (time plus a
+/// counter) keep ids unique within a run without pulling in a UUID dependency.
+pub fn new_id_for(prefix: &str) -> String {
     let ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis())
         .unwrap_or(0);
     let n = ID_COUNTER.fetch_add(1, Ordering::Relaxed);
-    format!("m-{ms}-{n:x}")
+    format!("{prefix}-{ms}-{n:x}")
 }
 
 /// Ensures a name is usable. Returns the trimmed name.

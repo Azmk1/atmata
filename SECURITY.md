@@ -15,7 +15,7 @@ Universal Desktop Automation sends synthetic mouse and keyboard input to the cur
 ## Local data
 
 - Settings live in one JSON file in the app config directory (`dev.uda.desktop/settings.json`): tool defaults, hotkey text, reduced-motion preference. Nothing else is stored.
-- Saved macros live beside it in `dev.uda.desktop/macros/<id>.json`, one file each. They contain only the events you chose to save.
+- Saved macros live beside it in `dev.uda.desktop/macros/<id>.json`, and saved workflows in `dev.uda.desktop/workflows/<id>.json`, one file each. They contain only the data you chose to save.
 - Files are written atomically (temp file then rename), and a corrupt settings file is replaced by defaults rather than blocking startup.
 - No logs are written in production, and no keystrokes or click positions are recorded except during a recording session you start. The only counters are counts of accepted actions during a run, held in memory.
 
@@ -29,15 +29,25 @@ Universal Desktop Automation sends synthetic mouse and keyboard input to the cur
 - **Import is bounded and validated.** Import rejects oversized files, unknown schema versions, malformed JSON, unknown keys, impossible sequences and path-like ids, and assigns a new id so it can never overwrite an existing macro.
 - **Sensitive input cannot be detected reliably.** The app has no cross-application way to tell a password field from any other field, so it does not claim to. Keyboard recording can be turned off for that reason, which also avoids installing a keyboard hook at all.
 
+## Workflow files and execution
+
+- **Workflows are data, not scripts.** A workflow is a versioned JSON document of typed nodes and edges. The executor knows six node kinds; an unknown `type` fails to deserialise, and no field can execute code, read a file, open a URL or address another process.
+- **A workflow can only reference a saved macro by id.** The id is validated as a file-name stem, the macro is loaded through the same store the Macro Recorder uses, and it must pass macro validation before the run. A missing or invalid macro fails the run on that node before any input is sent.
+- **Import is bounded and validated.** Workflow import rejects oversized files (over 512 KiB), unknown schema versions, malformed JSON, unknown node types, duplicate or invalid node ids, path-like ids and non-finite positions. It always assigns a new id, so it cannot overwrite an existing workflow, and nothing is written before validation passes.
+- **Drafts are allowed; execution is not.** Saving checks the file shape only, so a half-built workflow can be kept. Running additionally requires exactly one Start and one End, a single connected path and valid node configuration.
+- **A run owns input exclusively.** The workflow holds the shared input lease for its whole duration, so the Auto Clicker, Key Presser, Macro Recorder and macro playback are all refused while it runs, and the workflow itself is refused when any of them runs. Run Macro nodes reuse the macro engine inline and never acquire the lease again.
+- **Stopping releases input.** Stop, emergency stop, a failed node and normal application exit release every key and mouse button the workflow pressed, in reverse order, through the same ownership rules as the other engines. A forced kill still cannot be handled.
+- **No network and no telemetry.** Workflows are local files and never leave the machine.
+
 ## Privileges and scope of input
 
 - The app runs with the privileges of the user who starts it. Input is subject to UIPI, so it cannot reach elevated windows from a normal-privilege process.
 - The app can only affect the machine it runs on, and only while the user has started a run or pressed a hotkey.
-- The emergency stop stops both automations, releases any key or button the engine still owns, and is registered before the toggle hotkeys. A rejected shortcut change leaves the previous working set registered.
+- The emergency stop stops every automation (both tools, macro playback, recording and a running workflow), releases any key or button the engines still own, and is registered before the toggle hotkeys. A rejected shortcut change leaves the previous working set registered.
 
 ## Guard rails
 
-- **One input owner.** A shared lease prevents the Auto Clicker, Key Presser and macro playback from sending input at the same time, and refuses a recording session while any of them runs, which avoids interleaved, unpredictable input and keeps a recording free of synthetic events.
+- **One input owner.** A shared lease prevents the Auto Clicker, Key Presser, macro playback and a workflow run from sending input at the same time, and refuses a recording session while any of them runs, which avoids interleaved, unpredictable input and keeps a recording free of synthetic events.
 - **Explicit key ownership.** Every key the engine presses is released exactly once, in reverse order, on completion, cancellation, emergency stop, error and normal application exit. A forced kill cannot be handled; see README limitations.
 - **Validation on both sides.** Limits (interval, hold, delay, repeat count, coordinate integers) are enforced in the UI and again in Rust, because the frontend is not trusted.
 - **Bounded hotkey grammar.** Shortcut text is parsed against a small explicit key list, so a settings file cannot register arbitrary keys.
@@ -48,9 +58,9 @@ Universal Desktop Automation sends synthetic mouse and keyboard input to the cur
 - **There is no auto-update and no network client**, so the app has no update channel that could be redirected. Upgrading means installing a new build over the old one.
 - **Per-user install, no elevation.** The NSIS package installs under `%LOCALAPPDATA%\Universal Desktop Automation` with a Start Menu shortcut and does not request administrator rights. The uninstaller removes the program files and the shortcut but **keeps** `%APPDATA%\dev.uda.desktop`, so uninstalling is not a data wipe; delete that folder by hand to remove settings and macros.
 - **WebView2.** If the runtime is missing, the installer downloads Microsoft's bootstrapper. That is the only network access in the product, it happens at install time, and it is performed by the installer rather than the app.
-- **Capabilities are minimal.** The main window is granted `core:default` plus the four `global-shortcut` permissions (register, unregister, is-registered, unregister-all). There is no filesystem, shell, HTTP, dialog or process plugin, so the webview cannot read or write files: macro and settings files are written only by Rust commands, under the app config folder, with ids validated as file-name stems and atomic replaces.
+- **Capabilities are minimal.** The main window is granted `core:default` plus the four `global-shortcut` permissions (register, unregister, is-registered, unregister-all). There is no filesystem, shell, HTTP, dialog or process plugin, so the webview cannot read or write files: macro, workflow and settings files are written only by Rust commands, under the app config folder, with ids validated as file-name stems and atomic replaces.
 - **The CSP is the same in release**: `default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ipc: http://ipc.localhost`. Inline styles are allowed for the UI; scripts, frames and remote connections are not.
-- **Export writes a copy to the download folder.** The UI hands the JSON to the webview's download handling, so an exported file lands in the system download folder rather than being written by a native command. It never overwrites a saved macro.
+- **Export writes a copy to the download folder.** The UI hands the JSON to the webview's download handling, so an exported file lands in the system download folder rather than being written by a native command. It never overwrites a saved macro or workflow.
 
 ## Test-only surfaces
 

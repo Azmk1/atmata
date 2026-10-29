@@ -2,21 +2,23 @@
 
 A free, open-source, lightweight desktop automation utility for Windows, macOS and Linux. Built with Tauri 2 (Rust backend) and React + TypeScript. No Electron, no account, no telemetry, no cloud, no AI features.
 
-## Status: Phase 2C
+## Status: Phase 3A
 
-| Area                      | State                                                                                                                  | Verified on Windows |
-| ------------------------- | ---------------------------------------------------------------------------------------------------------------------- | ------------------- |
-| Dashboard                 | Working: real status for both tools, active indicator, emergency-stop control, no fabricated history                   | Desktop-tested      |
-| Auto Clicker              | Working: left/right/middle, interval, fixed count or continuous, start delay, current or fixed position, live counters | Desktop-tested      |
-| Key Presser               | Working: single keys and modifier combinations, interval, hold, start delay, fixed count or continuous, live counters  | Desktop-tested      |
-| Global hotkeys            | Emergency stop plus toggles for both tools; validated, conflict-checked, persisted                                     | Desktop-tested      |
-| Shared input lease        | Only one automation may send input at a time; a conflicting start is rejected with an explanation                      | Desktop-tested      |
-| Settings                  | `schemaVersion` 3 with migration from Phase 1 and 2A; hotkeys, Key Presser defaults, reduced motion                    | Desktop-tested      |
-| Safety Center             | Informational                                                                                                          | Desktop-tested      |
-| Macro Recorder            | Record real mouse and keyboard input, edit the timeline, save locally, replay with speed, repeats and pause/resume     | Desktop-tested      |
-| Macro library             | Save, open, rename, duplicate, delete, export and import versioned macro JSON files                                    | Desktop-tested      |
-| Windows installer         | NSIS per-user installer and standalone release executable, unsigned; install, upgrade, uninstall checked               | Desktop-tested      |
-| Workflows, My Automations | Placeholder: "Coming in a future phase"                                                                                | —                   |
+| Area                    | State                                                                                                                  | Verified on Windows |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------- | ------------------- |
+| Dashboard               | Working: real status for both tools, active indicator, emergency-stop control, no fabricated history                   | Desktop-tested      |
+| Auto Clicker            | Working: left/right/middle, interval, fixed count or continuous, start delay, current or fixed position, live counters | Desktop-tested      |
+| Key Presser             | Working: single keys and modifier combinations, interval, hold, start delay, fixed count or continuous, live counters  | Desktop-tested      |
+| Global hotkeys          | Emergency stop plus toggles for both tools; validated, conflict-checked, persisted                                     | Desktop-tested      |
+| Shared input lease      | Only one automation may send input at a time; a conflicting start is rejected with an explanation                      | Desktop-tested      |
+| Settings                | `schemaVersion` 3 with migration from Phase 1 and 2A; hotkeys, Key Presser defaults, reduced motion                    | Desktop-tested      |
+| Safety Center           | Informational                                                                                                          | Desktop-tested      |
+| Macro Recorder          | Record real mouse and keyboard input, edit the timeline, save locally, replay with speed, repeats and pause/resume     | Desktop-tested      |
+| Macro library           | Save, open, rename, duplicate, delete, export and import versioned macro JSON files                                    | Desktop-tested      |
+| Windows installer       | NSIS per-user installer and standalone release executable, unsigned; install, upgrade, uninstall checked               | Desktop-tested      |
+| Visual workflow builder | Drag-and-drop canvas, palette, inspector, validation, local library, import/export                                     | Desktop-tested      |
+| Workflow execution      | Linear Start → … → End runs of clicks, key presses, delays and saved macros, with pause, stop and emergency stop       | Desktop-tested      |
+| My Automations          | Placeholder: "Coming in a future phase"                                                                                | —                   |
 
 Terminology used in this repository:
 
@@ -74,7 +76,8 @@ Data locations:
 | ----------------------------------------- | -------------------------------------------------- |
 | Settings (hotkeys, tool defaults, motion) | `%APPDATA%\dev.uda.desktop\settings.json`          |
 | Macros (one JSON file each)               | `%APPDATA%\dev.uda.desktop\macros\`                |
-| Exported macros                           | Your browser download folder, normally `Downloads` |
+| Workflows (one JSON file each)            | `%APPDATA%\dev.uda.desktop\workflows\`             |
+| Exported macros and workflows             | Your browser download folder, normally `Downloads` |
 
 The application identifier `dev.uda.desktop` is what these paths derive from; changing it would orphan existing data, so it is stable.
 
@@ -104,6 +107,16 @@ Modifier combinations press modifiers first, then the main key, and release in r
 
 Pause takes effect between events. Stop and the emergency-stop shortcut release everything playback is holding.
 
+## Using the Workflow Builder
+
+1. Open **Workflows** and press **New**. You get a Start and an End; drag from Start’s right-hand dot to the first node, and from the last node into End.
+2. Add nodes with the palette above the canvas: **Mouse Click**, **Key Press**, **Delay**, **Run Macro**. Select a node to edit it in the inspector.
+3. Set fixed physical coordinates for clicks, or a key/combination with a hold and repeat count. A Run Macro node uses a macro from your saved library.
+4. Press **Save** at any point: an unfinished workflow is kept as a draft. **Run** only starts when the whole path is valid.
+5. While a run is active the current node is highlighted and the panel shows progress. **Pause** takes effect at the next node boundary (or between a macro node’s own events); **Stop** and the emergency-stop shortcut release every key and button the run pressed.
+
+A running workflow owns input for its whole duration, so the Auto Clicker, Key Presser, Macro Recorder and macro playback are refused until it stops. Fixed coordinates hit whatever is at that screen point if a window moves.
+
 ## Macro limits
 
 | Limit                     | Value                               |
@@ -117,6 +130,19 @@ Pause takes effect between events. Stop and the emergency-stop shortcut release 
 | Page size of the timeline | Only the rows in view are rendered  |
 
 If the recorder cannot keep up, it counts dropped events and says so instead of silently producing an incomplete macro.
+
+## Workflow limits
+
+| Limit                     | Value                                                     |
+| ------------------------- | --------------------------------------------------------- |
+| Nodes per workflow        | 200                                                       |
+| Connections               | 400                                                       |
+| Delay node                | 10 minutes each, 1 hour in total per run                  |
+| Clicks per Mouse Click    | 1–1000, interval 0–60 000 ms                              |
+| Key repeats per Key Press | 1–1000, hold 0–3000 ms, interval 0–60 000 ms              |
+| Run Macro node            | repeats 1–1000, speed 0.1×–8×                             |
+| Workflow file size        | 512 KiB                                                   |
+| Path shape                | One Start, one End, one linear path, no branches or loops |
 
 ## Recording privacy
 
@@ -178,6 +204,11 @@ Limits of that evidence: one machine, one display scale, no code signing, and ma
 - A macro records one canonical key per event. Left and right variants of a modifier collapse to the same name, keys outside the supported list are not recorded, and characters produced by a different keyboard layout are replayed as the named key, not the character.
 - Macro playback timing is best-effort like every other automation: waits wake every 5 ms, and an OS input call already in flight cannot be interrupted.
 - **Export** hands the file to the webview's download handling, so it lands in the system download folder. The app does not prompt for a location, and it never overwrites a saved macro: exports are copies.
+- Workflows execute **linearly** in this phase: no conditions, variables, loops, triggers or branching. Branches and loops are rejected with an explanation rather than guessed at.
+- A workflow owns the input lease for its whole run. Recording cannot start in parallel; there is no queueing.
+- Workflow click coordinates are physical and fixed. There is no foreground-window guard yet, so a moved window means the click lands somewhere else.
+- Workflow pause is a node-boundary pause (and event-boundary inside a macro). A Key Press hold finishes before the pause, deliberately, so pausing cannot leave a key down.
+- The Workflow Builder adds `@xyflow/react` (React Flow) for the canvas. It is loaded with the page; no other editor dependency was added.
 - Pages under automation keep polling while visible, and switching pages resets their scroll position; that is deliberate, so a page never opens half-scrolled.
 - Wayland (Linux) is not supported for input; see PLATFORM_SUPPORT.md.
 - This tool does not avoid detection and does not protect against bans. Automating input in games or online services may violate their rules.

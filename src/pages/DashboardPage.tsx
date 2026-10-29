@@ -11,6 +11,7 @@ import {
   useKeyPresserStatus,
   useRecorderStatus,
   useMacroPlaybackStatus,
+  useWorkflowStatus,
   isActive,
   isRecording,
   isPlaying,
@@ -27,17 +28,22 @@ export function DashboardPage({ onOpen }: Props) {
   const keyStatus = useKeyPresserStatus();
   const recorderStatus = useRecorderStatus();
   const playbackStatus = useMacroPlaybackStatus();
+  const workflowStatus = useWorkflowStatus();
+  const workflowActive =
+    workflowStatus.state === "running" || workflowStatus.state === "stopping";
   const anyActive =
     isActive(status) ||
     isActive(keyStatus) ||
     isRecording(recorderStatus) ||
-    isPlaying(playbackStatus);
+    isPlaying(playbackStatus) ||
+    workflowActive;
 
   const stopAll = () => {
     void api.clickerStop();
     void api.keyPresserStop();
     void api.macroStopPlayback();
     void api.recorderStop();
+    void api.workflowStop();
   };
 
   return (
@@ -131,8 +137,9 @@ export function DashboardPage({ onOpen }: Props) {
         <FeatureCard
           icon={Workflow}
           title="Workflows"
-          body="Chain actions together."
-          available={false}
+          body={`Chain nodes into a linear run. Status: ${workflowLabel(workflowStatus.state, workflowStatus.paused)}.`}
+          available
+          onOpen={() => onOpen("workflows")}
         />
       </section>
       <section
@@ -174,6 +181,57 @@ export function DashboardPage({ onOpen }: Props) {
           )}
         </div>
       </section>
+      <section
+        className="system-panel grid gap-4 p-5 sm:grid-cols-[1fr_auto] sm:items-center"
+        aria-label="Workflow status"
+      >
+        <div>
+          <h3 className="hud-label">Workflow runner</h3>
+          <p
+            className="mt-1 text-lg font-semibold"
+            data-testid="dashboard-workflow-state"
+            data-state={workflowStatus.state}
+          >
+            {workflowLabel(workflowStatus.state, workflowStatus.paused)}
+          </p>
+          <p className="text-xs text-muted">
+            {workflowStatus.workflowName
+              ? `${workflowStatus.workflowName} · ${
+                  workflowActive || workflowStatus.state !== "idle"
+                    ? `${workflowStatus.progress.completed} of ${workflowStatus.progress.total} nodes`
+                    : "ready"
+                }`
+              : "No workflow has run yet."}
+          </p>
+          {workflowStatus.message && (
+            <p
+              className="mt-1 text-sm text-danger"
+              data-testid="dashboard-workflow-message"
+            >
+              {workflowStatus.message}
+            </p>
+          )}
+        </div>
+        <div className="flex gap-2">
+          {workflowActive && (
+            <button
+              type="button"
+              onClick={() => void api.workflowStop()}
+              data-testid="dashboard-workflow-stop"
+              className="focus-ring rounded-lg border border-danger/60 px-3 py-1.5 text-sm text-danger hover:bg-danger/10"
+            >
+              Stop workflow
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => onOpen("workflows")}
+            className="focus-ring rounded-lg border border-primary/40 px-3 py-1.5 text-sm hover:bg-primary/10"
+          >
+            Open builder
+          </button>
+        </div>
+      </section>
       <section className="system-panel p-5">
         <h3 className="hud-label">Recent activity</h3>
         <p className="mt-2 text-sm text-muted">
@@ -183,6 +241,23 @@ export function DashboardPage({ onOpen }: Props) {
       </section>
     </div>
   );
+}
+
+function workflowLabel(state: string, paused: boolean): string {
+  switch (state) {
+    case "running":
+      return paused ? "Paused" : "Running";
+    case "stopping":
+      return "Stopping";
+    case "completed":
+      return "Completed";
+    case "stopped":
+      return "Stopped";
+    case "failed":
+      return "Failed";
+    default:
+      return "Idle";
+  }
 }
 
 function recorderLabel(state: string): string {

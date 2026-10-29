@@ -9,6 +9,9 @@ import type {
   PressConfig,
   RecorderStatus,
   RepairOutcome,
+  WorkflowDocument,
+  WorkflowStatus,
+  WorkflowSummary,
 } from "./types";
 
 /// True when running inside the Tauri shell (not a plain browser tab).
@@ -71,6 +74,32 @@ export const api = {
   macroStopPlayback: () => invoke<void>("macro_stop_playback"),
   macroPlaybackStatus: () =>
     invoke<MacroPlaybackStatus>("macro_playback_status"),
+
+  // Workflow library and runner. A run returns a validation problem (with the
+  // offending node) instead of a bare string, so the editor can highlight it.
+  workflowNew: (name: string) =>
+    invoke<WorkflowDocument>("workflow_new", { name }),
+  workflowList: () => invoke<WorkflowSummary[]>("workflow_list"),
+  workflowLoad: (id: string) =>
+    invoke<WorkflowDocument>("workflow_load", { id }),
+  workflowSave: (document: WorkflowDocument) =>
+    invoke<void>("workflow_save", { document }),
+  workflowDelete: (id: string) => invoke<void>("workflow_delete", { id }),
+  workflowDuplicate: (id: string, name: string) =>
+    invoke<WorkflowDocument>("workflow_duplicate", { id, name }),
+  workflowRename: (id: string, name: string) =>
+    invoke<WorkflowDocument>("workflow_rename", { id, name }),
+  workflowExport: (id: string) => invoke<string>("workflow_export", { id }),
+  workflowImport: (json: string) =>
+    invoke<WorkflowDocument>("workflow_import", { json }),
+  workflowValidate: (document: WorkflowDocument) =>
+    invoke<void>("workflow_validate", { document }),
+  workflowRun: (document: WorkflowDocument) =>
+    invoke<void>("workflow_run", { document }),
+  workflowStop: () => invoke<void>("workflow_stop"),
+  workflowPause: () => invoke<boolean>("workflow_pause"),
+  workflowResume: () => invoke<boolean>("workflow_resume"),
+  workflowStatus: () => invoke<WorkflowStatus>("workflow_status"),
 };
 
 /// Request sent to the backend for a Key Presser run. Mirrors KeyPresserRequest in Rust.

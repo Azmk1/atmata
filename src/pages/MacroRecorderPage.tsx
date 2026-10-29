@@ -333,8 +333,10 @@ export function MacroRecorderPage({ settings }: Props) {
               testId="macro-recorder-events"
               value={recorder.events}
             />
+            {/* After a session ends the backend keeps the duration for display, so the
+                label says which recording the number belongs to instead of looking live. */}
             <Stat
-              label="Elapsed"
+              label={recording ? "Elapsed" : "Last recording"}
               testId="macro-recorder-timer"
               value={formatDuration(recorder.elapsedMs)}
             />
@@ -345,6 +347,12 @@ export function MacroRecorderPage({ settings }: Props) {
               onClick={startRecording}
               disabled={recording || pendingRecording || busy || playing}
               data-testid="macro-record"
+              aria-describedby={playing ? "macro-record-blocked" : undefined}
+              title={
+                playing
+                  ? "Stop macro playback before recording"
+                  : "Start recording input"
+              }
               className="focus-ring inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-bg hover:bg-primary/85 disabled:cursor-not-allowed disabled:opacity-40"
             >
               <Circle size={14} aria-hidden="true" /> Record
@@ -380,6 +388,18 @@ export function MacroRecorderPage({ settings }: Props) {
             )}
           </div>
         </div>
+
+        {playing && (
+          <p
+            className="text-xs text-warn"
+            id="macro-record-blocked"
+            data-testid="macro-record-blocked"
+          >
+            Recording is unavailable while macro playback is {playback.state}.
+            Stop playback first: a recording and a playback cannot use input at
+            the same time.
+          </p>
+        )}
 
         <label className="flex w-fit cursor-pointer items-center gap-2 text-sm">
           <input
@@ -723,7 +743,9 @@ function Stat({
 }) {
   return (
     <div>
-      <p className="hud-label">{label}</p>
+      <p className="hud-label" data-testid={`${testId}-label`}>
+        {label}
+      </p>
       <p className="hud-value text-lg font-semibold" data-testid={testId}>
         {value}
       </p>

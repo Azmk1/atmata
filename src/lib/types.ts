@@ -124,3 +124,101 @@ export interface RepairOutcome {
   removed: number;
   notes: string[];
 }
+
+// --------------------------------------------------------------- workflows
+
+/// One node's executable configuration. Mirrors `workflows::model::NodeKind`.
+export type WorkflowNodeKind =
+  | { type: "start" }
+  | {
+      type: "mouseClick";
+      button: MouseButton;
+      x: number;
+      y: number;
+      count: number;
+      intervalMs: number;
+    }
+  | {
+      type: "keyPress";
+      combo: string;
+      holdMs: number;
+      count: number;
+      intervalMs: number;
+    }
+  | { type: "delay"; durationMs: number }
+  | {
+      type: "runMacro";
+      macroId: string;
+      repeatCount: number;
+      speed: number;
+    }
+  | { type: "end" };
+
+export type WorkflowNodeType = WorkflowNodeKind["type"];
+
+export interface WorkflowPosition {
+  x: number;
+  y: number;
+}
+
+/// A workflow node as stored: id, optional label and canvas position beside its kind.
+export type WorkflowNode = {
+  id: string;
+  label?: string;
+  position?: WorkflowPosition;
+} & WorkflowNodeKind;
+
+export interface WorkflowEdge {
+  id: string;
+  source: string;
+  target: string;
+}
+
+export interface WorkflowViewport {
+  x: number;
+  y: number;
+  zoom: number;
+}
+
+export interface WorkflowDocument {
+  schemaVersion: number;
+  id: string;
+  name: string;
+  createdAt: string;
+  modifiedAt: string;
+  nodes: WorkflowNode[];
+  edges: WorkflowEdge[];
+  viewport?: WorkflowViewport;
+}
+
+export interface WorkflowSummary {
+  id: string;
+  name: string;
+  nodeCount: number;
+  modifiedAt: string;
+}
+
+export type WorkflowRunState =
+  "idle" | "running" | "stopping" | "completed" | "stopped" | "failed";
+
+export interface WorkflowProgress {
+  index: number;
+  total: number;
+  completed: number;
+  nodeId: string | null;
+}
+
+export interface WorkflowStatus {
+  state: WorkflowRunState;
+  workflowId: string | null;
+  workflowName: string | null;
+  progress: WorkflowProgress;
+  paused: boolean;
+  message: string | null;
+}
+
+/// A validation failure, with the node to highlight when it belongs to one.
+export interface WorkflowProblem {
+  message: string;
+  nodeId?: string;
+}

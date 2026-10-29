@@ -42,6 +42,17 @@ $label.Font = New-Object System.Drawing.Font("Segoe UI", 14)
 $label.Text = "Key test target. Waiting for events."
 $form.Controls.Add($label)
 
+# Disabled labels let mouse clicks reach the form, which is where they are logged.
+$label.Enabled = $false
+
+# Mouse clicks are logged too, so a workflow's click and key events can be compared
+# in one ordered log instead of two targets that cannot both hold focus.
+$form.add_MouseDown({
+  param($sender, $e)
+  $ts = [DateTime]::UtcNow.ToString("HH:mm:ss.fff")
+  Add-Content -Path $LogPath -Value ("{0}`tMOUSE`t{1}`t{2}`t{3}" -f $ts, $e.Button, $e.X, $e.Y)
+})
+
 # Log every key-down and key-up with a UTC timestamp and the modifier state.
 $form.add_KeyDown({
   param($sender, $e)

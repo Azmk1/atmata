@@ -17,6 +17,7 @@ import { SafetyPage } from "./pages/SafetyPage";
 import { ComingSoonPage } from "./pages/ComingSoonPage";
 import { KeyPresserPage } from "./pages/KeyPresserPage";
 import { MacroRecorderPage } from "./pages/MacroRecorderPage";
+import { WorkflowBuilderPage } from "./pages/WorkflowBuilderPage";
 import { useAppSettings } from "./hooks/useAppSettings";
 
 export type PageId =
@@ -41,7 +42,6 @@ const NAV: NavItem<PageId>[] = [
 ];
 
 const COMING_SOON: Partial<Record<PageId, string>> = {
-  workflows: "Workflows",
   automations: "My Automations",
 };
 
@@ -68,6 +68,7 @@ export default function App() {
       return <KeyPresserPage settings={settings} onSettingsChange={update} />;
     if (page === "macroRecorder")
       return <MacroRecorderPage settings={settings} />;
+    if (page === "workflows") return <WorkflowBuilderPage />;
     if (page === "settings")
       return (
         <SettingsPage

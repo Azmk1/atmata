@@ -14,6 +14,7 @@ pub enum Owner {
     KeyPresser,
     MacroRecorder,
     MacroPlayback,
+    Workflow,
 }
 
 impl Owner {
@@ -23,6 +24,7 @@ impl Owner {
             Owner::KeyPresser => "the Key Presser",
             Owner::MacroRecorder => "the Macro Recorder",
             Owner::MacroPlayback => "macro playback",
+            Owner::Workflow => "the Workflow Runner",
         }
     }
 
@@ -32,6 +34,7 @@ impl Owner {
             Owner::AutoClicker | Owner::KeyPresser => "sending input",
             Owner::MacroRecorder => "recording input",
             Owner::MacroPlayback => "playing back a macro",
+            Owner::Workflow => "running a workflow",
         }
     }
 }
@@ -167,6 +170,35 @@ mod tests {
             "macro playback is already playing back a macro. Stop it before starting the Auto Clicker."
         );
         drop(guard);
+    }
+
+    #[test]
+    fn a_running_workflow_blocks_every_other_tool() {
+        let lease = InputLease::new();
+        let _guard = lease.acquire(Owner::Workflow).unwrap();
+        for requested in [
+            Owner::AutoClicker,
+            Owner::KeyPresser,
+            Owner::MacroRecorder,
+            Owner::MacroPlayback,
+        ] {
+            let err = lease.acquire(requested).unwrap_err().to_string();
+            assert!(
+                err.contains("the Workflow Runner is already running a workflow"),
+                "{err}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_workflow_cannot_start_over_another_tool() {
+        let lease = InputLease::new();
+        let _guard = lease.acquire(Owner::MacroPlayback).unwrap();
+        let err = lease.acquire(Owner::Workflow).unwrap_err().to_string();
+        assert_eq!(
+            err,
+            "macro playback is already playing back a macro. Stop it before starting the Workflow Runner."
+        );
     }
 
     #[test]

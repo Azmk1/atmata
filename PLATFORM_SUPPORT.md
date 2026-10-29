@@ -14,6 +14,8 @@ Status legend: **Tested** = exercised on real hardware with real OS input; **Com
 | Macro recording (mouse + keyboard)                        | Tested (low-level hooks; see limitations)      | Not implemented in this phase      | Not implemented | Not implemented                                            |
 | Macro editing, storage, import/export                     | Tested                                         | Unverified (platform-neutral code) | Unverified      | Unverified                                                 |
 | Macro playback (mouse + keyboard, pause/stop)             | Tested (real input recorded by a test window)  | Unverified                         | Unverified      | Not supported                                              |
+| Workflow builder (canvas, library, import/export)         | Tested                                         | Unverified (platform-neutral code) | Unverified      | Unverified                                                 |
+| Workflow execution (clicks, keys, delays, macros)         | Tested (real input recorded by a test window)  | Unverified                         | Unverified      | Not supported                                              |
 
 ## Windows
 
@@ -31,6 +33,7 @@ Status legend: **Tested** = exercised on real hardware with real OS input; **Com
 - Keys are recorded as canonical names, not characters. Left and right variants of Ctrl/Alt/Shift collapse to one name, keys outside the supported list (media keys, layout-specific keys, AltGr characters) are not recorded, and replay presses the named physical key, so a different keyboard layout produces layout-appropriate output rather than the recorded character.
 - Mouse-move events are sampled: a move is kept when it travels at least 3 physical pixels or after 30 ms without one. Holds and clicks are always recorded.
 - A key auto-repeat is recorded as one press, not as repeated presses.
+- **Workflows** run on one worker thread and compose the same input paths. Click coordinates are physical; keyboard and mouse input go to the focused window, and Key Press nodes are subject to UIPI like every other key press. Pause is honoured at node boundaries; a Key Press hold finishes before pausing. Delay nodes are scheduled in 10 ms slices, so timing is best-effort rather than real-time. Running a workflow holds the input lease, which refuses the other tools (and vice versa).
 
 ## macOS
 

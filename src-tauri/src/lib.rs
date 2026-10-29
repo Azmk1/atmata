@@ -5,6 +5,7 @@ pub mod keyboard;
 pub mod macros;
 pub mod platform;
 pub mod settings;
+pub mod workflows;
 
 use clicker::config::ClickerConfig;
 use clicker::controller::{ClickerController, ClickerStatus, ControllerError, InputFactory};
@@ -34,6 +35,10 @@ use settings::AppSettings;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager, State};
+use workflows::controller::WorkflowController;
+use workflows::model::{WorkflowDocument, WorkflowSummary};
+use workflows::store::WorkflowStore;
+use workflows::validate::{WorkflowPlan, WorkflowProblem};
 
 pub struct AppState {
     pub clicker: ClickerController,
@@ -41,6 +46,8 @@ pub struct AppState {
     pub recorder: RecorderController,
     pub playback: PlaybackController,
     pub macros: MacroStore,
+    pub workflow_runner: WorkflowController,
+    pub workflows: WorkflowStore,
     /// Macro the playback hotkey plays. Set when the user opens or saves one.
     pub active_macro: Mutex<Option<String>>,
     pub settings: Mutex<AppSettings>,
@@ -64,6 +71,7 @@ pub fn stop_all(state: &AppState) {
     state.clicker.stop();
     state.key_presser.stop();
     state.playback.stop();
+    state.workflow_runner.stop();
     state.recorder.stop();
 }
 
@@ -349,6 +357,117 @@ fn macro_playback_status(state: State<'_, AppState>) -> MacroPlaybackStatus {
     state.playback.status()
 }
 
+// --------------------------------------------------------------- workflows
+
+#[tauri::command]
+fn workflow_new(name: String) -> WorkflowDocument {
+    let name = if name.trim().is_empty() {
+        "Untitled workflow"
+    } else {
+        name.trim()
+    };
+    WorkflowDocument::new(name, workflows::store::new_id())
+}
+
+#[tauri::command]
+fn workflow_list(state: State<'_, AppState>) -> Result<Vec<WorkflowSummary>, String> {
+    state.workflows.list()
+}
+
+#[tauri::command]
+fn workflow_load(state: State<'_, AppState>, id: String) -> Result<WorkflowDocument, String> {
+    state.workflows.load(&id)
+}
+
+/// Saves structure and node configuration. A reference to a missing macro is
+/// allowed here so an incomplete workflow can be kept, but it can never run.
+#[tauri::command]
+fn workflow_save(state: State<'_, AppState>, document: WorkflowDocument) -> Result<(), String> {
+    state.workflows.save(&document)
+}
+
+#[tauri::command]
+fn workflow_delete(state: State<'_, AppState>, id: String) -> Result<(), String> {
+    state.workflows.delete(&id)
+}
+
+#[tauri::command]
+fn workflow_duplicate(
+    state: State<'_, AppState>,
+    id: String,
+    name: String,
+) -> Result<WorkflowDocument, String> {
+    state.workflows.duplicate(&id, &name)
+}
+
+#[tauri::command]
+fn workflow_rename(
+    state: State<'_, AppState>,
+    id: String,
+    name: String,
+) -> Result<WorkflowDocument, String> {
+    state.workflows.rename(&id, &name)
+}
+
+#[tauri::command]
+fn workflow_export(state: State<'_, AppState>, id: String) -> Result<String, String> {
+    state.workflows.export(&id)
+}
+
+#[tauri::command]
+fn workflow_import(state: State<'_, AppState>, json: String) -> Result<WorkflowDocument, String> {
+    state.workflows.import(&json)
+}
+
+/// Builds the runnable plan. Every structural and configuration check happens here,
+/// including resolving each Run Macro node.
+fn plan_for(
+    state: &AppState,
+    document: &WorkflowDocument,
+) -> Result<WorkflowPlan, WorkflowProblem> {
+    workflows::validate::build_plan(document, &state.macros)
+}
+
+#[tauri::command]
+fn workflow_validate(
+    state: State<'_, AppState>,
+    document: WorkflowDocument,
+) -> Result<(), WorkflowProblem> {
+    plan_for(&state, &document).map(|_| ())
+}
+
+#[tauri::command]
+fn workflow_run(
+    state: State<'_, AppState>,
+    document: WorkflowDocument,
+) -> Result<(), WorkflowProblem> {
+    let plan = plan_for(&state, &document)?;
+    state
+        .workflow_runner
+        .start(plan, document.id, document.name)
+        .map_err(|e| WorkflowProblem::new(e.to_string()))
+}
+
+#[tauri::command]
+fn workflow_stop(state: State<'_, AppState>) {
+    state.workflow_runner.stop();
+}
+
+#[tauri::command]
+fn workflow_pause(state: State<'_, AppState>) -> bool {
+    state.workflow_runner.set_paused(true)
+}
+
+#[tauri::command]
+fn workflow_resume(state: State<'_, AppState>) -> bool {
+    state.workflow_runner.set_paused(false)
+}
+
+#[tauri::command]
+fn workflow_status(state: State<'_, AppState>) -> workflows::controller::WorkflowStatus {
+    state.workflow_runner.status()
+}
+
 #[tauri::command]
 fn settings_get(state: State<'_, AppState>) -> AppSettings {
     state
@@ -489,8 +608,10 @@ pub fn run() {
                 clicker: ClickerController::new(default_input_factory(), lease.clone()),
                 key_presser: KeyPresserController::new(default_keyboard_factory(), lease.clone()),
                 recorder: RecorderController::new(default_capture_factory(), lease.clone()),
-                playback: PlaybackController::new(default_macro_factory(), lease),
+                playback: PlaybackController::new(default_macro_factory(), lease.clone()),
                 macros: MacroStore::new(dir.join("macros")),
+                workflow_runner: WorkflowController::new(default_macro_factory(), lease),
+                workflows: WorkflowStore::new(dir.join("workflows")),
                 active_macro: Mutex::new(None),
                 settings: Mutex::new(loaded),
                 settings_path,
@@ -528,6 +649,21 @@ pub fn run() {
             macro_resume,
             macro_stop_playback,
             macro_playback_status,
+            workflow_new,
+            workflow_list,
+            workflow_load,
+            workflow_save,
+            workflow_delete,
+            workflow_duplicate,
+            workflow_rename,
+            workflow_export,
+            workflow_import,
+            workflow_validate,
+            workflow_run,
+            workflow_stop,
+            workflow_pause,
+            workflow_resume,
+            workflow_status,
             settings_get,
             settings_save
         ])
@@ -544,6 +680,10 @@ pub fn run() {
                 .shutdown(std::time::Duration::from_millis(500));
             state
                 .key_presser
+                .shutdown(std::time::Duration::from_millis(500));
+            // A workflow run holds keys and buttons and may be inside a macro node.
+            state
+                .workflow_runner
                 .shutdown(std::time::Duration::from_millis(500));
             // Playback holds keys and buttons, and the recorder owns an OS input hook:
             // both have to finish before the process disappears.

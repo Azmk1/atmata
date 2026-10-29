@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "id": "w-accept-macro",
+  "name": "Accept macro composition",
+  "createdAt": "2026-10-28T12:00:00Z",
+  "modifiedAt": "2026-10-28T12:00:00Z",
+  "nodes": [
+    { "id": "start-1", "type": "start", "position": { "x": 80, "y": 160 } },
+    {
+      "id": "rm-1",
+      "type": "runMacro",
+      "macroId": "m-1793162000000-0",
+      "repeatCount": 1,
+      "speed": 1,
+      "position": { "x": 280, "y": 160 }
+    },
+    {
+      "id": "d-1",
+      "type": "delay",
+      "durationMs": 5000,
+      "position": { "x": 480, "y": 160 }
+    },
+    { "id": "end-1", "type": "end", "position": { "x": 680, "y": 160 } }
+  ],
+  "edges": [
+    { "id": "e1", "source": "start-1", "target": "rm-1" },
+    { "id": "e2", "source": "rm-1", "target": "d-1" },
+    { "id": "e3", "source": "d-1", "target": "end-1" }
+  ]
+}

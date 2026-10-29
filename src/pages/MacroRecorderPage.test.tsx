@@ -547,4 +547,84 @@ describe("MacroRecorderPage", () => {
     await screen.findByTestId("macro-claim");
     expect(screen.getByTestId("macro-record")).toBeDisabled();
   });
+
+  // Phase 2C usability regressions: recording during playback, a stale-looking
+  // timer, and indistinguishable library rows.
+  it("disables Record while playback is paused and says why", async () => {
+    mocks.macroPlaybackStatus.mockResolvedValue({
+      state: "paused",
+      progress: { index: 1, eventCount: 4, repeat: 1, repeatCount: 1 },
+      stats: { sent: 1, failed: 0 },
+      message: null,
+    });
+    renderPage();
+    await screen.findByText("Paused");
+    expect(screen.getByTestId("macro-record")).toBeDisabled();
+    expect(screen.getByTestId("macro-record-blocked")).toHaveTextContent(
+      "Recording is unavailable while macro playback is paused",
+    );
+  });
+
+  it("disables Record while playback is running", async () => {
+    mocks.macroPlaybackStatus.mockResolvedValue({
+      state: "running",
+      progress: { index: 0, eventCount: 4, repeat: 1, repeatCount: 1 },
+      stats: { sent: 0, failed: 0 },
+      message: null,
+    });
+    renderPage();
+    await screen.findByText("Playing");
+    expect(screen.getByTestId("macro-record")).toBeDisabled();
+    expect(screen.getByTestId("macro-record-blocked")).toHaveTextContent(
+      "macro playback is running",
+    );
+  });
+
+  it("labels a retained duration as the last recording instead of live time", async () => {
+    mocks.recorderStatus.mockResolvedValue({
+      state: "idle",
+      events: 6,
+      elapsedMs: 2400,
+      dropped: 0,
+      message: null,
+    });
+    renderPage();
+    const label = await screen.findByTestId("macro-recorder-timer-label");
+    expect(screen.getByTestId("macro-recorder-timer")).toHaveTextContent(
+      "00:02.400",
+    );
+    expect(label).toHaveTextContent("Last recording");
+  });
+
+  it("labels the duration as elapsed while recording", async () => {
+    mocks.recorderStatus.mockResolvedValue({
+      state: "recording",
+      events: 3,
+      elapsedMs: 1200,
+      dropped: 0,
+      message: null,
+    });
+    renderPage();
+    await screen.findByText("Recording");
+    expect(screen.getByTestId("macro-recorder-timer-label")).toHaveTextContent(
+      "Elapsed",
+    );
+  });
+
+  it("tells same-named saved macros apart by id and saved date", async () => {
+    const first = summary(clickDoc);
+    const second = {
+      ...summary(clickDoc),
+      id: "m-1-def",
+      modifiedAt: "2026-11-02T08:12:00Z",
+    };
+    mocks.macroList.mockResolvedValue([first, second]);
+    renderPage();
+    const rows = await screen.findAllByTestId("macro-meta-Clicks");
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveTextContent("#-1-abc");
+    expect(rows[0]).toHaveTextContent("2026-10-27 09:41");
+    expect(rows[1]).toHaveTextContent("#-1-def");
+    expect(rows[1]).toHaveTextContent("2026-11-02 08:12");
+  });
 });

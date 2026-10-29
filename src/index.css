@@ -121,6 +121,46 @@ button:focus-visible {
   }
 }
 
+/* React Flow ships a light theme. Restyle only its chrome to match the HUD
+   surfaces, so the canvas keeps the dark cyan look without a second theme system. */
+.react-flow__controls {
+  overflow: hidden;
+  border: 1px solid rgb(56 189 248 / 0.25);
+  border-radius: 8px;
+  box-shadow: 0 0 18px -8px rgb(56 189 248 / 0.5);
+}
+
+.react-flow__controls-button {
+  background: rgb(20 23 42 / 0.92);
+  border-bottom: 1px solid rgb(56 189 248 / 0.2);
+  color: var(--color-text);
+}
+
+.react-flow__controls-button:hover {
+  background: rgb(56 189 248 / 0.18);
+}
+
+.react-flow__controls-button svg {
+  fill: currentColor;
+}
+
+.react-flow__attribution {
+  background: transparent;
+}
+
+.react-flow__attribution a {
+  color: rgb(143 141 179 / 0.55);
+  font-size: 9px;
+}
+
+.react-flow__node {
+  cursor: grab;
+}
+
+.react-flow__node:active {
+  cursor: grabbing;
+}
+
 /* The app can also set reduced motion explicitly in Settings. */
 .reduce-motion *,
 .reduce-motion *::before,

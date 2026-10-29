@@ -4,6 +4,7 @@ import type {
   ClickerStatus,
   MacroPlaybackStatus,
   RecorderStatus,
+  WorkflowStatus,
 } from "../lib/types";
 
 const RUNNING_POLL_MS = 150;
@@ -114,6 +115,24 @@ export function useMacroPlaybackStatus(wakeKey = 0): MacroPlaybackStatus {
     playbackActive,
     wakeKey,
   );
+}
+
+const workflowActive = (status: WorkflowStatus) =>
+  status.state === "running" || status.state === "stopping";
+
+const IDLE_WORKFLOW: WorkflowStatus = {
+  state: "idle",
+  workflowId: null,
+  workflowName: null,
+  progress: { index: 0, total: 0, completed: 0, nodeId: null },
+  paused: false,
+  message: null,
+};
+
+/// Workflow runner status. Polled while a run is active and once a second otherwise,
+/// so a hotkey-free run still comes back to Idle in the UI.
+export function useWorkflowStatus(wakeKey = 0): WorkflowStatus {
+  return usePolled(api.workflowStatus, IDLE_WORKFLOW, workflowActive, wakeKey);
 }
 
 /// Whether a status means a run is in progress.

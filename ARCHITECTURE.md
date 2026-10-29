@@ -33,9 +33,16 @@ Macros (macros/)
         │
 platform/windows.rs   WH_KEYBOARD_LL + WH_MOUSE_LL hooks → bounded channel
 macros/enigo_macro.rs enigo → SendInput for playback
+
+Workflows (workflows/)
+  model.rs      versioned node/edge document; canvas positions kept beside the config
+  validate.rs   draft checks, linear-graph checks, resolved execution plan
+  executor.rs   runs a plan over MacroInput, composing key press and macro playback
+  controller.rs one run, shared lease, pause/stop, live progress, bounded shutdown
+  store.rs      one atomic versioned JSON file per workflow in the app config folder
 ```
 
-Persistence (`settings.rs`), the macro store (`macros/store.rs`) and hotkey registration (`hotkeys.rs`) are independent of the engines. `input/lease.rs` is the only shared state between the four things that can act on input.
+Persistence (`settings.rs`), the macro store (`macros/store.rs`), the workflow store (`workflows/store.rs`) and hotkey registration (`hotkeys.rs`) are independent of the engines. `input/lease.rs` is the only shared state between the five things that can act on input.
 
 ## Release packaging
 
@@ -61,7 +68,8 @@ Persistence (`settings.rs`), the macro store (`macros/store.rs`) and hotkey regi
 - **Recording filtering is explicit.** Auto-repeat is collapsed to one press, stray releases are dropped, the stop shortcut's own key and the emergency-stop key are excluded, mouse moves are coalesced by distance or time, and presses still held when recording stops are removed. The last rule is what makes a stop in the middle of a chord produce a replayable macro instead of a stuck modifier.
 - **Playback timing is absolute, not chained.** Targets are `origin + running_sum(delay) / speed`, so rounding cannot accumulate across a long macro; a repetition starts immediately after the previous one ends. Pause slides the remaining schedule by the paused duration and is only honoured between events. Waits wake every 5 ms to check stop, so a stop is observed within about one timer tick.
 - **Playback releases only what it pressed.** Each successful press is recorded and removed only after its release succeeds; anything still held is released in reverse order on completion, stop, error and shutdown. A release for something this run did not press is skipped, so a macro cannot let go of a key the user is holding.
-- **One input owner, four users.** The same lease covers the Auto Clicker, Key Presser, macro playback and the recorder. The recorder takes it even though it sends nothing: recording while an automation runs would capture synthetic input, and a tool starting mid-recording would mix its own input into the macro. A conflict names the holder and is rejected immediately, so no deadlock is possible.
+- **One input owner, five users.** The same lease covers the Auto Clicker, Key Presser, macro playback, the recorder and workflow runs. The recorder takes it even though it sends nothing: recording while an automation runs would capture synthetic input, and a tool starting mid-recording would mix its own input into the macro. A conflict names the holder and is rejected immediately, so no deadlock is possible.
+- **A workflow is composed, not reimplemented.** `executor::run_plan` drives the same `MacroInput` device the macro player uses, calls `keyboard::engine::run_presses` for a Key Press node and calls `macros::playback::run_playback` inline for a Run Macro node. The workflow controller holds the lease for the whole run, so the macro engine is never asked to acquire it again; a Run Macro node therefore cannot deadlock against its own parent. One worker thread runs every node.
 - **Validation happens twice.** The frontend explains problems; the backend rejects them again (`ClickerConfig::validate`, `validate_press_plan`) because the frontend is not trusted.
 - **Hotkeys are validated before registration.** `hotkeys::register_all` parses all three shortcuts, rejects duplicates among them, then registers emergency stop first. Any OS failure unregisters what this call registered and the caller re-registers the previous set, so a bad edit cannot remove emergency-stop protection.
 - **Status polling follows the run.** The shared status hook polls every 150 ms while a run is running or stopping, and once a second otherwise. Polling only while active was not enough: a run started by a global hotkey left the mounted page and the Dashboard reporting the previous state (measured: five real key presses delivered while the Dashboard still showed "Ready"), which is the same defect class as the Phase 1 UI staying Idle after Start. The idle poll is the smallest fix that also covers a run started by the Dashboard's emergency stop or by another window; it is deliberately one shared hook rather than per-tool loops.
@@ -108,16 +116,70 @@ Backend state per tool: `Idle`, `Running`, `Stopping`, `Finished { stats }`, `St
 
 `RunStats.successful_clicks` counts actions whose full down/up sequence the OS input API accepted; it is not proof of target receipt. `failed_clicks` counts input-call failures. A press interrupted during its hold is reported as stopped and is not counted as successful. The same rule applies to the Key Presser's counters and to macro playback's `sent`/`failed` pair: `sent` is incremented when the input call returns without error, so it means "handed to Windows", not "received by a window". Whether a target actually got the event is a question for a recording target (the acceptance harness compares its log), and it is deliberately not checked per event, because that would put an expensive query in the send loop.
 
+## Workflow schema and execution
+
+```json
+{
+  "schemaVersion": 1,
+  "id": "w-1793094067000-0",
+  "name": "Open the menu and press H",
+  "createdAt": "2026-10-27T09:41:07Z",
+  "modifiedAt": "2026-10-27T09:41:07Z",
+  "nodes": [
+    { "id": "start-1", "type": "start", "position": { "x": 80, "y": 160 } },
+    {
+      "id": "n-click",
+      "type": "mouseClick",
+      "button": "left",
+      "x": 400,
+      "y": 400,
+      "count": 1,
+      "intervalMs": 100
+    },
+    { "id": "n-delay", "type": "delay", "durationMs": 900 },
+    {
+      "id": "n-key",
+      "type": "keyPress",
+      "combo": "H",
+      "holdMs": 60,
+      "count": 1,
+      "intervalMs": 100
+    },
+    { "id": "end-1", "type": "end" }
+  ],
+  "edges": [
+    { "id": "e-1", "source": "start-1", "target": "n-click" },
+    { "id": "e-2", "source": "n-click", "target": "n-delay" },
+    { "id": "e-3", "source": "n-delay", "target": "n-key" },
+    { "id": "e-4", "source": "n-key", "target": "end-1" }
+  ]
+}
+```
+
+- **Five node kinds plus the endpoints.** `mouseClick` (button, physical x/y, count, interval), `keyPress` (combination, hold, count, interval), `delay` (ms), `runMacro` (saved macro id, repeat, speed), `start`, `end`. Unknown `type` values fail to deserialise, so a workflow cannot smuggle in a node the engine does not know.
+- **Presentation is separate.** `position` and `viewport` are stored so the canvas can restore its layout; the executor never reads them. Moving a node cannot change behaviour, and the frontend can redraw without touching the plan.
+- **One linear path.** Validation requires exactly one Start and one End, at most one incoming and one outgoing connection per node, no self-connections, no duplicate edges, no unreachable nodes and a walk from Start that reaches End. Branches, merges and loops are rejected with the node to highlight. Phase 3A deliberately has no conditionals, variables, loops or triggers; the schema has room for them because edges are explicit and node ids are stable.
+- **Save keeps a draft; Run enforces everything.** `workflow_save` checks the file shape (schema, name, ids, limits, labels, finite positions) so an unfinished graph can be kept. `workflow_run` calls `build_plan`, which adds the graph rules, parses every combination, resolves every Run Macro node and the total delay limit. The frontend mirrors the same rules for instant feedback, but the backend result is authoritative.
+- **Plan resolution happens once.** Combinations are parsed, macro files are loaded and each macro's playback plan is built before any input is sent. A missing or invalid macro fails the run on its node and nothing is pressed.
+- **Timing.** Delay nodes wait in 10 ms slices and check stop first. Node timing is sequential: the next node starts after the previous one returns, so drift is bounded by the input call, not accumulated from a global schedule. Windows input timing is not hard real-time.
+- **Pause and stop.** Pause is honoured before each node, during a Delay, and between the events of a Run Macro node. A Key Press node finishes its current press and hold before pausing, so pausing can never leave a key down. Stop uses the same cooperative flag as the other engines; a stop or pause reaches an in-flight Run Macro node through its playback control.
+- **Progress.** The worker publishes `{index, total, completed, nodeId}` after each node starts and finishes. A failed node is never counted as completed, and the status message names the node title. The UI only polls; it never drives execution.
+- **Shutdown.** `RunEvent::ExitRequested` calls `shutdown(500 ms)` on the workflow controller before playback and the recorder, so a run inside a Run Macro node releases its keys before the process exits.
+
+## Visual editor
+
+The Workflows page uses [React Flow (`@xyflow/react`)](https://reactflow.dev) for pan, zoom, node dragging and connection handles. React Flow is a projection of ordinary React state: node data, positions and edges live in `useWorkflowEditor`, and the canvas only draws them and reports drags, selections and connections back. Nothing in the canvas executes anything. The dependency is the only sizeable addition in Phase 3A (about 20 transitive packages, MIT); it is loaded with the page and replaced a placeholder rather than an existing editor.
+
 ## Dashboard and workflows
 
 - Dashboard layout is a presentation concern. It reads status through shared hooks and never starts work itself; the emergency-stop control calls the same commands the tool pages use.
-- Future customizable dashboards should store layout as data (a list of widget ids and positions) in settings, separate from any workflow definition.
-- Workflows own execution. A dashboard widget can request a run through the same command the tool pages use, but layout changes never alter a running workflow.
+- The Workflow card shows the real runner state, the workflow name, completed nodes and any failure message. It offers Stop while a run is active and never fabricates history.
+- Future customizable dashboards should store layout as data (a list of widget ids and positions) in settings, separate from any workflow definition. A dashboard widget can request a run through the same command the builder uses, but layout changes never alter a running workflow.
 
 ## Extending
 
 - New automation types should add a trait alongside `MouseInput`/`KeyboardInput` and a module under `src-tauri/src/`, rather than changing an engine.
 - Platform-specific code belongs behind `input/` or `keyboard/`, never in an engine.
-- Future workflow models should be serialisable structs validated on import; no scripts are executed from files.
-- Macro events are already close to workflow nodes: each one has a type, typed fields and an explicit delay. A workflow model can wrap a `Vec<MacroEvent>` as its "actions" node without changing the recorder or the playback engine.
+- New workflow node kinds belong in `workflows/model.rs` (with a default and an inspector panel) and `workflows/validate.rs` (with a resolved `PlannedAction`), not in the executor's match as an afterthought. The executor switch is exhaustive, so adding a kind forces every decision to be made.
+- Future branching would replace the linear walk with a small interpreter over the same node/edge document; the plan type and the executor's ownership rules can stay.
 - Recording is behind `InputCapture`/`CaptureFactory`. Adding macOS or Linux capture means one new implementation of that trait; nothing in the recorder core imports a platform API.
