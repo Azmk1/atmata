@@ -2,16 +2,16 @@
 
 A free, open-source, lightweight desktop automation utility for Windows, macOS and Linux. Built with Tauri 2 (Rust backend) and React + TypeScript. No Electron, no account, no telemetry, no cloud, no AI features.
 
-## Status: Phase 3A
+## Status: Phase 3A.1
 
 | Area                    | State                                                                                                                  | Verified on Windows |
 | ----------------------- | ---------------------------------------------------------------------------------------------------------------------- | ------------------- |
 | Dashboard               | Working: real status for both tools, active indicator, emergency-stop control, no fabricated history                   | Desktop-tested      |
 | Auto Clicker            | Working: left/right/middle, interval, fixed count or continuous, start delay, current or fixed position, live counters | Desktop-tested      |
 | Key Presser             | Working: single keys and modifier combinations, interval, hold, start delay, fixed count or continuous, live counters  | Desktop-tested      |
-| Global hotkeys          | Emergency stop plus toggles for both tools; validated, conflict-checked, persisted                                     | Desktop-tested      |
+| Global hotkeys          | Start, Stop and Toggle for each tool, selected macro/workflow, recording and emergency stop; validated and persisted   | Desktop-tested      |
 | Shared input lease      | Only one automation may send input at a time; a conflicting start is rejected with an explanation                      | Desktop-tested      |
-| Settings                | `schemaVersion` 3 with migration from Phase 1 and 2A; hotkeys, Key Presser defaults, reduced motion                    | Desktop-tested      |
+| Settings                | `schemaVersion` 4 with migration from Phase 1, 2A and 3A; hotkeys, selections, tool defaults, reduced motion           | Desktop-tested      |
 | Safety Center           | Informational                                                                                                          | Desktop-tested      |
 | Macro Recorder          | Record real mouse and keyboard input, edit the timeline, save locally, replay with speed, repeats and pause/resume     | Desktop-tested      |
 | Macro library           | Save, open, rename, duplicate, delete, export and import versioned macro JSON files                                    | Desktop-tested      |
@@ -117,6 +117,18 @@ Pause takes effect between events. Stop and the emergency-stop shortcut release 
 
 A running workflow owns input for its whole duration, so the Auto Clicker, Key Presser, Macro Recorder and macro playback are refused until it stops. Fixed coordinates hit whatever is at that screen point if a window moves.
 
+## Using global shortcuts
+
+Open **Settings → Global hotkeys**. Each tool has its own **Start**, **Stop** and **Toggle** binding, recorded by pressing the combination rather than typing it.
+
+- **Start** only starts an idle tool. Pressing it again while a run is active does nothing.
+- **Stop** only stops a running tool and never starts one.
+- **Toggle** starts when idle and stops when running.
+
+For macro playback and workflows, choose a saved item in the same section. The shortcut starts exactly that saved macro or workflow, even when this window is in the background. If the item was deleted, the shortcut reports an error in Settings and starts nothing; it never falls back to whatever was opened last.
+
+Optional Start and Stop actions ship unassigned, because adding more `Ctrl+Alt+Fn` defaults would collide with common Windows shortcuts. The established toggles and the emergency stop keep their defaults. Leave a binding empty to disable it, or use **Clear**. A rejected change leaves the previous working set registered, including the emergency stop.
+
 ## Macro limits
 
 | Limit                     | Value                               |
@@ -153,15 +165,15 @@ If the recorder cannot keep up, it counts dropped events and says so instead of 
 
 ## Hotkeys
 
-| Action               | Default                |
-| -------------------- | ---------------------- |
-| Emergency stop       | `Ctrl+Alt+Shift+Pause` |
-| Toggle Auto Clicker  | `Ctrl+Alt+F1`          |
-| Toggle Key Presser   | `Ctrl+Alt+F2`          |
-| Start/stop recording | `Ctrl+Alt+F3`          |
-| Play/stop macro      | `Ctrl+Alt+F4`          |
+| Action                | Default                |
+| --------------------- | ---------------------- |
+| Emergency stop        | `Ctrl+Alt+Shift+Pause` |
+| Toggle Auto Clicker   | `Ctrl+Alt+F1`          |
+| Toggle Key Presser    | `Ctrl+Alt+F2`          |
+| Start/stop recording  | `Ctrl+Alt+F3`          |
+| Toggle macro playback | `Ctrl+Alt+F4`          |     | Start and Stop for every tool, plus the workflow Toggle | Not assigned |
 
-The macro shortcut plays the last macro you opened or saved, once, at normal speed. All five are editable in Settings. They are validated before registration (grammar, duplicates, OS rejection), and a rejected change leaves the previous working set in place, so the emergency stop is never silently lost.
+All bindings are editable in Settings and are captured as a combination containing at least one modifier. They are validated before registration (grammar, duplicates, OS rejection), and a rejected change leaves the previous working set in place, so the emergency stop is never silently lost. Shortcut starts use the saved tool configuration; a selected macro or workflow is started with one repeat, normal speed and no start delay.
 
 ## Counter semantics
 
@@ -196,6 +208,10 @@ Limits of that evidence: one machine, one display scale, no code signing, and ma
 - The installer is unsigned and there is no auto-update; a new version has to be installed by hand over the old one.
 - The first action after the app starts can be late: Windows pays a one-time initialisation cost for the process's first injected input. Measured once as a 248 ms hold where 50 ms was configured; every later action in the same session matched its configured hold within 1 ms.
 - Tool pages poll the backend every 150 ms while a run is active and once a second while idle, so a run started by a global hotkey appears in the UI within about a second. An idle app is therefore not fully timer-free.
+- Global shortcuts control the automation, not the target window. They do not lock input to the window you intended, so a fixed-coordinate run still clicks whatever is at that screen point. A dedicated target-window lock remains a future safety milestone.
+- Start/Stop/Toggle share the one input lease with the buttons and the emergency stop; a shortcut cannot start a second tool while another owns input, and the refusal names the current owner.
+- Optional Start/Stop bindings are unassigned by default to avoid inventing conflicting Windows shortcuts. A combination already owned by another program is refused when saved, and the previous emergency stop stays registered.
+- The selected macro or workflow id is stored, not its name. Deleting the saved item makes the shortcut report that it is no longer available instead of running something else.
 - Input is sent to the focused window only. Background-window input is not implemented.
 - Holding a key and pressing Stop releases it promptly, but an OS input call already in flight cannot be interrupted; there is no hard real-time guarantee on Windows.
 - A forced kill (Task Manager "End task", `taskkill /F`) or a crash cannot release keys the app still holds. Use Stop, the emergency-stop hotkey, or close the window normally.

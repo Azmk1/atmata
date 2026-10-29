@@ -35,24 +35,46 @@ export interface PressConfig {
   repeatCount: number;
 }
 
+/// Empty string means the action has no global shortcut.
 export interface AppSettings {
   schemaVersion: number;
   clicker: ClickerConfig;
   keyPresser: PressConfig;
   emergencyStopShortcut: string;
+  startAutoClickerShortcut: string;
+  stopAutoClickerShortcut: string;
   toggleAutoClickerShortcut: string;
+  startKeyPresserShortcut: string;
+  stopKeyPresserShortcut: string;
   toggleKeyPresserShortcut: string;
   toggleRecordingShortcut: string;
+  startPlaybackShortcut: string;
+  stopPlaybackShortcut: string;
   togglePlaybackShortcut: string;
+  startWorkflowShortcut: string;
+  stopWorkflowShortcut: string;
+  toggleWorkflowShortcut: string;
+  /// Saved ids a macro/workflow shortcut may start. Never a name.
+  hotkeyMacroId: string | null;
+  hotkeyWorkflowId: string | null;
   reducedMotion: boolean;
 }
 
 export type HotkeyAction =
   | "emergencyStop"
+  | "startAutoClicker"
+  | "stopAutoClicker"
   | "toggleAutoClicker"
+  | "startKeyPresser"
+  | "stopKeyPresser"
   | "toggleKeyPresser"
   | "toggleRecording"
-  | "togglePlayback";
+  | "startPlayback"
+  | "stopPlayback"
+  | "togglePlayback"
+  | "startWorkflow"
+  | "stopWorkflow"
+  | "toggleWorkflow";
 
 // ------------------------------------------------------------------ macros
 

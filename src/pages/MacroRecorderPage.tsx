@@ -18,6 +18,7 @@ import {
 } from "../hooks/useClickerStatus";
 import { MacroTimeline } from "../components/MacroTimeline";
 import { MacroLibrary } from "../components/MacroLibrary";
+import { ShortcutHints } from "../components/ShortcutHints";
 import {
   MAX_REPEAT,
   MAX_SPEED,
@@ -275,6 +276,15 @@ export function MacroRecorderPage({ settings }: Props) {
           Records real mouse and keyboard input into a structured timeline.
           Nothing leaves this computer, and nothing is saved until you save it.
         </p>
+        <div className="mt-3 flex flex-col gap-2">
+          <ShortcutHints
+            settings={settings}
+            start="startPlaybackShortcut"
+            stop="stopPlaybackShortcut"
+            toggle="togglePlaybackShortcut"
+          />
+          <ShortcutHints settings={settings} toggle="toggleRecordingShortcut" />
+        </div>
       </header>
 
       {error && (

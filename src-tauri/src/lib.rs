@@ -5,6 +5,7 @@ pub mod keyboard;
 pub mod macros;
 pub mod platform;
 pub mod settings;
+pub mod shortcuts;
 pub mod workflows;
 
 use clicker::config::ClickerConfig;
@@ -32,6 +33,7 @@ use platform::UnsupportedCapture as PlatformCapture;
 #[cfg(windows)]
 use platform::WindowsCapture as PlatformCapture;
 use settings::AppSettings;
+use shortcuts::{ShortcutAction, ShortcutTarget};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager, State};
@@ -52,6 +54,8 @@ pub struct AppState {
     pub active_macro: Mutex<Option<String>>,
     pub settings: Mutex<AppSettings>,
     pub settings_path: PathBuf,
+    /// Why the last hotkey registration failed, if it did. Shown in Settings.
+    pub hotkey_error: Mutex<Option<String>>,
 }
 
 fn default_keyboard_factory() -> KeyboardFactory {
@@ -483,76 +487,245 @@ fn settings_save(
     state: State<'_, AppState>,
     settings: AppSettings,
 ) -> Result<(), String> {
-    // Register the new hotkeys first. If the OS rejects them, nothing is persisted and
-    // the previous set stays in effect (register_all restores nothing on failure, so the
-    // previous set is re-registered below).
+    // Validate the whole new set (duplicates, invalid text, empty emergency stop)
+    // before touching the OS or the file, so a bad edit never persists.
     let previous = state
         .settings
         .lock()
         .expect("settings lock poisoned")
         .clone();
     let new_set = HotkeySet::from_settings(&settings);
+    hotkeys::validate(&new_set)?;
+    // A selected macro or workflow must still exist. Selecting a deleted item is
+    // rejected instead of silently pointing at something else.
+    if let Some(id) = settings
+        .hotkey_macro_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+    {
+        state.macros.load(id).map_err(|e| {
+            format!("That macro can no longer be selected ({e}). Choose a saved macro.")
+        })?;
+    }
+    if let Some(id) = settings
+        .hotkey_workflow_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty())
+    {
+        state.workflows.load(id).map_err(|e| {
+            format!("That workflow can no longer be selected ({e}). Choose a saved workflow.")
+        })?;
+    }
+    // Register the new shortcuts first. If the OS rejects them, nothing is persisted and
+    // the previous set is re-registered, so a working configuration is never erased.
     if new_set != HotkeySet::from_settings(&previous) {
         if let Err(message) = apply_hotkeys(&app, &new_set) {
-            let _ = apply_hotkeys(&app, &HotkeySet::from_settings(&previous));
+            // Restore the working set. If it no longer registers either (for example
+            // another program took one of its keys meanwhile), keep at least the
+            // emergency stop instead of leaving no global stop at all.
+            let previous_set = HotkeySet::from_settings(&previous);
+            if apply_hotkeys(&app, &previous_set).is_err() {
+                let _ = apply_hotkeys(&app, &previous_set.emergency_only());
+            }
+            *state
+                .hotkey_error
+                .lock()
+                .expect("hotkey error lock poisoned") = Some(message.clone());
             return Err(message);
         }
     }
     settings::save(&state.settings_path, &settings)?;
     *state.settings.lock().expect("settings lock poisoned") = settings;
+    *state
+        .hotkey_error
+        .lock()
+        .expect("hotkey error lock poisoned") = None;
     Ok(())
 }
 
-/// Registers all three hotkeys. Callbacks only call the controllers.
+/// Why the last hotkey registration failed, or None. Shown in Settings so a startup
+/// refusal by the OS is visible rather than only in the log.
+#[tauri::command]
+fn hotkey_status(state: State<'_, AppState>) -> Option<String> {
+    state
+        .hotkey_error
+        .lock()
+        .expect("hotkey error lock poisoned")
+        .clone()
+}
+
+/// Registers every configured hotkey. Callbacks only send a request to the controllers;
+/// they never click the app's own buttons and never run work on the callback thread.
 pub fn apply_hotkeys(app: &AppHandle, set: &HotkeySet) -> Result<(), String> {
     hotkeys::register_all(app, set, |app, action| {
         let state = app.state::<AppState>();
-        match action {
-            HotkeyAction::EmergencyStop => stop_all(&state),
-            HotkeyAction::ToggleAutoClicker => toggle_auto_clicker(&state),
-            HotkeyAction::ToggleKeyPresser => toggle_key_presser(&state),
-            HotkeyAction::ToggleRecording => toggle_recording(&state),
-            HotkeyAction::TogglePlayback => toggle_playback(&state),
-        }
+        hotkey_pressed(&state, action);
     })
 }
 
-/// Starts the Auto Clicker with its saved defaults when idle, or stops it when running.
-fn toggle_auto_clicker(state: &AppState) {
-    if matches!(
-        state.clicker.status(),
-        ClickerStatus::Running | ClickerStatus::Stopping
-    ) {
-        state.clicker.stop();
-        return;
+/// Dispatch for one global hotkey. Start/Stop/Toggle semantics live in `shortcuts`.
+fn hotkey_pressed(state: &AppState, action: HotkeyAction) {
+    match action {
+        HotkeyAction::EmergencyStop => stop_all(state),
+        HotkeyAction::StartAutoClicker => {
+            run_shortcut(state, &ClickerShortcut(state), ShortcutAction::Start)
+        }
+        HotkeyAction::StopAutoClicker => {
+            run_shortcut(state, &ClickerShortcut(state), ShortcutAction::Stop)
+        }
+        HotkeyAction::ToggleAutoClicker => {
+            run_shortcut(state, &ClickerShortcut(state), ShortcutAction::Toggle)
+        }
+        HotkeyAction::StartKeyPresser => {
+            run_shortcut(state, &KeyPresserShortcut(state), ShortcutAction::Start)
+        }
+        HotkeyAction::StopKeyPresser => {
+            run_shortcut(state, &KeyPresserShortcut(state), ShortcutAction::Stop)
+        }
+        HotkeyAction::ToggleKeyPresser => {
+            run_shortcut(state, &KeyPresserShortcut(state), ShortcutAction::Toggle)
+        }
+        HotkeyAction::StartPlayback => {
+            run_shortcut(state, &PlaybackShortcut(state), ShortcutAction::Start)
+        }
+        HotkeyAction::StopPlayback => {
+            run_shortcut(state, &PlaybackShortcut(state), ShortcutAction::Stop)
+        }
+        HotkeyAction::TogglePlayback => {
+            run_shortcut(state, &PlaybackShortcut(state), ShortcutAction::Toggle)
+        }
+        HotkeyAction::StartWorkflow => {
+            run_shortcut(state, &WorkflowShortcut(state), ShortcutAction::Start)
+        }
+        HotkeyAction::StopWorkflow => {
+            run_shortcut(state, &WorkflowShortcut(state), ShortcutAction::Stop)
+        }
+        HotkeyAction::ToggleWorkflow => {
+            run_shortcut(state, &WorkflowShortcut(state), ShortcutAction::Toggle)
+        }
+        HotkeyAction::ToggleRecording => toggle_recording(state),
     }
-    let config = state
-        .settings
-        .lock()
-        .expect("settings lock poisoned")
-        .clicker
-        .clone();
-    // A conflicting or invalid start is reported through status; the hotkey itself stays silent.
-    let _ = state.clicker.start(config);
 }
 
-/// Starts the Key Presser with its saved defaults when idle, or stops it when running.
-fn toggle_key_presser(state: &AppState) {
-    if matches!(
-        state.key_presser.status(),
-        ClickerStatus::Running | ClickerStatus::Stopping
-    ) {
-        state.key_presser.stop();
-        return;
-    }
-    let config = state
-        .settings
+/// Runs one shortcut and keeps its error for Settings. A refused start (missing
+/// selection, invalid config, another tool owning input) therefore never fails silently.
+fn run_shortcut<T: ShortcutTarget + ?Sized>(state: &AppState, target: &T, action: ShortcutAction) {
+    // Do the work before taking the error lock: starting a workflow can load and
+    // validate files, and Settings must never wait on that to read the status.
+    let result = shortcuts::apply(target, action);
+    let mut error = state
+        .hotkey_error
         .lock()
-        .expect("settings lock poisoned")
-        .key_presser
-        .clone();
-    if let Ok(plan) = config.to_plan() {
-        let _ = state.key_presser.start(plan);
+        .expect("hotkey error lock poisoned");
+    match result {
+        Some(Err(message)) => *error = Some(message),
+        // A later successful action clears an older refusal, so Settings never shows a
+        // stale problem after the user has fixed it.
+        _ => *error = None,
+    }
+}
+
+/// The four controllers, seen through the same Start/Stop/Toggle rules.
+struct ClickerShortcut<'a>(&'a AppState);
+struct KeyPresserShortcut<'a>(&'a AppState);
+struct PlaybackShortcut<'a>(&'a AppState);
+struct WorkflowShortcut<'a>(&'a AppState);
+
+impl ShortcutTarget for ClickerShortcut<'_> {
+    fn is_active(&self) -> bool {
+        matches!(
+            self.0.clicker.status(),
+            ClickerStatus::Running | ClickerStatus::Stopping
+        )
+    }
+    fn start(&self) -> Result<(), String> {
+        let config = self
+            .0
+            .settings
+            .lock()
+            .expect("settings lock poisoned")
+            .clicker
+            .clone();
+        self.0.clicker.start(config).map_err(|e| e.to_string())
+    }
+    fn stop(&self) {
+        self.0.clicker.stop();
+    }
+}
+
+impl ShortcutTarget for KeyPresserShortcut<'_> {
+    fn is_active(&self) -> bool {
+        matches!(
+            self.0.key_presser.status(),
+            ClickerStatus::Running | ClickerStatus::Stopping
+        )
+    }
+    fn start(&self) -> Result<(), String> {
+        let config = self
+            .0
+            .settings
+            .lock()
+            .expect("settings lock poisoned")
+            .key_presser
+            .clone();
+        let plan = config.to_plan()?;
+        validate_press_plan(&plan)?;
+        self.0.key_presser.start(plan)
+    }
+    fn stop(&self) {
+        self.0.key_presser.stop();
+    }
+}
+
+impl ShortcutTarget for PlaybackShortcut<'_> {
+    fn is_active(&self) -> bool {
+        self.0.playback.status().state.is_active()
+    }
+    /// Plays exactly the macro selected in Settings, with 1 repeat, 1× speed and no
+    /// start delay. A missing or invalid selection is an error, never a fallback.
+    fn start(&self) -> Result<(), String> {
+        let selected = self
+            .0
+            .settings
+            .lock()
+            .expect("settings lock poisoned")
+            .hotkey_macro_id
+            .clone();
+        let doc = shortcuts::load_selected_macro(&self.0.macros, selected.as_deref())?;
+        validate::validate(&doc)?;
+        let plan = PlaybackPlan::build(&doc.events, 1, 1.0, 0)?;
+        self.0.playback.start(plan)
+    }
+    fn stop(&self) {
+        self.0.playback.stop();
+    }
+}
+
+impl ShortcutTarget for WorkflowShortcut<'_> {
+    fn is_active(&self) -> bool {
+        self.0.workflow_runner.status().state.is_active()
+    }
+    /// Runs exactly the workflow selected in Settings. The plan is validated before the
+    /// controller takes the lease, so invalid graphs inject no input.
+    fn start(&self) -> Result<(), String> {
+        let selected = self
+            .0
+            .settings
+            .lock()
+            .expect("settings lock poisoned")
+            .hotkey_workflow_id
+            .clone();
+        let doc = shortcuts::load_selected_workflow(&self.0.workflows, selected.as_deref())?;
+        let plan = plan_for(self.0, &doc).map_err(|p| p.message)?;
+        self.0
+            .workflow_runner
+            .start(plan, doc.id, doc.name)
+            .map_err(|e| e.to_string())
+    }
+    fn stop(&self) {
+        self.0.workflow_runner.stop();
     }
 }
 
@@ -567,31 +740,6 @@ fn toggle_recording(state: &AppState) {
         _ => {
             let _ = state.recorder.start(true, control_keys(state));
         }
-    }
-}
-
-/// Plays the selected macro with its defaults, or stops playback that is running.
-/// The hotkey deliberately uses 1 repeat, 1× speed and no start delay: it is a quick
-/// run, and the page is where timing is configured.
-fn toggle_playback(state: &AppState) {
-    if state.playback.status().state.is_active() {
-        state.playback.stop();
-        return;
-    }
-    let id = state
-        .active_macro
-        .lock()
-        .expect("active macro lock poisoned")
-        .clone();
-    let Some(id) = id else { return };
-    let Ok(doc) = state.macros.load(&id) else {
-        return;
-    };
-    if validate::validate(&doc).is_err() {
-        return;
-    }
-    if let Ok(plan) = PlaybackPlan::build(&doc.events, 1, 1.0, 0) {
-        let _ = state.playback.start(plan);
     }
 }
 
@@ -615,10 +763,24 @@ pub fn run() {
                 active_macro: Mutex::new(None),
                 settings: Mutex::new(loaded),
                 settings_path,
+                hotkey_error: Mutex::new(None),
             });
             if let Err(message) = apply_hotkeys(app.handle(), &hotkey_set) {
-                // Not fatal: the buttons still work. Surfaced to the user via settings.
-                eprintln!("hotkeys unavailable: {message}");
+                // Optional bindings may collide with another program. Keep the emergency
+                // stop registered on its own rather than losing all protection, and make
+                // the failure visible in Settings.
+                let fallback = hotkey_set.emergency_only();
+                let final_message = match apply_hotkeys(app.handle(), &fallback) {
+                    Ok(()) => format!("{message} Only the emergency stop is registered."),
+                    Err(e) => {
+                        format!("{message} The emergency stop could not be registered either: {e}")
+                    }
+                };
+                eprintln!("hotkeys unavailable: {final_message}");
+                *app.state::<AppState>()
+                    .hotkey_error
+                    .lock()
+                    .expect("hotkey error lock poisoned") = Some(final_message);
             }
             Ok(())
         })
@@ -665,7 +827,8 @@ pub fn run() {
             workflow_resume,
             workflow_status,
             settings_get,
-            settings_save
+            settings_save,
+            hotkey_status
         ])
         .build(tauri::generate_context!())
         .expect("error while building Universal Desktop Automation");

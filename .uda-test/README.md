@@ -332,6 +332,89 @@ A human typed into the topmost target window during one lease run (the log shows
 sent). The preflight was re-run and passed afterwards, and only log intervals bracketed by an expected
 run were used as evidence.
 
+## Phase 3A.1: global Start/Stop/Toggle (Windows 11, 1920x1080 at 125%)
+
+Run against the rebuilt release executable
+`src-tauri/target/release/universal-desktop-automation.exe` (`npx tauri build --no-bundle`) and the
+single WinForms target `UDA Key Target (test)`. Target identity: HWND 4851422, pid 19976. `Preflight.ps1`
+was run before every input-injecting case and reported `PREFLIGHT OK` each time; it checks the live
+process and command line, HWND title and owner, every click point inside the target, point ownership,
+foreground and unchanged geometry.
+
+The desktop moved the target during the run. Early cases ran at rect L380 T350 R800 B610, 420x260;
+its client origin was screen `(389,388)`, so physical `(470,400)` arrived at client `(81,12)`. It was
+later found at L421 T345; preflight refused that geometry, no input was sent, and `RestoreTarget.ps1`
+moved it to L300 T250 R720 B510. That rect has client origin `(309,288)`, so the same physical point
+arrived at client `(161,112)` for the later cases. Every preflight verified the current rect, point
+ownership and foreground immediately before input, and refused on any mismatch.
+
+Configured bindings for this run:
+
+| Action                           | Binding                                             |
+| -------------------------------- | --------------------------------------------------- |
+| Emergency stop                   | `Ctrl+Alt+Shift+Pause`                              |
+| Auto Clicker Start/Stop/Toggle   | `Ctrl+Alt+F5` / `Ctrl+Alt+F6` / `Ctrl+Alt+F1`       |
+| Key Presser Start/Stop/Toggle    | `Ctrl+Alt+F7` / `Ctrl+Alt+Shift+F8` / `Ctrl+Alt+F2` |
+| Macro Recording                  | `Ctrl+Alt+F3`                                       |
+| Macro Playback Start/Stop/Toggle | `Ctrl+Alt+F9` / `Ctrl+Alt+F10` / `Ctrl+Alt+F4`      |
+| Workflow Start/Stop/Toggle       | `Ctrl+Alt+J` / `Ctrl+Alt+K` / `Ctrl+Alt+L`          |
+
+Two candidate defaults were refused by the OS on this machine: `Ctrl+Alt+F8` (`HotKey already
+registered`, used by another program) and `Ctrl+Alt+F12`. The app rejected the changes, persisted
+nothing, and showed `Only the emergency stop is registered` after the startup refusal. The run then
+used `Ctrl+Alt+Shift+F8` and the letter bindings above, which registered cleanly.
+
+Test fixtures (saved, disposable): `Hotkey held key` macro (`m-hotkey-held`: click 470,400, then `H`
+down for 3000 ms) and `Hotkey click then delay` workflow (`w-hotkey-delay`: click 470,400, Delay
+5000 ms, `E` 50 ms, End). Clicker: left, 200 ms, fixed 470,400. Key Presser: `E`, 50 ms hold, 300 ms
+interval, 3 presses.
+
+| Check                                              | Observation                                                                                                                                                                                                                                                                                                                  |
+| -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Start Auto Clicker by global shortcut              | 6 real clicks at the target (`02:45:10.933`, `11.150`, `11.351`, `11.564`, `11.767`, `11.967`), exactly the configured 200 ms cadence; backend `finished`, 6 successful.                                                                                                                                                     |
+| Stop Auto Clicker by global shortcut               | Continuous run stopped at 9 clicks; status `stopped`; still 9 clicks 1.5 s later; OS key state clear.                                                                                                                                                                                                                        |
+| Toggle Auto Clicker                                | `Ctrl+Alt+F1` started a continuous run (8 clicks), second press stopped it; no clicks after, state `stopped`.                                                                                                                                                                                                                |
+| Rapid repeated Start                               | Four `Ctrl+Alt+F5` presses inside ~300 ms produced one session: 11 clicks at a consistent 217 ms cadence, not the ~108 ms two sessions would give. Stop left 11 clicks.                                                                                                                                                      |
+| Start/Stop Key Presser                             | `F7` delivered 3 `E` DOWN/UP pairs (50 ms holds); the first pair still carried the hotkey's `Ctrl+Alt` modifiers. A later stop press while idle changed nothing.                                                                                                                                                             |
+| Toggle Key Presser                                 | Continuous `E` at 700 ms: second `F2` stopped it after 3 presses; none in the following 1.2 s; state `stopped`.                                                                                                                                                                                                              |
+| Start selected macro                               | `F9` played exactly the selected macro: one left click at client 81,12 (physical 470,400) and `H` DOWN, then the 3 s hold.                                                                                                                                                                                                   |
+| Stop macro during held key                         | `F10` during the hold: `H` UP at `02:47:34.495`, the stop chord's `F10` UP at `.541`; state `stopped`, final OS state all up. Release is immediate (single-digit ms once the chord arrives).                                                                                                                                 |
+| Toggle macro                                       | `F4` started the same macro and a second `F4` stopped it during the hold; `H` UP arrived immediately after the chord; state `stopped`.                                                                                                                                                                                       |
+| Start selected workflow                            | `Ctrl+Alt+J` produced one click at client 81,12 (physical 470,400) and advanced to the 5 s Delay (`progress 1/3`, node `d-1`).                                                                                                                                                                                               |
+| Stop workflow during Delay                         | `Ctrl+Alt+K` during the delay: state `stopped`, progress stayed 1/3, no `E` and no further input.                                                                                                                                                                                                                            |
+| Toggle workflow                                    | `Ctrl+Alt+L` started the workflow (one click), second `L` stopped it during the delay.                                                                                                                                                                                                                                       |
+| Emergency stop during held macro key               | `H` DOWN `02:48:32.291`; emergency chord arrived `02:48:33.868`-`33.875`; `H` UP at `33.875`, before the `Pause` key-up at `.933`. State `stopped`; OS `H`, `E`, `K` and all modifiers up.                                                                                                                                   |
+| Emergency stop during Auto Clicker                 | Continuous run stopped at 6 clicks, none in the next second; state `stopped`.                                                                                                                                                                                                                                                |
+| Graceful close during a held key                   | `H` DOWN at `02:48:43.612`, window close requested during the hold, `H` UP at `45.283` with no modifiers; the process exited and the OS key state was clear.                                                                                                                                                                 |
+| Lease: Auto Clicker running → Key Presser shortcut | Refused with `the Auto Clicker is already sending input. Stop it before starting the Key Presser.`; the clicker kept clicking (10 → 12) and the Key Presser stayed idle. After `F6`, `F7` immediately produced 3 `E` presses, proving the lease was released.                                                                |
+| Lease: workflow running → macro playback           | Refused with `the Workflow Runner is already running a workflow. Stop it before starting macro playback.`; workflow stayed `running` until `K`.                                                                                                                                                                              |
+| Lease: recorder → workflow                         | Refused with `the Macro Recorder is already recording input. Stop it before starting the Workflow Runner.`; the recorder stayed `recording` until `F3`.                                                                                                                                                                      |
+| Missing selected macro at runtime                  | File moved away, `F9`: `The selected macro is no longer available (...). Choose another macro under Settings → Global hotkeys.`; target log contained only the hotkey's own five key events, no click and no `H`. File restored.                                                                                             |
+| Missing selected workflow at runtime               | Same pattern for `Ctrl+Alt+J`: named error, status unchanged, zero mouse events.                                                                                                                                                                                                                                             |
+| Invalid graph selected                             | `w-hotkey-invalid` (no Start) selected and `Ctrl+Alt+J`: `Add a Start node: the workflow needs one.`, zero mouse events, run never started.                                                                                                                                                                                  |
+| Duplicate shortcut rejected                        | Setting Start workflow to `Ctrl+Alt+F5`: `Start workflow uses the same shortcut as Start Auto Clicker (Ctrl+Alt+F5).`; nothing persisted, the working bindings stayed registered.                                                                                                                                            |
+| Invalid text rejected                              | `Ctrl+` for emergency stop: `Emergency stop: Key is empty. Choose a key such as E, F or Space.`; previous value kept.                                                                                                                                                                                                        |
+| Empty emergency stop rejected                      | `Emergency stop cannot be unassigned. Give it a shortcut such as Ctrl+Alt+Shift+Pause.`                                                                                                                                                                                                                                      |
+| Missing saved id rejected on save                  | `hotkeyMacroId = m-does-not-exist`: `That macro can no longer be selected (...). Choose a saved macro.`; settings unchanged.                                                                                                                                                                                                 |
+| Dashboard after external start                     | Macro started by `F9` while this window was unfocused: Dashboard showed `● Active`, playback `Playing`, and the emergency-stop control present; after `F10`, `H` was released and the OS state was clear.                                                                                                                    |
+| Persistence after restart                          | Full normal close and relaunch: `schemaVersion` 4, `F5/F6/F1`, `F7/Shift+F8/F2`, `F9/F10/F4`, workflow `J/K/L`, `hotkeyMacroId = m-hotkey-held`, `hotkeyWorkflowId = w-hotkey-delay`; `hotkey_status` null (all registered). `F5`/`F6` then produced real clicks against the target.                                         |
+| Ten hotkey-triggered runs (resources)              | Before: 20 threads, 349 handles, 5,795,840 bytes private, 29,437,952 working set. After ten Start/Stop pairs and 2 s idle: 20 threads, 349 handles, 5,795,840 bytes private, 29,478,912 working set (+40,960). No clicks after the final stop; every key up; lease probe accepted afterwards.                                |
+| Settings UI                                        | Six groups (Emergency stop, Auto Clicker, Key Presser, Macro playback, Workflow Runner, Macro Recording) rendered at 1120×740; all buttons had accessible names; capture fields show the combination before saving. Screenshots: `screenshots/hotkeys-1120x740.png`, `screenshots/hotkeys-clicker-1120x740.png` (untracked). |
+
+Notes and limits of this run:
+
+- One stray `E` sequence and one stray `UP W` / `Escape` appeared in the target log outside the
+  bracketed intervals; another automation tool was active on this desktop. No acceptance count above
+  includes them, and the preflight was re-run whenever focus or geometry changed.
+- The first injected `E` of a hotkey-started Key Presser run carries the hotkey's own `Ctrl+Alt`, because
+  the app sends the action while the shortcut modifiers are still physically down. That is inherent to
+  starting a run from a chord whose modifiers overlap the first press.
+- Windows refused two candidate bindings (`Ctrl+Alt+F8`, `Ctrl+Alt+F12`) with `HotKey already
+registered`; the UI and backend reported this and kept the previous configuration. The final set is
+  listed above.
+- Global shortcuts do not lock input to a window. All click evidence above used a fixed point inside
+  the controlled target with the preflight verifying ownership immediately before the run.
+
 ## Still manual
 
 - Nothing in the Phase 2A list requires a human at the keyboard, but the following remain

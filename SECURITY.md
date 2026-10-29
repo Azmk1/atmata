@@ -2,7 +2,7 @@
 
 ## What the app does
 
-Universal Desktop Automation sends synthetic mouse and keyboard input to the currently focused window on the user's own machine, and registers up to five global shortcuts (emergency stop, one toggle per tool, and record/playback toggles for the Macro Recorder). It also installs low-level input hooks for the length of a recording session you start. That is its entire external effect.
+Universal Desktop Automation sends synthetic mouse and keyboard input to the currently focused window on the user's own machine, and registers global shortcuts for the emergency stop, the recording control and Start/Stop/Toggle actions for the Auto Clicker, Key Presser, macro playback and Workflow Runner. Up to thirteen optional bindings can be configured; only the emergency stop is mandatory. It also installs low-level input hooks for the length of a recording session you start. That is its entire external effect.
 
 ## What it does not do
 
@@ -43,14 +43,16 @@ Universal Desktop Automation sends synthetic mouse and keyboard input to the cur
 
 - The app runs with the privileges of the user who starts it. Input is subject to UIPI, so it cannot reach elevated windows from a normal-privilege process.
 - The app can only affect the machine it runs on, and only while the user has started a run or pressed a hotkey.
-- The emergency stop stops every automation (both tools, macro playback, recording and a running workflow), releases any key or button the engines still own, and is registered before the toggle hotkeys. A rejected shortcut change leaves the previous working set registered.
+- The emergency stop stops every automation (both tools, macro playback, recording and a running workflow), releases any key or button the engines still own, and is registered before every other binding. A rejected shortcut change leaves the previous working set registered; if restoring that set also fails, the emergency stop is registered on its own rather than losing global protection.
+- Global shortcuts are triggers, not a target lock. They start the same automations the buttons do and cannot make a fixed-coordinate run safe if the desktop changes; the Settings UI states this explicitly.
 
 ## Guard rails
 
 - **One input owner.** A shared lease prevents the Auto Clicker, Key Presser, macro playback and a workflow run from sending input at the same time, and refuses a recording session while any of them runs, which avoids interleaved, unpredictable input and keeps a recording free of synthetic events.
 - **Explicit key ownership.** Every key the engine presses is released exactly once, in reverse order, on completion, cancellation, emergency stop, error and normal application exit. A forced kill cannot be handled; see README limitations.
 - **Validation on both sides.** Limits (interval, hold, delay, repeat count, coordinate integers) are enforced in the UI and again in Rust, because the frontend is not trusted.
-- **Bounded hotkey grammar.** Shortcut text is parsed against a small explicit key list, so a settings file cannot register arbitrary keys.
+- **Bounded hotkey grammar.** Shortcut text is parsed against a small explicit key list, so a settings file cannot register arbitrary keys. Empty optional bindings are skipped and an empty emergency stop is rejected.
+- **Selections are ids and are re-checked.** A macro or workflow shortcut stores the saved id, not its name, and the item must still load and validate before a run. A missing, renamed or deleted item produces an error and no input; it never falls back to the last opened file.
 
 ## Release build and installer
 

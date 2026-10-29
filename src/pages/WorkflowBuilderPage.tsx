@@ -16,7 +16,12 @@ import { WorkflowCanvas } from "../components/workflow/WorkflowCanvas";
 import { WorkflowInspector } from "../components/workflow/WorkflowInspector";
 import { WorkflowLibraryPanel } from "../components/workflow/WorkflowLibraryPanel";
 import { MAX_SPEED, MIN_SPEED, NODE_LABELS } from "../lib/workflow";
-import type { WorkflowNodeType, WorkflowStatus } from "../lib/types";
+import { ShortcutHints } from "../components/ShortcutHints";
+import type {
+  AppSettings,
+  WorkflowNodeType,
+  WorkflowStatus,
+} from "../lib/types";
 
 const PALETTE: { type: WorkflowNodeType; icon: typeof Circle }[] = [
   { type: "mouseClick", icon: MousePointerClick },
@@ -28,7 +33,7 @@ const PALETTE: { type: WorkflowNodeType; icon: typeof Circle }[] = [
 /// The visual workflow builder. Every action goes through `useWorkflowEditor`, which
 /// mirrors the backend's rules; the backend stays authoritative and re-validates
 /// before anything runs.
-export function WorkflowBuilderPage() {
+export function WorkflowBuilderPage({ settings }: { settings?: AppSettings }) {
   const editor = useWorkflowEditor();
   const [showHelp, setShowHelp] = useState(false);
 
@@ -54,6 +59,16 @@ export function WorkflowBuilderPage() {
           A workflow runs Start → … → End on your own machine. One tool owns
           input at a time, and the emergency stop releases everything.
         </p>
+        {settings && (
+          <div className="mt-3">
+            <ShortcutHints
+              settings={settings}
+              start="startWorkflowShortcut"
+              stop="stopWorkflowShortcut"
+              toggle="toggleWorkflowShortcut"
+            />
+          </div>
+        )}
       </header>
 
       {editor.error && (

@@ -31,6 +31,8 @@ export const api = {
   settingsGet: () => invoke<AppSettings>("settings_get"),
   settingsSave: (settings: AppSettings) =>
     invoke<void>("settings_save", { settings }),
+  /// Why the last hotkey registration failed, if it did.
+  hotkeyStatus: () => invoke<string | null>("hotkey_status"),
 
   // Macro recording, editing and playback. Nothing here writes to disk except the
   // explicit save, import, rename and duplicate calls.

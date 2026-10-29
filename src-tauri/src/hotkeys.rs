@@ -1,12 +1,14 @@
-//! Global hotkey registration: emergency stop plus the two toggle hotkeys.
+//! Global hotkey registration: emergency stop, Start/Stop/Toggle for each automation
+//! and the recording control.
 //!
 //! Rules:
-//! - Every shortcut is parsed and checked for duplicates among the app's own
+//! - Every non-empty shortcut is parsed and checked for duplicates among the app's own
 //!   hotkeys before anything is registered, so a bad edit never reaches the OS.
-//! - The emergency stop is registered first and has priority. If it fails the
-//!   caller keeps the previous emergency stop active instead of leaving none.
-//! - Changing a shortcut unregisters only the app's previous shortcuts, then
-//!   registers the new set. If the new set fails, the previous set is restored.
+//! - Empty text means "not assigned". Only the emergency stop is mandatory.
+//! - The emergency stop is registered first and has priority. If it fails the caller
+//!   keeps (or restores) the previous emergency stop instead of leaving none.
+//! - Changing a shortcut unregisters only the app's previous shortcuts, then registers
+//!   the new set. If the new set fails, the caller restores the previous set.
 //! - Callbacks only send a request to the controllers; they never start work directly.
 
 use crate::keyboard::combo::KeyCombo;
@@ -21,49 +23,114 @@ use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut,
 #[serde(rename_all = "camelCase")]
 pub enum HotkeyAction {
     EmergencyStop,
+    StartAutoClicker,
+    StopAutoClicker,
     ToggleAutoClicker,
+    StartKeyPresser,
+    StopKeyPresser,
     ToggleKeyPresser,
-    ToggleRecording,
+    StartPlayback,
+    StopPlayback,
     TogglePlayback,
+    ToggleRecording,
+    StartWorkflow,
+    StopWorkflow,
+    ToggleWorkflow,
 }
 
 impl fmt::Display for HotkeyAction {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             HotkeyAction::EmergencyStop => "Emergency stop",
+            HotkeyAction::StartAutoClicker => "Start Auto Clicker",
+            HotkeyAction::StopAutoClicker => "Stop Auto Clicker",
             HotkeyAction::ToggleAutoClicker => "Toggle Auto Clicker",
+            HotkeyAction::StartKeyPresser => "Start Key Presser",
+            HotkeyAction::StopKeyPresser => "Stop Key Presser",
             HotkeyAction::ToggleKeyPresser => "Toggle Key Presser",
+            HotkeyAction::StartPlayback => "Start macro playback",
+            HotkeyAction::StopPlayback => "Stop macro playback",
+            HotkeyAction::TogglePlayback => "Toggle macro playback",
             HotkeyAction::ToggleRecording => "Start/stop recording",
-            HotkeyAction::TogglePlayback => "Play/stop macro",
+            HotkeyAction::StartWorkflow => "Start workflow",
+            HotkeyAction::StopWorkflow => "Stop workflow",
+            HotkeyAction::ToggleWorkflow => "Toggle workflow",
         })
     }
 }
 
-/// The three configured hotkeys, as text.
+/// The configured hotkeys, as text. Empty text means the action is unassigned.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HotkeySet {
     pub emergency_stop: String,
+    pub start_auto_clicker: String,
+    pub stop_auto_clicker: String,
     pub toggle_auto_clicker: String,
+    pub start_key_presser: String,
+    pub stop_key_presser: String,
     pub toggle_key_presser: String,
     pub toggle_recording: String,
+    pub start_playback: String,
+    pub stop_playback: String,
     pub toggle_playback: String,
+    pub start_workflow: String,
+    pub stop_workflow: String,
+    pub toggle_workflow: String,
 }
 
 impl HotkeySet {
     pub fn from_settings(settings: &AppSettings) -> Self {
         Self {
             emergency_stop: settings.emergency_stop_shortcut.clone(),
+            start_auto_clicker: settings.start_auto_clicker_shortcut.clone(),
+            stop_auto_clicker: settings.stop_auto_clicker_shortcut.clone(),
             toggle_auto_clicker: settings.toggle_auto_clicker_shortcut.clone(),
+            start_key_presser: settings.start_key_presser_shortcut.clone(),
+            stop_key_presser: settings.stop_key_presser_shortcut.clone(),
             toggle_key_presser: settings.toggle_key_presser_shortcut.clone(),
             toggle_recording: settings.toggle_recording_shortcut.clone(),
+            start_playback: settings.start_playback_shortcut.clone(),
+            stop_playback: settings.stop_playback_shortcut.clone(),
             toggle_playback: settings.toggle_playback_shortcut.clone(),
+            start_workflow: settings.start_workflow_shortcut.clone(),
+            stop_workflow: settings.stop_workflow_shortcut.clone(),
+            toggle_workflow: settings.toggle_workflow_shortcut.clone(),
         }
     }
 
-    /// Registration order: emergency stop first, so it is the first to get a slot.
-    fn entries(&self) -> [(HotkeyAction, &str); 5] {
-        [
+    /// A set containing only the emergency stop. Used as the fallback when an optional
+    /// binding is refused by the OS: protection matters more than the other shortcuts.
+    pub fn emergency_only(&self) -> Self {
+        let mut set = Self::from_settings(&AppSettings::default());
+        set.emergency_stop = self.emergency_stop.clone();
+        set.start_auto_clicker.clear();
+        set.stop_auto_clicker.clear();
+        set.toggle_auto_clicker.clear();
+        set.start_key_presser.clear();
+        set.stop_key_presser.clear();
+        set.toggle_key_presser.clear();
+        set.toggle_recording.clear();
+        set.start_playback.clear();
+        set.stop_playback.clear();
+        set.toggle_playback.clear();
+        set.start_workflow.clear();
+        set.stop_workflow.clear();
+        set.toggle_workflow.clear();
+        set
+    }
+
+    /// Registration order: emergency stop first, then every Stop, then toggles and the
+    /// recording control, then Start actions. Safety actions get OS slots first.
+    fn entries(&self) -> Vec<(HotkeyAction, &str)> {
+        vec![
             (HotkeyAction::EmergencyStop, self.emergency_stop.as_str()),
+            (
+                HotkeyAction::StopAutoClicker,
+                self.stop_auto_clicker.as_str(),
+            ),
+            (HotkeyAction::StopKeyPresser, self.stop_key_presser.as_str()),
+            (HotkeyAction::StopPlayback, self.stop_playback.as_str()),
+            (HotkeyAction::StopWorkflow, self.stop_workflow.as_str()),
             (
                 HotkeyAction::ToggleAutoClicker,
                 self.toggle_auto_clicker.as_str(),
@@ -72,11 +139,22 @@ impl HotkeySet {
                 HotkeyAction::ToggleKeyPresser,
                 self.toggle_key_presser.as_str(),
             ),
+            (HotkeyAction::TogglePlayback, self.toggle_playback.as_str()),
+            (HotkeyAction::ToggleWorkflow, self.toggle_workflow.as_str()),
             (
                 HotkeyAction::ToggleRecording,
                 self.toggle_recording.as_str(),
             ),
-            (HotkeyAction::TogglePlayback, self.toggle_playback.as_str()),
+            (
+                HotkeyAction::StartAutoClicker,
+                self.start_auto_clicker.as_str(),
+            ),
+            (
+                HotkeyAction::StartKeyPresser,
+                self.start_key_presser.as_str(),
+            ),
+            (HotkeyAction::StartPlayback, self.start_playback.as_str()),
+            (HotkeyAction::StartWorkflow, self.start_workflow.as_str()),
         ]
     }
 
@@ -93,10 +171,20 @@ impl HotkeySet {
     }
 }
 
-/// Checks text and duplicates without touching the OS. Returns the first problem.
+/// Checks text and duplicates without touching the OS. Empty optional bindings are
+/// skipped; an empty emergency stop is an error. Returns the first problem.
 pub fn validate(set: &HotkeySet) -> Result<Vec<(HotkeyAction, Shortcut)>, String> {
     let mut parsed: Vec<(HotkeyAction, Shortcut, String)> = Vec::new();
     for (action, text) in set.entries() {
+        if text.trim().is_empty() {
+            if action == HotkeyAction::EmergencyStop {
+                return Err(
+                    "Emergency stop cannot be unassigned. Give it a shortcut such as Ctrl+Alt+Shift+Pause."
+                        .to_string(),
+                );
+            }
+            continue;
+        }
         let shortcut = parse_shortcut(text).map_err(|e| format!("{action}: {e}"))?;
         if let Some((other, _, _)) = parsed.iter().find(|(_, s, _)| *s == shortcut) {
             return Err(format!(
@@ -211,21 +299,46 @@ where
     let manager = app.global_shortcut();
     let _ = manager.unregister_all();
 
+    register_plan(
+        &plan,
+        |action, shortcut| {
+            let callback = on_press.clone();
+            manager
+                .on_shortcut(shortcut, move |app, _shortcut, event| {
+                    if event.state() == ShortcutState::Pressed {
+                        callback(app, action);
+                    }
+                })
+                .map_err(|e| e.to_string())
+        },
+        |shortcut| {
+            let _ = manager.unregister(shortcut);
+        },
+    )
+}
+
+/// Registers a validated plan in order and undoes this call's registrations on failure.
+/// Separated from the plugin so the rollback rules are unit-tested.
+fn register_plan<R, U>(
+    plan: &[(HotkeyAction, Shortcut)],
+    mut register: R,
+    mut unregister: U,
+) -> Result<(), String>
+where
+    R: FnMut(HotkeyAction, Shortcut) -> Result<(), String>,
+    U: FnMut(Shortcut),
+{
     let mut registered: Vec<Shortcut> = Vec::new();
-    for (action, shortcut) in plan {
-        let callback = on_press.clone();
-        let result = manager.on_shortcut(shortcut, move |app, _shortcut, event| {
-            if event.state() == ShortcutState::Pressed {
-                callback(app, action);
-            }
-        });
-        match result {
+    for (action, shortcut) in plan.iter().copied() {
+        match register(action, shortcut) {
             Ok(()) => registered.push(shortcut),
             Err(e) => {
                 for s in registered {
-                    let _ = manager.unregister(s);
+                    unregister(s);
                 }
-                return Err(format!("{action} could not be registered ({e}). Another program may be using this shortcut."));
+                return Err(format!(
+                    "{action} could not be registered ({e}). Another program may be using this shortcut."
+                ));
             }
         }
     }
@@ -236,53 +349,146 @@ where
 mod tests {
     use super::*;
 
-    fn set(e: &str, a: &str, p: &str) -> HotkeySet {
-        HotkeySet {
-            emergency_stop: e.into(),
-            toggle_auto_clicker: a.into(),
-            toggle_key_presser: p.into(),
-            toggle_recording: "Ctrl+Alt+F3".into(),
-            toggle_playback: "Ctrl+Alt+F4".into(),
-        }
+    /// Defaults plus explicit overrides; unspecified optional bindings stay empty.
+    fn set() -> HotkeySet {
+        HotkeySet::from_settings(&AppSettings::default())
     }
 
     #[test]
-    fn valid_distinct_set_passes() {
-        let plan = validate(&set("Ctrl+Alt+Shift+Pause", "Ctrl+Alt+F1", "Ctrl+Alt+F2")).unwrap();
-        assert_eq!(plan.len(), 5);
-        // Emergency stop is registered first.
+    fn default_set_registers_five_bindings_and_skips_unassigned_actions() {
+        let plan = validate(&set()).unwrap();
+        assert_eq!(plan.len(), 5, "only non-empty defaults should register");
         assert_eq!(plan[0].0, HotkeyAction::EmergencyStop);
+        assert!(!plan
+            .iter()
+            .any(|(action, _)| *action == HotkeyAction::StartAutoClicker));
     }
 
     #[test]
     fn duplicate_between_app_hotkeys_is_rejected() {
-        let err = validate(&set("Ctrl+F1", "Ctrl+F1", "Ctrl+F2")).unwrap_err();
+        let mut s = set();
+        s.start_auto_clicker = "Ctrl+Alt+F1".into(); // already the clicker toggle
+        let err = validate(&s).unwrap_err();
         assert!(err.contains("same shortcut"), "{err}");
+        assert!(err.contains("Toggle Auto Clicker"), "{err}");
     }
 
     #[test]
     fn duplicate_with_a_macro_hotkey_is_rejected() {
-        let mut s = set("Ctrl+F1", "Ctrl+F2", "Ctrl+F3");
-        s.toggle_playback = "Ctrl+F1".into();
+        let mut s = set();
+        s.toggle_playback = "Ctrl+Alt+F1".into();
         let err = validate(&s).unwrap_err();
-        assert!(err.contains("Play/stop macro"), "{err}");
-        assert!(err.contains("Emergency stop"), "{err}");
+        assert!(err.contains("Toggle macro playback"), "{err}");
+        assert!(err.contains("Toggle Auto Clicker"), "{err}");
     }
 
     #[test]
     fn duplicate_ignores_modifier_order_and_case() {
-        assert!(validate(&set("Shift+Ctrl+a", "Ctrl+Shift+A", "Ctrl+F2")).is_err());
+        let mut s = set();
+        s.start_workflow = "Shift+Ctrl+A".into();
+        s.stop_workflow = "Ctrl+Shift+A".into();
+        assert!(validate(&s).is_err());
     }
 
     #[test]
     fn invalid_text_names_the_action() {
-        let err = validate(&set("Ctrl+F1", "Ctrl+", "Ctrl+F2")).unwrap_err();
-        assert!(err.starts_with("Toggle Auto Clicker:"), "{err}");
+        let mut s = set();
+        s.stop_key_presser = "Ctrl+".into();
+        let err = validate(&s).unwrap_err();
+        assert!(err.starts_with("Stop Key Presser:"), "{err}");
+    }
+
+    #[test]
+    fn unassigned_optional_actions_are_allowed() {
+        let mut s = set();
+        s.start_auto_clicker.clear();
+        s.stop_auto_clicker.clear();
+        s.toggle_workflow.clear();
+        s.toggle_recording.clear();
+        let plan = validate(&s).unwrap();
+        assert!(plan
+            .iter()
+            .all(|(a, _)| *a != HotkeyAction::ToggleRecording));
+    }
+
+    #[test]
+    fn emergency_stop_cannot_be_unassigned() {
+        let mut s = set();
+        s.emergency_stop = "  ".into();
+        let err = validate(&s).unwrap_err();
+        assert!(err.contains("Emergency stop cannot be unassigned"), "{err}");
+    }
+
+    #[test]
+    fn stop_actions_are_registered_before_toggles_and_starts() {
+        let mut s = set();
+        s.start_auto_clicker = "Ctrl+Alt+F5".into();
+        s.stop_auto_clicker = "Ctrl+Alt+F6".into();
+        s.start_workflow = "Ctrl+Alt+F7".into();
+        let plan = validate(&s).unwrap();
+        let index = |action: HotkeyAction| plan.iter().position(|(a, _)| *a == action).unwrap();
+        assert!(index(HotkeyAction::EmergencyStop) < index(HotkeyAction::StopAutoClicker));
+        assert!(index(HotkeyAction::StopAutoClicker) < index(HotkeyAction::ToggleAutoClicker));
+        assert!(index(HotkeyAction::ToggleAutoClicker) < index(HotkeyAction::StartAutoClicker));
+        assert!(index(HotkeyAction::StartAutoClicker) < index(HotkeyAction::StartWorkflow));
+    }
+
+    #[test]
+    fn emergency_only_keeps_only_the_emergency_stop() {
+        let mut s = set();
+        s.start_workflow = "Ctrl+Alt+F9".into();
+        let only = s.emergency_only();
+        let plan = validate(&only).unwrap();
+        assert_eq!(plan.len(), 1);
+        assert_eq!(plan[0].0, HotkeyAction::EmergencyStop);
+    }
+
+    #[test]
+    fn register_rolls_back_everything_this_call_registered() {
+        let mut s = set();
+        s.start_auto_clicker = "Ctrl+Alt+F5".into();
+        let plan = validate(&s).unwrap();
+        let mut registered = Vec::new();
+        let mut undone = Vec::new();
+        let mut calls = 0;
+        let result = register_plan(
+            &plan,
+            |_, shortcut| {
+                calls += 1;
+                if calls == 2 {
+                    return Err("already in use".into());
+                }
+                registered.push(shortcut);
+                Ok(())
+            },
+            |shortcut| undone.push(shortcut),
+        );
+        assert!(result.is_err());
+        let message = result.unwrap_err();
+        assert!(message.contains("could not be registered"), "{message}");
+        assert_eq!(undone, registered, "only this call's registrations undone");
+        assert_eq!(registered.len(), 1);
+    }
+
+    #[test]
+    fn register_succeeds_for_the_full_plan() {
+        let plan = validate(&set()).unwrap();
+        let mut count = 0;
+        let result = register_plan(
+            &plan,
+            |_, _| {
+                count += 1;
+                Ok(())
+            },
+            |_| panic!("nothing should be undone"),
+        );
+        assert!(result.is_ok());
+        assert_eq!(count, plan.len());
     }
 
     #[test]
     fn control_keys_are_the_recording_and_stop_keys() {
-        let keys = set("Ctrl+Alt+Shift+Pause", "Ctrl+Alt+F1", "Ctrl+Alt+F2").control_keys();
+        let keys = set().control_keys();
         assert_eq!(keys, vec!["F3".to_string(), "Pause".to_string()]);
     }
 

@@ -5,6 +5,7 @@ import { DEFAULT_PRESS } from "../lib/defaults";
 import { validatePressConfig, MIN_INTERVAL_MS } from "../lib/validation";
 import { statusLabel } from "../lib/status";
 import { useAutomationStatus } from "../hooks/useClickerStatus";
+import { ShortcutHints } from "../components/ShortcutHints";
 import type { AppSettings, PressConfig } from "../lib/types";
 
 interface Props {
@@ -78,6 +79,14 @@ export function KeyPresserPage({ settings, onSettingsChange }: Props) {
           Sends keys to whatever window is focused. Press the emergency stop
           shortcut at any time to halt.
         </p>
+        <div className="mt-3">
+          <ShortcutHints
+            settings={settings}
+            start="startKeyPresserShortcut"
+            stop="stopKeyPresserShortcut"
+            toggle="toggleKeyPresserShortcut"
+          />
+        </div>
       </header>
 
       <section

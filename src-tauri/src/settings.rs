@@ -10,7 +10,8 @@ use std::path::{Path, PathBuf};
 /// 1: Phase 1 layout (no version field).
 /// 2: hotkeys and Key Presser defaults.
 /// 3: macro recording and playback hotkeys.
-pub const SCHEMA_VERSION: u32 = 3;
+/// 4: Start/Stop/Toggle hotkeys for every tool, plus the selected macro and workflow.
+pub const SCHEMA_VERSION: u32 = 4;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -20,12 +21,27 @@ pub struct AppSettings {
     pub key_presser: PressConfig,
     /// Global shortcut that stops all automation, e.g. "Ctrl+Alt+Shift+Pause".
     pub emergency_stop_shortcut: String,
+    /// Optional Start/Stop bindings. An empty string means "not assigned".
+    pub start_auto_clicker_shortcut: String,
+    pub stop_auto_clicker_shortcut: String,
     pub toggle_auto_clicker_shortcut: String,
+    pub start_key_presser_shortcut: String,
+    pub stop_key_presser_shortcut: String,
     pub toggle_key_presser_shortcut: String,
     /// Starts and stops a recording session.
     pub toggle_recording_shortcut: String,
-    /// Plays the selected macro, or stops playback that is running.
+    /// Start/Stop/Toggle for the selected saved macro.
+    pub start_playback_shortcut: String,
+    pub stop_playback_shortcut: String,
     pub toggle_playback_shortcut: String,
+    /// Start/Stop/Toggle for the selected saved workflow.
+    pub start_workflow_shortcut: String,
+    pub stop_workflow_shortcut: String,
+    pub toggle_workflow_shortcut: String,
+    /// Saved items a macro/workflow hotkey may start. The UI only starts these exact
+    /// ids; it never falls back to whatever was opened last.
+    pub hotkey_macro_id: Option<String>,
+    pub hotkey_workflow_id: Option<String>,
     pub reduced_motion: bool,
 }
 
@@ -36,18 +52,33 @@ impl Default for AppSettings {
             clicker: ClickerConfig::default(),
             key_presser: PressConfig::default(),
             emergency_stop_shortcut: "Ctrl+Alt+Shift+Pause".to_string(),
+            // Existing toggles keep their established defaults. New Start and Stop
+            // actions are deliberately unassigned: inventing more Ctrl+Alt+Fn defaults
+            // would collide with common Windows shortcuts on many machines.
+            start_auto_clicker_shortcut: String::new(),
+            stop_auto_clicker_shortcut: String::new(),
             toggle_auto_clicker_shortcut: "Ctrl+Alt+F1".to_string(),
+            start_key_presser_shortcut: String::new(),
+            stop_key_presser_shortcut: String::new(),
             toggle_key_presser_shortcut: "Ctrl+Alt+F2".to_string(),
             toggle_recording_shortcut: "Ctrl+Alt+F3".to_string(),
+            start_playback_shortcut: String::new(),
+            stop_playback_shortcut: String::new(),
             toggle_playback_shortcut: "Ctrl+Alt+F4".to_string(),
+            start_workflow_shortcut: String::new(),
+            stop_workflow_shortcut: String::new(),
+            toggle_workflow_shortcut: String::new(),
+            hotkey_macro_id: None,
+            hotkey_workflow_id: None,
             reduced_motion: false,
         }
     }
 }
 
 /// Brings older files up to the current schema. Older files have no `schemaVersion`
-/// (Phase 1) or no macro hotkeys (Phase 2A); serde's defaults fill in every missing
-/// field, so only the version number needs setting. No existing value is overwritten.
+/// (Phase 1), no macro hotkeys (Phase 2A) or no Start/Stop bindings (Phase 3A); serde's
+/// defaults fill in every missing field, so only the version number needs setting. No
+/// existing value is overwritten.
 pub fn migrate(mut settings: AppSettings) -> AppSettings {
     if settings.schema_version < SCHEMA_VERSION {
         settings.schema_version = SCHEMA_VERSION;
@@ -151,5 +182,53 @@ mod tests {
         // New fields appear with their defaults.
         assert_eq!(loaded.toggle_recording_shortcut, "Ctrl+Alt+F3");
         assert_eq!(loaded.toggle_playback_shortcut, "Ctrl+Alt+F4");
+        // Phase 3A.1 fields appear unassigned.
+        assert_eq!(loaded.start_auto_clicker_shortcut, "");
+        assert_eq!(loaded.start_workflow_shortcut, "");
+        assert_eq!(loaded.hotkey_macro_id, None);
+    }
+
+    /// A Phase 3A file has the old toggle hotkeys but none of the Start/Stop
+    /// bindings. Loading it must keep every existing value and leave the new
+    /// optional bindings unassigned rather than inventing conflicts.
+    #[test]
+    fn migrates_a_phase_3a_file_without_losing_hotkeys() {
+        let path = temp_path("phase3a.json");
+        fs::write(
+            &path,
+            r#"{
+              "schemaVersion": 3,
+              "emergencyStopShortcut": "Ctrl+Alt+Shift+Pause",
+              "toggleAutoClickerShortcut": "Ctrl+Alt+F6",
+              "toggleKeyPresserShortcut": "Ctrl+Alt+F7",
+              "toggleRecordingShortcut": "Ctrl+Alt+F8",
+              "togglePlaybackShortcut": "Ctrl+Alt+F9",
+              "reducedMotion": true
+            }"#,
+        )
+        .unwrap();
+        let loaded = load(&path);
+        assert_eq!(loaded.schema_version, SCHEMA_VERSION);
+        assert_eq!(loaded.toggle_auto_clicker_shortcut, "Ctrl+Alt+F6");
+        assert_eq!(loaded.toggle_key_presser_shortcut, "Ctrl+Alt+F7");
+        assert_eq!(loaded.toggle_recording_shortcut, "Ctrl+Alt+F8");
+        assert_eq!(loaded.toggle_playback_shortcut, "Ctrl+Alt+F9");
+        assert!(loaded.reduced_motion);
+        assert_eq!(loaded.start_playback_shortcut, "");
+        assert_eq!(loaded.stop_workflow_shortcut, "");
+        assert_eq!(loaded.hotkey_workflow_id, None);
+    }
+
+    #[test]
+    fn selected_hotkey_items_survive_a_round_trip() {
+        let path = temp_path("selection.json");
+        let settings = AppSettings {
+            hotkey_macro_id: Some("m-1-0".into()),
+            hotkey_workflow_id: Some("w-1-0".into()),
+            start_workflow_shortcut: "Ctrl+Alt+F10".into(),
+            ..AppSettings::default()
+        };
+        save(&path, &settings).unwrap();
+        assert_eq!(load(&path), settings);
     }
 }

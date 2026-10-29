@@ -68,7 +68,8 @@ export default function App() {
       return <KeyPresserPage settings={settings} onSettingsChange={update} />;
     if (page === "macroRecorder")
       return <MacroRecorderPage settings={settings} />;
-    if (page === "workflows") return <WorkflowBuilderPage />;
+    if (page === "workflows")
+      return <WorkflowBuilderPage settings={settings} />;
     if (page === "settings")
       return (
         <SettingsPage

@@ -5,6 +5,7 @@ import { DEFAULT_CLICKER } from "../lib/defaults";
 import { validateClickerConfig, MIN_INTERVAL_MS } from "../lib/validation";
 import { statusLabel } from "../lib/status";
 import { useClickerStatus } from "../hooks/useClickerStatus";
+import { ShortcutHints } from "../components/ShortcutHints";
 import type { AppSettings, ClickerConfig, MouseButton } from "../lib/types";
 
 interface Props {
@@ -86,6 +87,14 @@ export function AutoClickerPage({ settings, onSettingsChange }: Props) {
           Sends normal mouse input to whatever window is focused. Press the
           emergency stop shortcut at any time to halt.
         </p>
+        <div className="mt-3">
+          <ShortcutHints
+            settings={settings}
+            start="startAutoClickerShortcut"
+            stop="stopAutoClickerShortcut"
+            toggle="toggleAutoClickerShortcut"
+          />
+        </div>
       </header>
 
       <section

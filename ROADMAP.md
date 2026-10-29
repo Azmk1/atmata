@@ -60,6 +60,21 @@ Acceptance evidence for Phase 3A is recorded in [.uda-test/README.md](.uda-test/
 
 Known limits after 3A: linear execution only, fixed click coordinates (no foreground-window guard), pause at node boundaries rather than mid-hold, and no variables, conditions, loops or triggers.
 
+## Phase 3A.1 (done, Windows-accepted)
+
+- Global Start, Stop and Toggle actions for the Auto Clicker, Key Presser, macro playback and the Workflow Runner
+- Same actions routed through the existing controllers and the shared input lease; no second engine, no UI-click simulation
+- Settings schema 4: optional Start/Stop bindings, all Toggle bindings, preserved recording and emergency-stop bindings, migration from earlier files
+- Keyboard capture control with conflict and invalid-combination feedback; defaults for new Start/Stop actions are deliberately unassigned
+- Selected saved macro and workflow by stable id, validated before every run; missing selections are named errors and never fall back
+- Settings grouping by tool, shortcut hints on the tool pages, Dashboard state for externally started runs
+- Register safety: emergency stop first, restore the previous set on failure, and keep the emergency stop if that restore also fails
+- Acceptance against the release build with real Windows input, including selected-macro playback, workflow stop during a delay, held-key release, lease conflicts and rapid repeated shortcuts
+
+Acceptance evidence for Phase 3A.1 is recorded in [.uda-test/README.md](.uda-test/README.md).
+
+Known limits after 3A.1: global shortcuts do not lock input to an intended window, optional Start/Stop defaults are unassigned, and a combination already owned by another program has to be changed by the user.
+
 ## Phase 3B: Richer workflows
 
 - Branching and conditions with an explicit, validated graph interpreter
