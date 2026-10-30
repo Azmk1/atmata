@@ -961,6 +961,111 @@ recovery, and the accessible app shell.
   still proceeds on defaults.
 - Resource figures are single runs, not benchmarks, and WebView2 memory did not return to baseline.
 
+## Phase 3C final installer gate (Windows)
+
+Verified on 2026-10-30 from commit `aa805035d19be2908fffff6a72cbdf243a63ee3d`, on the same
+Windows 11 host (1920×1080 at 125%, WebView2 already installed). This gate used the installed
+package and no development server.
+
+### Artifacts and payload identity
+
+| Artifact             | Bytes      | SHA-256                                                            |
+| -------------------- | ---------- | ------------------------------------------------------------------ |
+| NSIS installer       | 2,435,968  | `ca65e727032eac2badafa7eaa734ca2a27488a2200244ff0dce08fdaf8ac0f6f` |
+| Release executable   | 10,550,784 | `8618c22456ca9734c600a92b8f6deb79900ec9157cbd6ee417cde36ff836ca33` |
+| Installed executable | 10,550,784 | `6c9de97786e64950fffdb15de96c26c119d45c60a5b285faae3d037fb86ba006` |
+
+The installed executable and the tested release executable have the same size and differ at
+exactly **three bytes**, offset 8060963: the embedded Tauri bundle marker is `UNK` in the release
+executable and `NSS` in the installed payload. Every other byte is identical. The installed binary
+also contains the single-instance mutex, emergency-fallback and settings-recovery strings. The
+installer and executable are version 0.1.0 and **unsigned**.
+
+### Install, registration and single instance
+
+- Silent per-user install exited 0 in **1.81 s**. The executable appeared at
+  `%LOCALAPPDATA%\Universal Desktop Automation\universal-desktop-automation.exe`, with a Start Menu
+  shortcut whose target is that executable and whose working directory is the install folder.
+- A plain launch from that executable, with no devtools/CDP environment and no development server,
+  opened a titled window as PID 18880 and closed with code 0 on the first close request. The data
+  hashes were unchanged afterwards.
+- The per-user uninstall entry read `Universal Desktop Automation`, version `0.1.0`, with the
+  installed `uninstall.exe` as its uninstall command.
+- With the installed app already running, a second launch of the same executable exited 0 in
+  **173 ms** (vs 105 ms for the earlier release); the process count stayed at 1 and the original
+  PID remained.
+- Silent uninstall exited 0 in **2.36 s**; within 500 ms the install directory, Start Menu shortcut
+  and uninstall registry key were gone. Reinstall exited 0 in **1.10 s**, and the app launched from
+  the installed shortcut target.
+
+### Saved-data inventory
+
+All 52 files (9 macros, 42 workflows, `settings.json`) were hashed before install. The first
+installed session lost 40 workflow files (see the anomaly note below); the whole folder was then
+restored from the pre-test backup, and the original `settings.json` was restored after the two
+disposable test selections (clicker mode and workflow hotkey).
+
+| Step                                      | Files | State                                                                                                |
+| ----------------------------------------- | ----- | ---------------------------------------------------------------------------------------------------- |
+| Before install                            | 52    | hash list A                                                                                          |
+| After install                             | 52    | identical                                                                                            |
+| After first installed run, before restore | 12    | 9 macros, 2 workflows and settings present; 40 workflows missing; settings differed (test selection) |
+| After restoring the backup and settings   | 52    | identical                                                                                            |
+| After uninstall                           | 52    | identical                                                                                            |
+| After reinstall                           | 52    | identical                                                                                            |
+| After plain launch (no CDP)               | 52    | identical                                                                                            |
+| Final check                               | 52    | identical                                                                                            |
+
+No macro or workflow content changed. Uninstall retained the data folder by design; deleting
+`%APPDATA%\dev.uda.desktop` by hand is still the only removal path.
+
+**Data anomaly, recorded honestly.** During the first installed session, 40 of the 42 workflow
+JSON files disappeared from the live folder between the pre-test snapshot and the first workflow
+selection. The app had no workflow-delete action performed against it, no workflow input had run,
+and the installed build has no directory-wide delete path (only an explicit single-id delete). A
+concurrent process or session is the likely cause, but it was not identified. The folder was
+restored from `.uda-test/3d-backup`; all 52 hashes then matched list A and stayed stable for the
+rest of the gate. This remains an unexplained environmental event, not accepted app behaviour.
+
+### Installed-run results
+
+| Scenario                   | Target-side result and backend state                                                                                                                                                                                   |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Auto Clicker, count 3      | direct start produced exactly three mouse clicks; a separate hotkey test sent no click while Ctrl/Alt were held and three clicks after the release at `22:40:46.949`                                                   |
+| Key Presser via hotkey     | one clean `E` DOWN/UP pair after the barrier; no `Ctrl`/`Alt` leak into the target                                                                                                                                     |
+| Macro playback             | the saved Q-hold test macro played once; target saw Q DOWN/UP with a 2.5 s hold and playback completed                                                                                                                 |
+| Workflow Runner            | `w-3b1-hold-e` ran in `real` mode: 3 steps, 8 trace rows, one E DOWN/UP pair with a 2.5 s hold, state `completed`                                                                                                      |
+| Emergency Stop during `E`  | E DOWN `22:41:28.293`; chord first modifier `29.293`, Shift `29.554`, E UP `29.651` — **97 ms** after the final chord key (358 ms after the first modifier), 1.36 s after E went down; state `stopped`, lease reusable |
+| Global Stop during `E`     | E DOWN `22:40:40.456`; Stop chord `41.725`, E UP `41.804` — **79 ms** after the chord; state `stopped`                                                                                                                 |
+| Normal shutdown during `E` | E DOWN `22:42:47.921`; close request `49.221`, E UP `49.263` — **42 ms**; process exited, no key left down                                                                                                             |
+| Dry run after reinstall    | 6/6 no-input acceptance passed; counter = 3, trace 41, target log 7 → 7 lines, lease free                                                                                                                              |
+
+### Resource sample
+
+After reinstall, the app was navigated through seven pages three times, then ran five simulations
+(17 steps, counter 3, trace 41, 4–5 ms wall time each). Main and WebView2 figures are separate.
+
+| Measure        | Main before | Main after | Main idle (3 s) | WebView2 before | WebView2 after | WebView2 idle |
+| -------------- | ----------- | ---------- | --------------- | --------------- | -------------- | ------------- |
+| Processes      | 1           | 1          | 1               | 6               | 6              | 6             |
+| Threads        | 18          | 18         | 18              | —               | —              | —             |
+| Handles        | 338         | 338        | 338             | —               | —              | —             |
+| Private memory | 5.95 MB     | 6.52 MB    | 6.52 MB         | 236.49 MB       | 337.29 MB      | 251.14 MB     |
+| Working set    | 29.57 MB    | 30.26 MB   | 30.27 MB        | 473.49 MB       | 575.01 MB      | 490.70 MB     |
+
+Main-process thread and handle counts were stable; private memory settled **+0.57 MB** and working
+set **+0.70 MB** above the start. WebView2 settled **+14.65 MB** private and **+17.21 MB** working
+set above the start. This is not a zero-growth result. The post-reinstall no-input acceptance also
+reported 23 threads, 337 handles, 5.32 MB private and 28.68 MB working set for the new process.
+
+### Classification
+
+**Ready for personal beta** on this Windows machine. The final package installs, runs without
+development tooling, exercises all four automation paths, preserves the 52-file data inventory and
+releases held input on stop, emergency stop and normal shutdown. It is **not** a general-availability
+claim: a clean machine without WebView2 or an existing data folder, a second physical monitor,
+mixed-DPI setups, a real screen reader and code signing remain untested or unavailable.
+
 ## Still manual
 
 - Nothing in the Phase 2A list requires a human at the keyboard, but the following remain

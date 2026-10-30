@@ -2,29 +2,30 @@
 
 A free, open-source, lightweight desktop automation utility for Windows, macOS and Linux. Built with Tauri 2 (Rust backend) and React + TypeScript. No Electron, no account, no telemetry, no cloud, no AI features.
 
-## Status: Phase 3B.2 with Phase 3C release hardening (Windows desktop-tested)
+## Status: Phase 3B.2 with Phase 3C release hardening — ready for personal beta (Windows)
 
-| Area                    | State                                                                                                                     | Verified on Windows |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------- | ------------------- |
-| Dashboard               | Working: real status for both tools, active indicator, emergency-stop control, no fabricated history                      | Desktop-tested      |
-| Auto Clicker            | Working: left/right/middle, interval, fixed count or continuous, start delay, current or fixed position, live counters    | Desktop-tested      |
-| Key Presser             | Working: single keys and modifier combinations, interval, hold, start delay, fixed count or continuous, live counters     | Desktop-tested      |
-| Global hotkeys          | Start, Stop and Toggle for each tool, selected macro/workflow, recording and emergency stop; validated and persisted      | Desktop-tested      |
-| Input safety            | Shortcut-release barrier before hotkey starts; optional session-only target-window lock checked before every action       | Desktop-tested      |
-| Shared input lease      | Only one automation may send input at a time; a conflicting start is rejected with an explanation                         | Desktop-tested      |
-| Settings                | `schemaVersion` 4 with migration from Phase 1, 2A and 3A; hotkeys, selections, tool defaults, reduced motion              | Desktop-tested      |
-| Safety Center           | Informational                                                                                                             | Desktop-tested      |
-| Macro Recorder          | Record real mouse and keyboard input, edit the timeline, save locally, replay with speed, repeats and pause/resume        | Desktop-tested      |
-| Macro library           | Save, open, rename, duplicate, delete, export and import versioned macro JSON files                                       | Desktop-tested      |
-| Windows installer       | NSIS per-user installer and standalone release executable, unsigned; install, upgrade, uninstall checked                  | Desktop-tested      |
-| Visual workflow builder | Drag-and-drop canvas, palette, inspector, local library, import/export, Fit view, Center selected and bounded Undo/Redo   | Desktop-tested      |
-| Workflow templates      | Four local templates create new, editable schema-2 workflows; nothing runs or overwrites an existing workflow             | Desktop-tested      |
-| Workflow variables      | Number, Boolean and String variables with initial values, Set/Increment nodes and type-checked comparisons                | Desktop-tested      |
-| Workflow branches/loops | Condition nodes with True/False ports; counted and while loops with a structured body; bounded nesting and iterations     | Desktop-tested      |
-| Workflow execution      | Linear and graph runs of clicks, key presses, delays and saved macros; live values, current branch/loop and bounded trace | Desktop-tested      |
-| Workflow simulation     | Dry run of the real graph engine: conditions, loops, variables and trace, with no OS input and no input lease             | Desktop-tested      |
-| Workflow issues         | Authoritative pre-run checks with severity, node name, explanation, suggested fix and jump-to-node                        | Desktop-tested      |
-| Release hardening       | Single instance, corrupt-settings recovery, built-in emergency fallback, accessible shell; uninstall retains user data    | Desktop-tested      |
+| Area                    | State                                                                                                                          | Verified on Windows |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ------------------- |
+| Dashboard               | Working: real status for both tools, active indicator, emergency-stop control, no fabricated history                           | Desktop-tested      |
+| Auto Clicker            | Working: left/right/middle, interval, fixed count or continuous, start delay, current or fixed position, live counters         | Desktop-tested      |
+| Key Presser             | Working: single keys and modifier combinations, interval, hold, start delay, fixed count or continuous, live counters          | Desktop-tested      |
+| Global hotkeys          | Start, Stop and Toggle for each tool, selected macro/workflow, recording and emergency stop; validated and persisted           | Desktop-tested      |
+| Input safety            | Shortcut-release barrier before hotkey starts; optional session-only target-window lock checked before every action            | Desktop-tested      |
+| Shared input lease      | Only one automation may send input at a time; a conflicting start is rejected with an explanation                              | Desktop-tested      |
+| Settings                | `schemaVersion` 4 with migration from Phase 1, 2A and 3A; hotkeys, selections, tool defaults, reduced motion                   | Desktop-tested      |
+| Safety Center           | Informational                                                                                                                  | Desktop-tested      |
+| Macro Recorder          | Record real mouse and keyboard input, edit the timeline, save locally, replay with speed, repeats and pause/resume             | Desktop-tested      |
+| Macro library           | Save, open, rename, duplicate, delete, export and import versioned macro JSON files                                            | Desktop-tested      |
+| Windows installer       | NSIS per-user installer and standalone release executable, unsigned; final package hash-verified and install/uninstall checked | Desktop-tested      |
+| Visual workflow builder | Drag-and-drop canvas, palette, inspector, local library, import/export, Fit view, Center selected and bounded Undo/Redo        | Desktop-tested      |
+| Workflow templates      | Four local templates create new, editable schema-2 workflows; nothing runs or overwrites an existing workflow                  | Desktop-tested      |
+| Workflow variables      | Number, Boolean and String variables with initial values, Set/Increment nodes and type-checked comparisons                     | Desktop-tested      |
+| Workflow branches/loops | Condition nodes with True/False ports; counted and while loops with a structured body; bounded nesting and iterations          | Desktop-tested      |
+| Workflow execution      | Linear and graph runs of clicks, key presses, delays and saved macros; live values, current branch/loop and bounded trace      | Desktop-tested      |
+| Workflow simulation     | Dry run of the real graph engine: conditions, loops, variables and trace, with no OS input and no input lease                  | Desktop-tested      |
+| Workflow issues         | Authoritative pre-run checks with severity, node name, explanation, suggested fix and jump-to-node                             | Desktop-tested      |
+| Release hardening       | Single instance, corrupt-settings recovery, built-in emergency fallback, accessible shell; uninstall retains user data         | Desktop-tested      |
+| Release readiness       | Final installer installed and exercised; payload matches the tested release executable; user data retained                     | Personal beta       |
 
 Terminology used in this repository:
 
@@ -32,7 +33,7 @@ Terminology used in this repository:
 - **Desktop-tested** — exercised against the real desktop application with real OS input, on Windows 11.
 - **Unverified** — implemented but not exercised on hardware.
 
-Phase 3B.1 added schema-2 workflows: typed variables, Condition nodes and bounded Loop nodes. Phase 3B.2 adds four local templates, bounded Undo/Redo, a Workflow Issues panel, Fit view/Center selected, and a dry-run mode that uses the same Rust graph engine without sending input. Phase 3C hardens the installed release: one instance per session, recovery of a corrupt settings file, an emergency-stop fallback when the configured shortcut is refused, an accessible app shell, and an installer lifecycle that leaves every saved file untouched. Real-Windows acceptance is recorded in [.uda-test/README.md](.uda-test/README.md), including exact target-side input counts, simulation cancellation, deterministic timeout tests, 50/100-node measurements, restart persistence, installer retention and the resource runs.
+Phase 3B.1 added schema-2 workflows: typed variables, Condition nodes and bounded Loop nodes. Phase 3B.2 adds four local templates, bounded Undo/Redo, a Workflow Issues panel, Fit view/Center selected, and a dry-run mode that uses the same Rust graph engine without sending input. Phase 3C hardens the installed release: one instance per session, recovery of a corrupt settings file, an emergency-stop fallback when the configured shortcut is refused, an accessible app shell, and an installer lifecycle that leaves every saved file untouched. The final package was built from commit `aa80503`, installed, exercised against controlled Windows targets, uninstalled and reinstalled; all 52 saved-data hashes were unchanged after the restored test selection. Real-Windows acceptance is recorded in [.uda-test/README.md](.uda-test/README.md), including exact target-side input counts, simulation cancellation, deterministic timeout tests, 50/100-node measurements, restart persistence, installer retention, the final installer gate and the resource runs.
 
 See [ROADMAP.md](ROADMAP.md) for what comes next, [ARCHITECTURE.md](ARCHITECTURE.md) for the code layout, [PLATFORM_SUPPORT.md](PLATFORM_SUPPORT.md) for per-OS behaviour, and [SECURITY.md](SECURITY.md) for what the app does and does not touch.
 
@@ -221,27 +222,37 @@ Fixed coordinates and the current cursor position are **physical screen pixels**
 
 Measured on the installed release build, not the development build:
 
-| Check                                       | Result                                                                                     |
-| ------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| Cold launch to a window                     | 371 ms                                                                                     |
-| Launch to a usable webview                  | ~1.5 s (devtools endpoint answered at 1.55 s)                                              |
-| Idle memory                                 | 5.5 MB app + ~150 MB over six WebView2 processes (357 MB working set)                      |
-| Idle CPU                                    | 0.312% of one core (5 s sample after Phase 3A.2, including the 2 s hotkey-status poll)     |
-| Release executable / installer              | 9.7 MB / 2.1 MB                                                                            |
-| All three automation tools, hotkeys, macros | Ran against controlled test windows; see [.uda-test/README.md](.uda-test/README.md)        |
-| Hotkey-release barrier                      | No target input while shortcut modifiers were held; 1.2 s timeout refused with no key sent |
-| Target lock                                 | Foreground-only checks, covered-point refusal, focus-loss release; see acceptance record   |
-| Close during playback with keys held        | Keys released in reverse order, process gone in 120 ms, nothing stuck                      |
-| Close during recording                      | Process gone in 123 ms, hooks removed, nothing written                                     |
-| Auto Clicker soak                           | 120 Start/Stop cycles, no clicks after the last stop, thread count stable                  |
-| Second launch while running                 | Exits in 105 ms with code 0; one process and one input lease remain                        |
-| Install → run → uninstall → reinstall       | All 52 settings, macro and workflow files byte-identical at every step                     |
-| Emergency stop during a held key            | E released 69 ms after the chord (24 ms when using the built-in fallback)                  |
-| Focus loss during a held key                | E released 4 ms after the foreign window activated; run failed, lease reusable             |
-| Close the app during a held key             | E released 39 ms after the close request; process exited, nothing left down                |
-| 50 workflow opens / bounded action soak     | Main process stable; WebView2 memory partly retained (not a zero-growth result)            |
+| Check                                       | Result                                                                                                               |
+| ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| Cold launch to a window                     | 371 ms                                                                                                               |
+| Launch to a usable webview                  | ~1.5 s (devtools endpoint answered at 1.55 s)                                                                        |
+| Idle memory                                 | 5.5 MB app + ~150 MB over six WebView2 processes (357 MB working set)                                                |
+| Idle CPU                                    | 0.312% of one core (5 s sample after Phase 3A.2, including the 2 s hotkey-status poll)                               |
+| Release executable / installer              | 10.1 MiB / 2.3 MiB (10,550,784 / 2,435,968 bytes)                                                                    |
+| Final installer                             | `Universal Desktop Automation_0.1.0_x64-setup.exe`; SHA-256 `ca65e727…ac0f6f`; unsigned                              |
+| Installed payload                           | SHA-256 `6c9de977…ba006`; same size as the release executable; only the 3-byte bundle marker differs                 |
+| All three automation tools, hotkeys, macros | Ran against controlled test windows; see [.uda-test/README.md](.uda-test/README.md)                                  |
+| Hotkey-release barrier                      | No target input while shortcut modifiers were held; 1.2 s timeout refused with no key sent                           |
+| Target lock                                 | Foreground-only checks, covered-point refusal, focus-loss release; see acceptance record                             |
+| Close during playback with keys held        | Keys released in reverse order, process gone in 120 ms, nothing stuck                                                |
+| Close during recording                      | Process gone in 123 ms, hooks removed, nothing written                                                               |
+| Auto Clicker soak                           | 120 Start/Stop cycles, no clicks after the last stop, thread count stable                                            |
+| Second launch while running                 | Exits in 105 ms with code 0; one process and one input lease remain                                                  |
+| Install → run → uninstall → reinstall       | 52-file hash set matched after install, restored run, uninstall and reinstall (one external loss restored; see gate) |
+| Emergency stop during a held key            | E released 69 ms after the chord (24 ms when using the built-in fallback)                                            |
+| Focus loss during a held key                | E released 4 ms after the foreign window activated; run failed, lease reusable                                       |
+| Close the app during a held key             | E released 39 ms after the close request; process exited, nothing left down                                          |
+| 50 workflow opens / bounded action soak     | Main process stable; WebView2 memory partly retained (not a zero-growth result)                                      |
 
 Limits of that evidence: one machine, one display scale, no code signing, and macOS/Linux were not built or run. Timing figures are measurements from single runs, not benchmarks.
+
+### Final installer verification (Phase 3C gate)
+
+The final NSIS package built from commit `aa80503` is **ready for personal beta** on this Windows machine. Its SHA-256 is `ca65e727032eac2badafa7eaa734ca2a27488a2200244ff0dce08fdaf8ac0f6f` (2,435,968 bytes, version 0.1.0, unsigned). The installed executable is 10,550,784 bytes, SHA-256 `6c9de97786e64950fffdb15de96c26c119d45c60a5b285faae3d037fb86ba006`; it differs from the tested release executable at exactly three bytes — the embedded `UNK` → `NSS` Tauri bundle marker — with every other byte identical.
+
+It was installed silently, launched plainly without development tooling, and exercised against the controlled Windows target: Auto Clicker, Key Presser, macro playback, workflow runner, global Start/Stop, emergency stop, single instance, normal shutdown and held-key release all passed. Uninstall removed the program, Start Menu shortcut and uninstall entry while leaving the 52-file data folder untouched; reinstall restored the app and the same 52 hashes. One unexplained loss of 40 fixture workflow files occurred during the first installed session; they were restored from the pre-test backup and the final 52-file hash set matched. Full measurements, including that anomaly, are in [.uda-test/README.md](.uda-test/README.md#phase-3c-final-installer-gate-windows).
+
+This is a personal-beta classification, not a general-availability claim. Still untested: a clean machine without WebView2 or an existing data folder, a second physical monitor and mixed-DPI setups, and a real screen reader. The package is unsigned and has no auto-update.
 
 ## Limitations
 
