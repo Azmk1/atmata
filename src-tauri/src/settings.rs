@@ -87,13 +87,21 @@ pub fn migrate(mut settings: AppSettings) -> AppSettings {
 }
 
 /// Loads settings from `path`. Missing or unreadable files yield defaults; a corrupt
-/// file is also replaced by defaults rather than blocking startup.
+/// file is also replaced by defaults rather than blocking startup. Before defaults are
+/// used, the unreadable file is copied to `settings.json.corrupt` so a later save cannot
+/// silently destroy the user's previous hotkeys and selections.
 pub fn load(path: &Path) -> AppSettings {
-    fs::read_to_string(path)
-        .ok()
-        .and_then(|text| serde_json::from_str::<AppSettings>(&text).ok())
-        .map(migrate)
-        .unwrap_or_default()
+    let Ok(text) = fs::read_to_string(path) else {
+        return AppSettings::default();
+    };
+    match serde_json::from_str::<AppSettings>(&text) {
+        Ok(settings) => migrate(settings),
+        Err(_) => {
+            let backup = path.with_extension("json.corrupt");
+            let _ = fs::copy(path, backup);
+            AppSettings::default()
+        }
+    }
 }
 
 /// Writes settings atomically: a temp file is written then renamed over the target.
@@ -126,10 +134,19 @@ mod tests {
     }
 
     #[test]
-    fn corrupt_file_returns_defaults() {
+    fn corrupt_file_returns_defaults_and_keeps_a_recovery_copy() {
         let path = temp_path("corrupt.json");
+        let backup = path.with_extension("json.corrupt");
+        let _ = fs::remove_file(&backup);
         fs::write(&path, "{ not json").unwrap();
         assert_eq!(load(&path), AppSettings::default());
+        assert_eq!(
+            fs::read_to_string(&backup).unwrap(),
+            "{ not json",
+            "the unreadable settings must be preserved for recovery"
+        );
+        // The original stays in place too; only a later explicit save replaces it.
+        assert_eq!(fs::read_to_string(&path).unwrap(), "{ not json");
     }
 
     #[test]

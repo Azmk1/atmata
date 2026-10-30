@@ -3,3 +3,6 @@
 .uda-test/*.json
 .uda-test/*.out
 .uda-test/*.err
+# Runtime acceptance evidence and the pre-install copy of the user's real app data.
+.uda-test/evidence/
+.uda-test/3c-backup/

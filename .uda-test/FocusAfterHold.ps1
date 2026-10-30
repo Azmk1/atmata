@@ -35,6 +35,7 @@ while ([DateTime]::UtcNow -lt $deadline) {
 if (-not $trigger) { Write-Output "FOCUS AFTER HOLD FAILED: no $Key hold observed"; exit 4 }
 Write-Output "TRIGGER SEEN: $trigger"
 
+$raiseAt = [DateTime]::UtcNow
 & powershell -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot\RaiseTarget.ps1" -ReadyFile $ForeignReady
 if ($LASTEXITCODE -ne 0) { Write-Output "FOCUS AFTER HOLD FAILED: raise exited $LASTEXITCODE"; exit 5 }
-Write-Output "FOREIGN FOCUSED"
+Write-Output ("FOREIGN FOCUSED at {0:HH:mm:ss.fff}" -f $raiseAt)

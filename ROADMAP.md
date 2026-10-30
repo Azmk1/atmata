@@ -111,11 +111,21 @@ Known limits after 3A.2: target lock is Windows-only and session-only, it requir
 - Editor support: Variables panel, inspectors for the new nodes, named handles and port labels, live run values and trace; schema 1 workflows still load and are upgraded to schema 2 on save
 - Deterministic Rust and frontend tests plus real-desktop acceptance: branch selection, counted/while/nested loops, joins, invalid-graph rejection, restart persistence, schema 1 compatibility and a 50-run resource soak are recorded in [.uda-test/README.md](.uda-test/README.md)
 
+## Phase 3C (done, Windows-accepted)
+
+- One instance per Windows session: a second launch exits in 105 ms and asks the existing window to come forward, so two copies cannot hold independent input leases or compete for global shortcuts
+- Installer lifecycle against 52 real data files: install, run the installed build, uninstall and reinstall left every SHA-256 hash unchanged; uninstall removes the program and shortcut but keeps user data by design
+- Emergency-stop fallback: a refused configured shortcut falls back to the emergency stop alone, then to the built-in `Ctrl+Alt+Shift+Pause`, with the failure chain shown in Settings
+- Corrupt settings are preserved as `settings.json.corrupt` before defaults are used, instead of being silently replaced
+- Accessible shell: a skip link and a page-name-only live region replace the whole scrolling area as a live region; the unimplemented "My Automations" placeholder was removed
+- Regression tests for negative multi-monitor coordinates, the emergency fallback, corrupt-settings recovery and the app shell; 282 Rust and 149 frontend tests pass
+- Real-Windows measurements: 69 ms emergency key release, 4 ms focus-loss release, 39 ms close release, 24 ms fallback-emergency release, and bounded 50-open and action-soak resource runs recorded in [.uda-test/README.md](.uda-test/README.md)
+
 ## Phase 3B: Richer workflows (remaining)
 
 - Simple triggers, still as data rather than scripts
 - Node duplication and multi-select editing
-- My Automations library on top of the saved workflow library
+- My Automations library on top of the saved workflow library (the placeholder navigation entry was removed in 3C)
 - A concurrency model beyond the single input lease (per-action reservations, queueing)
 
 ## Phase 4: Platform hardening

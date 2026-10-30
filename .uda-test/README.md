@@ -818,6 +818,149 @@ devices and the simulated clock.
 - Undo history is bounded at 100 snapshots and is not persisted across an app restart.
 - The target lock remains session-only and Windows-only.
 
+## Phase 3C: release hardening and installer lifecycle (accepted on Windows)
+
+This pass exercised the installed release build against the machine's real
+`%APPDATA%\dev.uda.desktop` data, then checked registration failure paths, single-instance
+startup, cancellation while input is held, and bounded resource use. It adds no automation
+capability and does not change the workflow engine.
+
+### Installer lifecycle and data retention
+
+The data folder held 52 files (9 macros, 42 workflows and `settings.json`). A SHA-256 list of
+every file was taken before the new build was installed:
+
+| Step                                                      | Program files / shortcut                                                                                                                                         | Data folder           |
+| --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- |
+| Before install                                            | previous build present                                                                                                                                           | 52 files, hash list A |
+| Install the rebuilt NSIS package (per user, no elevation) | executable and Start Menu shortcut installed                                                                                                                     | 52 files, hash list A |
+| Launch the installed executable and run the no-input set  | app identity, schema-4 settings, simulation `counter = 3`, target log 9 → 9 lines, lease free; 23 threads / 339 handles / 5.56 MB private / 28.86 MB working set | 52 files, hash list A |
+| Uninstall                                                 | program directory, Start Menu shortcut and uninstall entry removed                                                                                               | 52 files, hash list A |
+| Reinstall                                                 | app launches again                                                                                                                                               | 52 files, hash list A |
+
+All 52 hashes were identical at every step in the table. Uninstall is deliberately not a data
+wipe; deleting `%APPDATA%\dev.uda.desktop` by hand is the only way to remove saved settings,
+macros and workflows. A later shutdown in the same session changed one disposable acceptance
+workflow file (its `modifiedAt`/content) and nothing else; the pre-test copy was restored from
+`.uda-test/3c-backup` when the run finished.
+
+### Single instance
+
+With one release instance already running, a second launch of the same executable exited with
+code 0 in **105 ms**; the process count stayed at 1 and the original PID remained. The second copy
+asks the existing window to restore and come forward, then exits before creating a webview or
+touching input. Two instances would otherwise own independent input leases and compete for the same
+global shortcuts. The mutex is Windows-only; other platforms are unverified.
+
+### Hotkey registration failure and emergency fallback
+
+Saving `Ctrl+Alt+Delete` as the emergency stop was refused by Windows: `Emergency stop could not be
+registered (...). Another program may be using this shortcut.` With that value still in settings,
+the next start could not register the configured emergency stop either, so the app registered the
+built-in `Ctrl+Alt+Shift+Pause` instead and reported:
+
+> the configured emergency stop could not be registered either (...); the default
+> Ctrl+Alt+Shift+Pause is registered instead.
+
+The fallback was then pressed physically while a workflow held `E`: E DOWN at `21:58:36.194`, the
+chord was accepted at `.334`, and E UP followed at `.359` — **24 ms** after the chord, after a
+165 ms hold. The workflow was `stopped` at step 2, the OS key state was clear, and the input lease
+accepted a fresh start afterwards.
+
+### Cancellation and release while input is held
+
+| Case                             | Target-side result                                                                                | Release and state                                                                       |
+| -------------------------------- | ------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| Emergency stop during a held key | E DOWN `21:30:27.049`; emergency chord at `.144`                                                  | E UP `.213` (69 ms after the chord); run stopped                                        |
+| Focus loss during a held key     | foreign target activated `21:32:49.996` while E was down                                          | E UP `.000` (4 ms after activation); run failed, lease reusable                         |
+| Window close during a held key   | E DOWN `21:48:32.796`; close request `.932`                                                       | E UP `.971` (39 ms); process exited, nothing left down                                  |
+| Target window gone during a wait | workflow `failed`; lock stayed enabled; target unavailable                                        | input lease accepted afterwards                                                         |
+| Stop during a nested Run Macro   | stop issued with the macro playing; run stopped at 912 ms, 0 completed, 2 trace rows              | state `stopped`, lease reusable                                                         |
+| Rapid repeated Start shortcut    | three activations while Ctrl+Shift were held for 600 ms; status was `running` at step 2 mid-burst | final state `stopped`, modifiers released 250 ms after the last trigger, lease accepted |
+
+No case injected input into the foreign window or continued after the stop/failure. The
+focus-loss release is the 4 ms observation from this run; the later `keys.log` was overwritten by
+subsequent runs, so the retained `3c-focus*.out` files show the trigger and the foreign activation
+rather than the key-up line.
+
+### Corrupt settings
+
+A deliberately unreadable `settings.json` was loaded at startup: the app launched on defaults and
+kept the bad file. The recovery copy is written to `settings.json.corrupt` before defaults are used
+(covered by a Rust unit test, because the real run restored the valid snapshot afterwards). A later
+save writes the normal file; it never overwrites the `.corrupt` copy with good data, but only one
+recovery generation is kept.
+
+### Bounded resource runs
+
+Fifty workflow opens through the UI/library, then a bounded soak of 50 simulations, 50 workflow
+loads, 100 Key Presser cycles and 20 disposable macro playbacks. WebView2 processes are reported
+separately because they share browser infrastructure; do not add them to the main process.
+
+| Measure        | 50 opens: before | after burst | after idle | Soak: before | after burst | after idle |
+| -------------- | ---------------- | ----------- | ---------- | ------------ | ----------- | ---------- |
+| Threads        | 19               | 19          | 19         | 17           | 18          | 18         |
+| Handles        | 336              | 336         | 336        | 330          | 333         | 333        |
+| Private memory | 6.31 MB          | 6.31 MB     | 6.31 MB    | 5.87 MB      | 5.95 MB     | 5.95 MB    |
+| Working set    | 30.46 MB         | 30.46 MB    | 30.46 MB   | 30.12 MB     | 30.22 MB    | 30.22 MB   |
+
+| WebView2 group | 50 opens: before | after burst | after idle | Soak: before | after burst | after idle |
+| -------------- | ---------------- | ----------- | ---------- | ------------ | ----------- | ---------- |
+| Processes      | 6                | 6           | 6          | 6            | 6           | 6          |
+| Private memory | 280.05 MB        | 350.76 MB   | 298.05 MB  | 167.98 MB    | 195.61 MB   | 192.20 MB  |
+| Working set    | 501.75 MB        | 574.77 MB   | 522.33 MB  | 383.61 MB    | 410.07 MB   | 407.01 MB  |
+
+Both runs left the app responsive and the lease free. The main process was stable in both. WebView2
+memory rose while rendering and only partly returned after idle, so this is **not** a zero-growth
+result; the soak added one main-process thread and three handles that remained after idle.
+
+### Defects found and fixed
+
+1. A second app instance could run with its own input lease and compete for global shortcuts. A
+   named Windows mutex now makes a second launch exit and ask the existing window to come forward.
+2. If the OS refused the configured emergency stop while restoring a previous hotkey set, the app
+   could be left with no global stop. Registration now falls back to the emergency stop alone, then
+   to the built-in default, and reports the exact chain of failures.
+3. A corrupt settings file was silently replaced by defaults and the previous file could be
+   overwritten by the next save. The bad file is now copied to `settings.json.corrupt` first.
+4. The whole scrolling main area was an `aria-live` region, so a screen reader could re-announce
+   every control after each update. Only the visually hidden page name is announced now, and a
+   skip-to-content link was added.
+5. The "My Automations" navigation entry opened a "coming soon" placeholder. It was removed; the
+   workflow library remains the real saved-workflow UI.
+
+### Automated suite
+
+After these fixes, `cargo test` reported **282 passed** (plus 5 real-input smoke tests ignored by
+default), and `npm test` reported **149 passed** in 13 files. `cargo fmt --check`, `cargo clippy
+--all-targets -- -D warnings`, `npm run typecheck`, `npm run lint`, `npm run format:check`, `npm run
+build` and `npx tauri build --no-bundle` all exited 0. The new regressions cover negative
+multi-monitor coordinates (kept, not clamped), the built-in emergency fallback, corrupt-settings
+recovery, and the accessible app shell.
+
+### Evidence and reusable drivers
+
+- `acceptance.mjs` and `lib/scenario.mjs`: no-input release runner (identity, settings, clean state,
+  simulation, lease probe, resource snapshot) with a machine-readable report
+- `StartApp.ps1`, `SoakSnapshot.ps1`, `EmergencyBurst.ps1`, `TargetRect.ps1`, `WindowInfo.ps1`,
+  `ZOrder.ps1`, `RaiseForeign.ps1`, `FocusAndMeasure.ps1`, `CleanupTestTarget.ps1`,
+  `DebugPortProcesses.ps1`
+- `.uda-test/evidence/3c-*` holds the reports, data hashes and target-side logs; `.uda-test/3c-backup`
+  holds the pre-test copy of the real data folder and is intentionally left untracked
+
+### Limits of this acceptance
+
+- One Windows 11 machine at 125% scaling and one 1920×1080 display. Negative multi-monitor
+  coordinates are covered by deterministic Rust tests, not by a second physical monitor.
+- Windows-only single-instance mutex; macOS and Linux return the no-op path and are unverified.
+- The accessibility changes were checked by DOM/unit tests, not with a real screen reader.
+- The installer test used a machine that already had WebView2 and an existing data folder. A first
+  install on a clean machine, and the WebView2 bootstrapper path, were not repeated here.
+- Uninstall intentionally retains all user data; that is a design decision, not a cleanup failure.
+- The `.corrupt` recovery file is one generation and best-effort; if it cannot be written, startup
+  still proceeds on defaults.
+- Resource figures are single runs, not benchmarks, and WebView2 memory did not return to baseline.
+
 ## Still manual
 
 - Nothing in the Phase 2A list requires a human at the keyboard, but the following remain

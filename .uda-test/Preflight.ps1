@@ -11,7 +11,10 @@
 param(
   [string]$ReadyFile = "keytarget.ready.json",
   [int[]]$ClickX = @(320),
-  [int[]]$ClickY = @(300)
+  [int[]]$ClickY = @(300),
+  # Derive the point from the target's current rectangle instead of a fixed coordinate.
+  # Useful when a shared desktop can move the test window between commands.
+  [switch]$ClickCenter
 )
 
 . "$PSScriptRoot\Dpi.ps1"
@@ -59,6 +62,10 @@ if ($owner -ne [uint32]$ready.pid) { Fail "hwnd $hwnd belongs to process $owner,
 # 3. Geometry: every click point must lie inside the target's window rect.
 $r = New-Object Pf+RECT
 [Pf]::GetWindowRect($hwnd, [ref]$r) | Out-Null
+if ($ClickCenter) {
+  $ClickX = @([int]($r.L + ($r.R - $r.L) / 2))
+  $ClickY = @([int]($r.T + ($r.B - $r.T) / 2))
+}
 for ($i = 0; $i -lt $ClickX.Count; $i++) {
   $x = $ClickX[$i]; $y = $ClickY[$i]
   if ($x -lt $r.L -or $x -ge $r.R -or $y -lt $r.T -or $y -ge $r.B) {

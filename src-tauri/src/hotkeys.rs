@@ -98,6 +98,13 @@ impl HotkeySet {
         }
     }
 
+    /// The built-in emergency stop on its own. Used only when the user's configured
+    /// emergency shortcut is refused by the OS, so a bad hotkey cannot leave the app
+    /// with no global stop at all.
+    pub fn built_in_emergency_only() -> Self {
+        Self::from_settings(&AppSettings::default()).emergency_only()
+    }
+
     /// A set containing only the emergency stop. Used as the fallback when an optional
     /// binding is refused by the OS: protection matters more than the other shortcuts.
     pub fn emergency_only(&self) -> Self {
@@ -528,6 +535,18 @@ mod tests {
         assert!(index(HotkeyAction::StopAutoClicker) < index(HotkeyAction::ToggleAutoClicker));
         assert!(index(HotkeyAction::ToggleAutoClicker) < index(HotkeyAction::StartAutoClicker));
         assert!(index(HotkeyAction::StartAutoClicker) < index(HotkeyAction::StartWorkflow));
+    }
+
+    #[test]
+    fn built_in_emergency_fallback_is_the_default_shortcut_alone() {
+        let fallback = HotkeySet::built_in_emergency_only();
+        assert_eq!(
+            fallback.emergency_stop,
+            AppSettings::default().emergency_stop_shortcut
+        );
+        let plan = validate(&fallback).unwrap();
+        assert_eq!(plan.len(), 1);
+        assert_eq!(plan[0].0, HotkeyAction::EmergencyStop);
     }
 
     #[test]

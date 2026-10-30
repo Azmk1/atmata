@@ -97,6 +97,50 @@ struct PendingStart {
 /// for a normal human release, short enough to abort visibly instead of hanging.
 const SHORTCUT_RELEASE_TIMEOUT: Duration = Duration::from_millis(1_200);
 
+/// Claims the single-instance mutex for this Windows session. Two copies would each own
+/// an independent input lease and fight over the same global shortcuts, so a second
+/// launch brings the existing window forward and exits. Fails open if the mutex itself is
+/// unavailable: a broken Windows object must not stop the app from starting.
+#[cfg(windows)]
+fn claim_single_instance() -> bool {
+    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS};
+    use windows_sys::Win32::System::Threading::CreateMutexW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        FindWindowW, SetForegroundWindow, ShowWindow, SW_RESTORE,
+    };
+
+    let name: Vec<u16> = "dev.uda.desktop.single-instance\0".encode_utf16().collect();
+    let title: Vec<u16> = "Universal Desktop Automation\0".encode_utf16().collect();
+
+    unsafe {
+        let handle = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
+        if handle.is_null() {
+            return true;
+        }
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            CloseHandle(handle);
+            // Bring the existing copy forward instead of leaving a second process
+            // waiting on a dialog. The OS may refuse focus, which is harmless: this
+            // launch still exits without building an app or touching input.
+            let existing = FindWindowW(std::ptr::null(), title.as_ptr());
+            if !existing.is_null() {
+                ShowWindow(existing, SW_RESTORE);
+                SetForegroundWindow(existing);
+            }
+            return false;
+        }
+        // The handle is intentionally never closed: it stays open for the process
+        // lifetime, and the OS releases the mutex when the process exits.
+        let _ = handle;
+        true
+    }
+}
+
+#[cfg(not(windows))]
+fn claim_single_instance() -> bool {
+    true
+}
+
 fn default_keyboard_factory(safety: InputSafety) -> KeyboardFactory {
     Box::new(move || {
         EnigoKeyboard::new()
@@ -590,11 +634,13 @@ fn settings_save(
     if new_set != HotkeySet::from_settings(&previous) {
         if let Err(message) = apply_hotkeys(&app, &new_set) {
             // Restore the working set. If it no longer registers either (for example
-            // another program took one of its keys meanwhile), keep at least the
-            // emergency stop instead of leaving no global stop at all.
+            // another program took one of its keys meanwhile), keep at least a global
+            // emergency stop, falling back to the built-in one rather than leaving none.
             let previous_set = HotkeySet::from_settings(&previous);
-            if apply_hotkeys(&app, &previous_set).is_err() {
-                let _ = apply_hotkeys(&app, &previous_set.emergency_only());
+            let mut message = message;
+            if let Some(restore) = apply_hotkeys_preserving_emergency(&app, &previous_set) {
+                message =
+                    format!("{message} The previous shortcuts could not be restored. {restore}");
             }
             *state
                 .hotkey_error
@@ -654,6 +700,37 @@ pub fn apply_hotkeys(app: &AppHandle, set: &HotkeySet) -> Result<(), String> {
         let state = app.state::<AppState>();
         hotkey_pressed(app, &state, action, keys);
     })
+}
+
+/// Applies `set`. If the OS refuses any part of it, keeps a global emergency stop
+/// registered: first the configured shortcut alone, then the built-in default. Returns
+/// the failure to show when the full set was not registered.
+fn apply_hotkeys_preserving_emergency(app: &AppHandle, set: &HotkeySet) -> Option<String> {
+    let failure = match apply_hotkeys(app, set) {
+        Ok(()) => return None,
+        Err(message) => message,
+    };
+    let emergency = set.emergency_only();
+    let emergency_failure = match apply_hotkeys(app, &emergency) {
+        Ok(()) => return Some(format!("{failure} Only the emergency stop is registered.")),
+        Err(message) => message,
+    };
+    let fallback = HotkeySet::built_in_emergency_only();
+    if fallback.emergency_stop == emergency.emergency_stop {
+        return Some(format!(
+            "{failure} The emergency stop could not be registered either: {emergency_failure}"
+        ));
+    }
+    match apply_hotkeys(app, &fallback) {
+        Ok(()) => Some(format!(
+            "{failure} The configured emergency stop could not be registered either ({emergency_failure}); the default {} is registered instead.",
+            fallback.emergency_stop
+        )),
+        Err(fallback_failure) => Some(format!(
+            "{failure} The emergency stop could not be registered either ({emergency_failure}); the default {} could not be registered either ({fallback_failure}).",
+            fallback.emergency_stop
+        )),
+    }
 }
 
 fn set_hotkey_error(state: &AppState, message: Option<String>) {
@@ -967,6 +1044,9 @@ fn toggle_recording(state: &AppState) {
 }
 
 pub fn run() {
+    if !claim_single_instance() {
+        return;
+    }
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(|app| {
@@ -1009,17 +1089,12 @@ pub fn run() {
                 next_pending: AtomicU64::new(1),
                 shutting_down: AtomicBool::new(false),
             });
-            if let Err(message) = apply_hotkeys(app.handle(), &hotkey_set) {
-                // Optional bindings may collide with another program. Keep the emergency
-                // stop registered on its own rather than losing all protection, and make
-                // the failure visible in Settings.
-                let fallback = hotkey_set.emergency_only();
-                let final_message = match apply_hotkeys(app.handle(), &fallback) {
-                    Ok(()) => format!("{message} Only the emergency stop is registered."),
-                    Err(e) => {
-                        format!("{message} The emergency stop could not be registered either: {e}")
-                    }
-                };
+            if let Some(final_message) =
+                apply_hotkeys_preserving_emergency(app.handle(), &hotkey_set)
+            {
+                // Optional bindings may collide with another program. Keep a global
+                // emergency stop rather than losing all protection, and make the
+                // failure visible in Settings.
                 eprintln!("hotkeys unavailable: {final_message}");
                 *app.state::<AppState>()
                     .hotkey_error

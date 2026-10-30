@@ -2,7 +2,7 @@
 
 A free, open-source, lightweight desktop automation utility for Windows, macOS and Linux. Built with Tauri 2 (Rust backend) and React + TypeScript. No Electron, no account, no telemetry, no cloud, no AI features.
 
-## Status: Phase 3B.2 (Windows desktop-tested)
+## Status: Phase 3B.2 with Phase 3C release hardening (Windows desktop-tested)
 
 | Area                    | State                                                                                                                     | Verified on Windows |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------- | ------------------- |
@@ -24,7 +24,7 @@ A free, open-source, lightweight desktop automation utility for Windows, macOS a
 | Workflow execution      | Linear and graph runs of clicks, key presses, delays and saved macros; live values, current branch/loop and bounded trace | Desktop-tested      |
 | Workflow simulation     | Dry run of the real graph engine: conditions, loops, variables and trace, with no OS input and no input lease             | Desktop-tested      |
 | Workflow issues         | Authoritative pre-run checks with severity, node name, explanation, suggested fix and jump-to-node                        | Desktop-tested      |
-| My Automations          | Placeholder: "Coming in a future phase"                                                                                   | —                   |
+| Release hardening       | Single instance, corrupt-settings recovery, built-in emergency fallback, accessible shell; uninstall retains user data    | Desktop-tested      |
 
 Terminology used in this repository:
 
@@ -32,7 +32,7 @@ Terminology used in this repository:
 - **Desktop-tested** — exercised against the real desktop application with real OS input, on Windows 11.
 - **Unverified** — implemented but not exercised on hardware.
 
-Phase 3B.1 added schema-2 workflows: typed variables, Condition nodes and bounded Loop nodes. Phase 3B.2 adds four local templates, bounded Undo/Redo, a Workflow Issues panel, Fit view/Center selected, and a dry-run mode that uses the same Rust graph engine without sending input. Real-Windows acceptance is recorded in [.uda-test/README.md](.uda-test/README.md), including exact target-side input counts, simulation cancellation, deterministic timeout tests, 50/100-node measurements, restart persistence and a 50-simulation plus 20-real-run resource soak.
+Phase 3B.1 added schema-2 workflows: typed variables, Condition nodes and bounded Loop nodes. Phase 3B.2 adds four local templates, bounded Undo/Redo, a Workflow Issues panel, Fit view/Center selected, and a dry-run mode that uses the same Rust graph engine without sending input. Phase 3C hardens the installed release: one instance per session, recovery of a corrupt settings file, an emergency-stop fallback when the configured shortcut is refused, an accessible app shell, and an installer lifecycle that leaves every saved file untouched. Real-Windows acceptance is recorded in [.uda-test/README.md](.uda-test/README.md), including exact target-side input counts, simulation cancellation, deterministic timeout tests, 50/100-node measurements, restart persistence, installer retention and the resource runs.
 
 See [ROADMAP.md](ROADMAP.md) for what comes next, [ARCHITECTURE.md](ARCHITECTURE.md) for the code layout, [PLATFORM_SUPPORT.md](PLATFORM_SUPPORT.md) for per-OS behaviour, and [SECURITY.md](SECURITY.md) for what the app does and does not touch.
 
@@ -234,12 +234,19 @@ Measured on the installed release build, not the development build:
 | Close during playback with keys held        | Keys released in reverse order, process gone in 120 ms, nothing stuck                      |
 | Close during recording                      | Process gone in 123 ms, hooks removed, nothing written                                     |
 | Auto Clicker soak                           | 120 Start/Stop cycles, no clicks after the last stop, thread count stable                  |
+| Second launch while running                 | Exits in 105 ms with code 0; one process and one input lease remain                        |
+| Install → run → uninstall → reinstall       | All 52 settings, macro and workflow files byte-identical at every step                     |
+| Emergency stop during a held key            | E released 69 ms after the chord (24 ms when using the built-in fallback)                  |
+| Focus loss during a held key                | E released 4 ms after the foreign window activated; run failed, lease reusable             |
+| Close the app during a held key             | E released 39 ms after the close request; process exited, nothing left down                |
+| 50 workflow opens / bounded action soak     | Main process stable; WebView2 memory partly retained (not a zero-growth result)            |
 
 Limits of that evidence: one machine, one display scale, no code signing, and macOS/Linux were not built or run. Timing figures are measurements from single runs, not benchmarks.
 
 ## Limitations
 
 - The installer is unsigned and there is no auto-update; a new version has to be installed by hand over the old one.
+- Single-instance protection is **Windows-only**. On macOS and Linux a second copy is not blocked in this phase, so do not run two copies against the same data folder.
 - The first action after the app starts can be late: Windows pays a one-time initialisation cost for the process's first injected input. Measured once as a 248 ms hold where 50 ms was configured; every later action in the same session matched its configured hold within 1 ms.
 - Tool pages poll the backend every 150 ms while a run is active and once a second while idle, so a run started by a global hotkey appears in the UI within about a second. An idle app is therefore not fully timer-free.
 - The optional target lock is **Windows-only and session-only**. It is not persisted across an app restart, because a saved HWND can point at a different window by then.
@@ -254,6 +261,10 @@ Limits of that evidence: one machine, one display scale, no code signing, and ma
 - Input is sent to the focused window only. Background-window input is not implemented.
 - Holding a key and pressing Stop releases it promptly, but an OS input call already in flight cannot be interrupted; there is no hard real-time guarantee on Windows.
 - A forced kill (Task Manager "End task", `taskkill /F`) or a crash cannot release keys the app still holds. Use Stop, the emergency-stop hotkey, or close the window normally.
+- If the OS refuses the configured emergency shortcut, the app falls back to the emergency stop alone and then to the built-in `Ctrl+Alt+Shift+Pause`, reporting the chain of failures. If even that is refused, there is no global stop until a working shortcut is chosen.
+- A corrupt settings file is replaced by defaults for that session, and the bad file is copied to `settings.json.corrupt` first. Only one recovery copy is kept, so a second corrupt load before recovery overwrites it.
+- The accessibility improvements are semantic (page-name announcement, keyboard skip link, labelled controls); they were not tested with a real screen reader.
+- Uninstalling keeps settings, macros and workflows by design. Deleting `%APPDATA%\dev.uda.desktop` by hand is the only removal path.
 - Macro **recording** is only implemented on Windows in this phase. The editor, storage and playback are platform-neutral, but recording elsewhere is not available and is not claimed.
 - Windows input hooks can be blocked by other software. If the hook cannot be installed, recording fails with a clear message and nothing is captured.
 - A macro records one canonical key per event. Left and right variants of a modifier collapse to the same name, keys outside the supported list are not recorded, and characters produced by a different keyboard layout are replayed as the named key, not the character.

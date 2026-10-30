@@ -4,3 +4,6 @@ keytarget.ready.json
 tauri-dev.log
 *.out
 *.err
+
+# Pre-test copy of the real user data folder; may contain personal macros and settings.
+3c-backup/

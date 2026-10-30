@@ -753,6 +753,54 @@ mod tests {
         assert!(message.contains("outside the locked target"), "{message}");
     }
 
+    /// Physical coordinates are not normalised or clamped, so a window on a monitor
+    /// left of or above the primary one has a negative rect. The origin edge is inside,
+    /// the far edge is outside, exactly like a half-open rectangle.
+    #[test]
+    fn a_negative_multi_monitor_rect_uses_half_open_bounds() {
+        let rect = Rect {
+            left: -1920,
+            top: -200,
+            right: 0,
+            bottom: 880,
+        };
+        assert!(rect.contains(-1920, -200));
+        assert!(rect.contains(-1, 879));
+        assert!(!rect.contains(0, 100), "right edge must be exclusive");
+        assert!(!rect.contains(-100, 880), "bottom edge must be exclusive");
+        assert!(!rect.contains(-1921, 0));
+        assert!(!rect.contains(-100, -201));
+    }
+
+    #[test]
+    fn a_negative_point_inside_the_locked_target_is_accepted() {
+        let probe = Arc::new(FakeProbe::default());
+        {
+            let mut state = probe.state.lock().unwrap();
+            let (id, name, title, _) = state.windows.get(&10).unwrap().clone();
+            state.windows.insert(
+                10,
+                (
+                    id,
+                    name,
+                    title,
+                    Rect {
+                        left: -1920,
+                        top: -200,
+                        right: 0,
+                        bottom: 880,
+                    },
+                ),
+            );
+            state.cursor = (-100, -50);
+        }
+        let safety = locked(probe);
+        assert!(safety.preflight(SafetyAction::Point(-100, -50)).is_ok());
+        assert!(safety.preflight(SafetyAction::Cursor).is_ok());
+        let message = safety.preflight(SafetyAction::Point(0, 100)).unwrap_err();
+        assert!(message.contains("outside the locked target"), "{message}");
+    }
+
     #[test]
     fn a_foreign_window_covering_the_point_is_rejected() {
         let probe = Arc::new(FakeProbe::default());

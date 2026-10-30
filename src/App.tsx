@@ -5,7 +5,6 @@ import {
   Keyboard,
   Circle,
   Workflow,
-  ListChecks,
   ShieldCheck,
   Settings as SettingsIcon,
   AlertTriangle,
@@ -15,7 +14,6 @@ import { DashboardPage } from "./pages/DashboardPage";
 import { AutoClickerPage } from "./pages/AutoClickerPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { SafetyPage } from "./pages/SafetyPage";
-import { ComingSoonPage } from "./pages/ComingSoonPage";
 import { KeyPresserPage } from "./pages/KeyPresserPage";
 import { MacroRecorderPage } from "./pages/MacroRecorderPage";
 import { WorkflowBuilderPage } from "./pages/WorkflowBuilderPage";
@@ -28,7 +26,6 @@ export type PageId =
   | "keyPresser"
   | "macroRecorder"
   | "workflows"
-  | "automations"
   | "safety"
   | "settings";
 
@@ -38,14 +35,9 @@ const NAV: NavItem<PageId>[] = [
   { id: "keyPresser", label: "Key Presser", icon: Keyboard },
   { id: "macroRecorder", label: "Macro Recorder", icon: Circle },
   { id: "workflows", label: "Workflows", icon: Workflow },
-  { id: "automations", label: "My Automations", icon: ListChecks },
   { id: "safety", label: "Safety Center", icon: ShieldCheck },
   { id: "settings", label: "Settings", icon: SettingsIcon },
 ];
-
-const COMING_SOON: Partial<Record<PageId, string>> = {
-  automations: "My Automations",
-};
 
 export default function App() {
   const [page, setPage] = useState<PageId>("dashboard");
@@ -106,18 +98,31 @@ export default function App() {
         />
       );
     if (page === "safety") return <SafetyPage />;
-    const name = COMING_SOON[page];
-    return name ? <ComingSoonPage name={name} /> : null;
+    return null;
   };
+
+  const pageLabel = NAV.find((item) => item.id === page)?.label ?? "Dashboard";
 
   return (
     <div className="system-backdrop flex h-full text-text">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-primary focus:px-4 focus:py-2 focus:text-bg"
+      >
+        Skip to main content
+      </a>
       <Sidebar items={NAV} active={page} onSelect={setPage} />
       <main
         ref={mainRef}
+        id="main-content"
+        tabIndex={-1}
         className="flex-1 overflow-y-auto p-8"
-        aria-live="polite"
       >
+        {/* Only the page name is announced; marking the whole scroll area live made
+            screen readers read every control again on each update. */}
+        <p className="sr-only" aria-live="polite" aria-atomic="true">
+          {pageLabel}
+        </p>
         {page !== "settings" && hotkeyError && (
           <div
             role="alert"

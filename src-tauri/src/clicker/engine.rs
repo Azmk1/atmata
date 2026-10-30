@@ -298,6 +298,22 @@ mod tests {
         assert_eq!(input.moves, vec![(5, 7), (5, 7)]);
     }
 
+    /// Negative physical coordinates are how a monitor left of or above the primary
+    /// display is addressed. They must reach the device unchanged, never clamped.
+    #[test]
+    fn fixed_position_preserves_negative_multi_monitor_coordinates() {
+        let mut input = FakeInput::default();
+        let stop = Arc::new(AtomicBool::new(false));
+        let cfg = ClickerConfig {
+            position_mode: PositionMode::Fixed,
+            x: -1920,
+            y: -200,
+            ..fast_config(1)
+        };
+        run_clicks(&mut input, &cfg, &stop);
+        assert_eq!(input.moves, vec![(-1920, -200)]);
+    }
+
     #[test]
     fn current_position_never_moves_cursor() {
         // Regression: current-cursor mode must click where the cursor is, never teleport it.
