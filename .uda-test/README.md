@@ -544,6 +544,123 @@ selection and disappeared-target feedback.
   UIPI still prevents input to elevated windows from this process.
 - No attempt was made to verify anti-cheat, protected or elevated windows; those are out of scope.
 
+## Phase 3B.1: variables, branches and loops (accepted on Windows)
+
+Acceptance ran against the release executable rebuilt after the canvas fix below, on Windows 11
+(build 26100), 1920×1080 at 125%, with the controlled `UDA Key Target (test)` window and the
+session-only target lock. Every scenario used the existing DPI-aware preflight; no unrelated window
+was activated, and the target log was cleared before each input measurement.
+
+### Branching, loops and joins
+
+| Scenario                                         | Real-Windows result                                                                                                                                                     |
+| ------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `flag == other`, true branch                     | Exactly one `E` DOWN/UP pair, no `Q`; runtime `branch: "true"`; run completed in 2 steps.                                                                               |
+| `flag == other`, false branch                    | Exactly one `Q` DOWN/UP pair, no `E`; runtime `branch: "false"`; run completed in 2 steps.                                                                              |
+| Counted Loop 5×, body Mouse Click → Delay 100 ms | Exactly five left clicks at target client `(111,42)`, 99–103 ms apart, none after completion; 16 steps, `branch: "exit"`, completed.                                    |
+| Counted Loop 0×                                  | No input; one loop step with `branch: "exit"`; completed.                                                                                                               |
+| While `counter < 3`: Set 0, E, increment         | Exactly three `E` DOWN/UP pairs; live samples reported iterations `1,2,3`; final `counter = 3`; 11 steps.                                                               |
+| Nested counted loops 2×2                         | Exactly four `E` DOWN/UP pairs; 13 steps; 35 trace rows; no extra execution at either exit.                                                                             |
+| Two branches rejoin at one Delay                 | The shared Delay logged one start and one completion per run; true run pressed `E`, false run pressed `Q`; 3 steps each.                                                |
+| Run Macro inside a 3× Loop                       | The saved `WF mixed input` macro ran exactly three times; target log shows click, `Q` DOWN, `Q` UP three times in order; 945 ms total; no deadlock, all input released. |
+
+The live editor showed the joined Delay as the active node while the Condition retained its `true`
+branch marker (`screenshots/3b1-live-branch.png`).
+
+### Invalid graphs
+
+All ten graphs were rejected by `workflow_run` before execution; the target log stayed empty. Exact
+messages:
+
+| Case                        | Backend rejection                                                                                                                                                                         |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Uncontrolled cycle          | `"If true is true" is part of a cycle. Only a Loop's Body back-edge may repeat.`                                                                                                          |
+| Invalid loop back-edge      | `A Loop needs exactly one Body back-edge into its body input (has 0).`                                                                                                                    |
+| Missing branch output       | `A Condition needs one True and one False connection (True 1, False 0).`                                                                                                                  |
+| Duplicate output connection | `A Condition needs one True and one False connection (True 2, False 1).`                                                                                                                  |
+| Undefined variable          | `Node "If missing is true": the variable "missing" is not declared.`                                                                                                                      |
+| Invalid operand types       | `Node "If 1 == "one"": cannot compare a number with a string. Both sides must have the same type.`                                                                                        |
+| Unreachable executable node | `"Wait 1 ms" is not connected to the Start path.`                                                                                                                                         |
+| Missing End                 | `Add an End node: the workflow needs one.`                                                                                                                                                |
+| Invalid iteration limit     | `Node "Loop 1001×": set a loop count from 0 to 1000.`                                                                                                                                     |
+| Malformed schema            | `This is not a valid workflow file: EOF while parsing a value at line 1 column 19`; schema 99: `This workflow uses schema version 99 (this build supports 2). Update the app to open it.` |
+
+### Cancellation, safety and limits
+
+| Scenario                                   | Measured result                                                                                                                                              |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Stop during a long repeating loop          | `stopped` 19 ms after the request; step count froze at 6 and elapsed at 475 ms; still frozen 600 ms later.                                                   |
+| Emergency Stop during a held `E` in a loop | `E` DOWN `02:58:47.969`; chord main key at `.825`; `E` UP at `.833` — **8 ms**; state `stopped`; OS key state showed all keys up.                            |
+| Focus loss during a held `Q`               | Target lock failed the run; `Q` was released on the newly focused controlled target 7 ms after that window activated (`01.524` → `01.531`); no second press. |
+| Target closed during a 5 s wait            | Run failed at the Delay node with the target-lock message and injected no click.                                                                             |
+| Stop during a nested macro                 | `Q` released 8 ms after Stop; state `stopped`; no later macro event.                                                                                         |
+| Maximum-step exhaustion                    | Failed at exactly `step = 100000` after 3265 ms and 524 iterations; trace stayed at 50 rows.                                                                 |
+
+A separate focus-steal by an unrelated “System Doctor” window mid-hold also produced a clean failure:
+`Press E failed: ... target lock never changes focus for you.`, with `E` released and no further input.
+The workflow timeout (one hour) was **not** exercised end to end; reaching it would require a
+real one-hour run. The step limit and cancellation paths above are the bounded failure evidence.
+
+### Global hotkeys
+
+- `Ctrl+Shift+F9` started the branching workflow while its modifiers were physically held for 700 ms.
+  `E` DOWN arrived at `03:05:32.459`, after both modifiers were released (`.409`/`.440`), with **no**
+  modifiers on the event. The `true` branch completed.
+- `Ctrl+Shift+F10` stopped a hotkey-started long loop: state `stopped`, step 34 and elapsed 3310 ms
+  frozen thereafter.
+- Emergency Stop remained functional (held-key row above). Existing shortcut defaults were not changed.
+
+### Editor, persistence and compatibility
+
+- Variables, Condition nodes, counted and while Loops, named `true`/`false`/`body`/`exit` ports and a
+  shared join were all created through the real Workflow Builder and saved.
+- Renaming a variable by typing kept focus on the same input; the saved value was `attempts`.
+- The app closed normally in 100 ms and was relaunched from the release executable. Before/after
+  snapshots were byte-identical for IDs, node/edge arrays, variables, condition operands and loop
+  configurations. `graphsEqual=true`; the selected hotkey workflow still resolved.
+- A schema-1 workflow (`Accept persistence`, 5 nodes / 4 edges) opened and ran unchanged: one click,
+  one `E` pair, completed. It was not rewritten; the file remained `schemaVersion: 1`.
+- At 1120×740, 1280×720 and 900×600 a fresh open fitted all 6 nodes and 6 edges, with no horizontal
+  overflow; the loop inspector and condition editor remained reachable. Screenshots:
+  `screenshots/3b1-1120x740.png`, `screenshots/3b1-1280x720.png`, `screenshots/3b1-900x600-fresh.png`.
+- The UI execution trace showed exactly 50 entries after repeated loops.
+
+### Canvas defect found and fixed
+
+Switching from one saved workflow to another reused the previous React Flow viewport. Start and End
+could sit outside it before React Flow measured them, so their nodes stayed hidden and the edges
+touching them disappeared; Fit View could not recover unmeasured nodes. The canvas now remounts per
+saved document (`key={editor.meta.id}`), so every open starts with a fresh measurement and fit. A
+frontend regression test opens two workflows and asserts the canvas remounts.
+
+### Resource soak
+
+Fifty input-free graph runs (a 10-iteration Loop with Increment and Delay 0) all completed in 213 ms:
+
+| Measure        | Before   | After burst | After 2.5 s idle |
+| -------------- | -------- | ----------- | ---------------- |
+| Threads        | 17       | 17          | 17               |
+| Handles        | 329      | 329         | 329              |
+| Private memory | 5.14 MB  | 5.52 MB     | 5.52 MB          |
+| Working set    | 28.54 MB | 28.83 MB    | 28.83 MB         |
+
+Deltas after idle: 0 threads, 0 handles, +0.38 MB private, +0.29 MB working set. This is small but
+not zero growth. The recorder lease was accepted immediately afterwards, proving the workflow
+released input ownership.
+
+Evidence JSON and logs are in `.uda-test/evidence/3b1-*.json`; the reusable drivers are
+`scripts/3b1-*.js`, and the soak wrapper is `3b1-soak.ps1`.
+
+### Limits of this acceptance
+
+- One Windows 11 machine at 125% scaling. macOS, Linux, other DPI settings and elevated targets were
+  not exercised.
+- The one-hour execution timeout was not reached; its code path is covered only by inspection and the
+  bounded step-limit test above.
+- A focus change can still occur between the last foreground check and `SendInput`; the app fails and
+  releases at the next check, as observed.
+- The target lock remains session-only and Windows-only.
+
 ## Still manual
 
 - Nothing in the Phase 2A list requires a human at the keyboard, but the following remain

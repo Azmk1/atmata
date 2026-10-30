@@ -217,10 +217,21 @@ const COMMANDS = {
   // Drags from one node's output handle to another node's input handle. React Flow only
   // creates a connection from real pointer events, so this goes through CDP input rather
   // than calling the app's state directly.
-  connect: async (cdp, [from, to]) => {
+  // Node ids are preferred (`n-…`); a node type still works for single-node tests.
+  // The optional handle ids let a condition's true/false output or a loop's
+  // body/exit output be selected explicitly.
+  connect: async (cdp, [from, to, fromHandle = "next", toHandle = "next"]) => {
     const points = await cdp.evaluate(`(() => {
-      const a = document.querySelector('[data-testid="wf-node-${from}"] .react-flow__handle.source');
-      const b = document.querySelector('[data-testid="wf-node-${to}"] .react-flow__handle.target');
+      document.querySelector('[data-testid="wf-canvas"]')?.scrollIntoView({ block: "center", inline: "nearest" });
+      const node = (key) =>
+        document.querySelector('.react-flow__node[data-id="' + key + '"]') ??
+        document.querySelector('[data-testid="wf-node-' + key + '"]');
+      const a = node(${JSON.stringify(from)})?.querySelector(
+        '.react-flow__handle.source[data-handleid="' + ${JSON.stringify(fromHandle)} + '"]',
+      ) ?? node(${JSON.stringify(from)})?.querySelector('.react-flow__handle.source');
+      const b = node(${JSON.stringify(to)})?.querySelector(
+        '.react-flow__handle.target[data-handleid="' + ${JSON.stringify(toHandle)} + '"]',
+      ) ?? node(${JSON.stringify(to)})?.querySelector('.react-flow__handle.target');
       if (!a || !b) throw new Error("connection handles not found: ${from} -> ${to}");
       const ra = a.getBoundingClientRect();
       const rb = b.getBoundingClientRect();

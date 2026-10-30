@@ -35,7 +35,7 @@ impl RunState {
 }
 
 /// Snapshot of the workflow runner. `progress` is filled from the live run.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowStatus {
     pub state: RunState,
@@ -148,10 +148,8 @@ impl WorkflowController {
 
         let total = plan.len();
         let control = Control::new(Progress {
-            index: 0,
             total,
-            completed: 0,
-            node_id: None,
+            ..Progress::default()
         });
         control.set_safety(self.safety.clone());
         let workflow_id = workflow_id.into();
@@ -177,11 +175,14 @@ impl WorkflowController {
                 let _guard = guard;
                 let outcome = match factory_result {
                     Ok(mut input) => run_plan(input.as_mut(), &plan, &worker_control),
-                    Err(message) => Outcome::Failed {
-                        completed: 0,
-                        node_id: String::new(),
-                        message,
-                    },
+                    Err(message) => {
+                        worker_control.finish();
+                        Outcome::Failed {
+                            completed: 0,
+                            node_id: String::new(),
+                            message,
+                        }
+                    }
                 };
                 let progress = worker_control.progress();
                 let next = match outcome {
@@ -342,48 +343,44 @@ mod tests {
     }
 
     fn quick_plan() -> WorkflowPlan {
-        WorkflowPlan {
-            steps: vec![
-                PlannedStep {
-                    node_id: "n-1".into(),
-                    title: "Click".into(),
-                    action: PlannedAction::MouseClick {
-                        button: MouseButton::Left,
-                        x: 10,
-                        y: 20,
-                        count: 1,
-                        interval: Duration::ZERO,
-                    },
+        WorkflowPlan::linear(vec![
+            PlannedStep {
+                node_id: "n-1".into(),
+                title: "Click".into(),
+                action: PlannedAction::MouseClick {
+                    button: MouseButton::Left,
+                    x: 10,
+                    y: 20,
+                    count: 1,
+                    interval: Duration::ZERO,
                 },
-                PlannedStep {
-                    node_id: "n-2".into(),
-                    title: "Wait".into(),
-                    action: PlannedAction::Delay {
-                        duration: Duration::from_millis(10),
-                    },
+            },
+            PlannedStep {
+                node_id: "n-2".into(),
+                title: "Wait".into(),
+                action: PlannedAction::Delay {
+                    duration: Duration::from_millis(10),
                 },
-            ],
-        }
+            },
+        ])
     }
 
     fn hold_plan() -> WorkflowPlan {
         use crate::keyboard::combo::KeyCombo;
         use crate::keyboard::engine::PressPlan;
-        WorkflowPlan {
-            steps: vec![PlannedStep {
-                node_id: "n-hold".into(),
-                title: "Hold".into(),
-                action: PlannedAction::KeyPress {
-                    plan: PressPlan {
-                        combo: KeyCombo::parse("Shift+K").unwrap(),
-                        hold_ms: 5_000,
-                        interval_ms: 0,
-                        start_delay_ms: 0,
-                        repeat_count: Some(1),
-                    },
+        WorkflowPlan::linear(vec![PlannedStep {
+            node_id: "n-hold".into(),
+            title: "Hold".into(),
+            action: PlannedAction::KeyPress {
+                plan: PressPlan {
+                    combo: KeyCombo::parse("Shift+K").unwrap(),
+                    hold_ms: 5_000,
+                    interval_ms: 0,
+                    start_delay_ms: 0,
+                    repeat_count: Some(1),
                 },
-            }],
-        }
+            },
+        }])
     }
 
     #[test]

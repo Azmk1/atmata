@@ -1,17 +1,18 @@
-//! Workflow validation and plan building.
+//! Workflow validation and program building.
 //!
-//! All checks run before a single input event is sent. Phase 3A executes a single
-//! linear path, so the validator rejects branches, merges, cycles and disconnected
-//! nodes instead of guessing what the user meant.
-//!
-//! The plan holds resolved data only: parsed combos, parsed macro events and native
-//! durations. Nothing downstream parses text or reads files again.
+//! Every check runs before a single input event is sent. Schema 1 files carry no
+//! variables or branch/loop nodes; schema 2 documents add them. Both are checked as a
+//! structured graph: named ports disambiguate branches, joins are allowed, and only a
+//! Loop's body back-edge (target port `body`) may form a cycle. The result is a
+//! resolved program with no text parsing or file access left for the executor.
 
 use super::model::{
-    is_valid_node_id, NodeKind, WorkflowDocument, WorkflowNode, MAX_CLICK_COUNT,
-    MAX_CLICK_INTERVAL_MS, MAX_COORDINATE, MAX_EDGES, MAX_KEY_COUNT, MAX_KEY_HOLD_MS,
-    MAX_KEY_INTERVAL_MS, MAX_NODES, MAX_NODE_DELAY_MS, MAX_TOTAL_DELAY_MS, MAX_WORKFLOW_NAME_CHARS,
-    WORKFLOW_SCHEMA_VERSION,
+    is_valid_node_id, is_valid_variable_name, Comparison, ConditionSpec, LoopMode, NodeKind,
+    Operand, Port, VariableDef, VariableType, VariableValue, WorkflowDocument, WorkflowEdge,
+    WorkflowNode, MAX_CLICK_COUNT, MAX_CLICK_INTERVAL_MS, MAX_COORDINATE, MAX_EDGES, MAX_KEY_COUNT,
+    MAX_KEY_HOLD_MS, MAX_KEY_INTERVAL_MS, MAX_LOOP_COUNT, MAX_LOOP_DEPTH, MAX_NODES,
+    MAX_NODE_DELAY_MS, MAX_STRING_VALUE_CHARS, MAX_TOTAL_DELAY_MS, MAX_VARIABLES,
+    MAX_WORKFLOW_NAME_CHARS, MIN_WORKFLOW_SCHEMA_VERSION,
 };
 use crate::keyboard::combo::KeyCombo;
 use crate::keyboard::engine::PressPlan;
@@ -90,9 +91,23 @@ pub enum PlannedAction {
         name: String,
         plan: PlaybackPlan,
     },
+    SetVariable {
+        name: String,
+        value: VariableValue,
+    },
+    IncrementVariable {
+        name: String,
+        by: f64,
+    },
+    Condition {
+        condition: ConditionSpec,
+    },
+    Loop {
+        mode: LoopMode,
+    },
 }
 
-/// One executable node in Start → End order.
+/// One executable node, retained in the old flat shape for tests and simple plans.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlannedStep {
     pub node_id: String,
@@ -100,20 +115,79 @@ pub struct PlannedStep {
     pub action: PlannedAction,
 }
 
-/// The validated linear program.
+/// A run-time move from one node to another. `target_port` is `Body` only when a
+/// loop body returns to its Loop header; every other transition uses `Next`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Transition {
+    pub target: String,
+    pub target_port: Port,
+}
+
+/// One resolved node in the cursor program. Unused ports stay `None`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PlannedNode {
+    pub node_id: String,
+    pub title: String,
+    pub action: PlannedAction,
+    pub next: Option<Transition>,
+    pub true_branch: Option<Transition>,
+    pub false_branch: Option<Transition>,
+    pub body: Option<Transition>,
+    pub exit: Option<Transition>,
+}
+
+/// The validated cursor program. Start and End are not executable nodes; a `None`
+/// transition means the run reached End.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WorkflowPlan {
-    pub steps: Vec<PlannedStep>,
+    pub start: Option<String>,
+    pub nodes: HashMap<String, PlannedNode>,
+    pub variables: Vec<VariableDef>,
+    pub total: usize,
 }
 
 impl WorkflowPlan {
-    /// Number of nodes that do actual work (Start and End are not counted).
+    /// Builds a simple linear program for tests and for callers that already have
+    /// resolved steps. The last step has no successor, so the run completes there.
+    pub fn linear(steps: Vec<PlannedStep>) -> Self {
+        let ids: Vec<String> = steps.iter().map(|step| step.node_id.clone()).collect();
+        let start = ids.first().cloned();
+        let total = steps.len();
+        let mut nodes = HashMap::new();
+        for (index, step) in steps.into_iter().enumerate() {
+            let next = ids.get(index + 1).map(|target| Transition {
+                target: target.clone(),
+                target_port: Port::Next,
+            });
+            nodes.insert(
+                step.node_id.clone(),
+                PlannedNode {
+                    node_id: step.node_id,
+                    title: step.title,
+                    action: step.action,
+                    next,
+                    true_branch: None,
+                    false_branch: None,
+                    body: None,
+                    exit: None,
+                },
+            );
+        }
+        Self {
+            start,
+            nodes,
+            variables: Vec::new(),
+            total,
+        }
+    }
+
+    /// Number of executable nodes in the program (loop repetitions count at run time).
     pub fn len(&self) -> usize {
-        self.steps.len()
+        self.total
     }
 
     pub fn is_empty(&self) -> bool {
-        self.steps.is_empty()
+        self.total == 0
     }
 }
 
@@ -124,19 +198,24 @@ pub fn validate_draft(doc: &WorkflowDocument) -> Result<(), WorkflowProblem> {
     check_header_and_nodes(doc)
 }
 
-/// Structural checks that need no macro lookup: the draft checks plus a single
-/// connected Start → End path.
+/// Structural, variable and node-configuration checks that need no macro lookup.
 pub fn validate_structure(doc: &WorkflowDocument) -> Result<(), WorkflowProblem> {
     check_header_and_nodes(doc)?;
-    check_graph(doc)
+    check_graph(doc)?;
+    check_variable_configs(doc)?;
+    check_node_configs(doc)
 }
 
-/// Header, limits, ids, labels, positions and the canvas view. Shared by every check.
+/// Header, limits, ids, labels, variables, positions and the canvas view.
 fn check_header_and_nodes(doc: &WorkflowDocument) -> Result<(), WorkflowProblem> {
-    if doc.schema_version == 0 || doc.schema_version > WORKFLOW_SCHEMA_VERSION {
+    if doc.schema_version < MIN_WORKFLOW_SCHEMA_VERSION
+        || doc.schema_version > super::model::WORKFLOW_SCHEMA_VERSION
+    {
         return Err(WorkflowProblem::new(format!(
-            "Unsupported workflow schema version {} (this build supports {}).",
-            doc.schema_version, WORKFLOW_SCHEMA_VERSION
+            "Unsupported workflow schema version {} (this build supports {}–{}).",
+            doc.schema_version,
+            MIN_WORKFLOW_SCHEMA_VERSION,
+            super::model::WORKFLOW_SCHEMA_VERSION
         )));
     }
     let name = doc.name.trim();
@@ -153,6 +232,39 @@ fn check_header_and_nodes(doc: &WorkflowDocument) -> Result<(), WorkflowProblem>
             "Workflow name must not contain control characters.",
         ));
     }
+    if doc.variables.len() > MAX_VARIABLES {
+        return Err(WorkflowProblem::new(format!(
+            "This workflow has {} variables, more than the {MAX_VARIABLES} supported.",
+            doc.variables.len()
+        )));
+    }
+    let mut variable_names: HashSet<&str> = HashSet::new();
+    for variable in &doc.variables {
+        if !is_valid_variable_name(&variable.name) {
+            return Err(WorkflowProblem::new(format!(
+                "Variable name \"{}\" is not valid. Use letters, digits and underscores, starting with a letter or underscore.",
+                variable.name
+            )));
+        }
+        if !variable_names.insert(variable.name.as_str()) {
+            return Err(WorkflowProblem::new(format!(
+                "Two variables share the name \"{}\".",
+                variable.name
+            )));
+        }
+        check_value(&variable.initial).map_err(|detail| {
+            WorkflowProblem::new(format!("Variable \"{}\": {detail}", variable.name))
+        })?;
+        if variable.initial.kind() != variable.kind {
+            return Err(WorkflowProblem::new(format!(
+                "Variable \"{}\" is declared {} but starts with a {} value.",
+                variable.name,
+                variable.kind.label(),
+                variable.initial.kind().label()
+            )));
+        }
+    }
+
     if doc.nodes.len() > MAX_NODES {
         return Err(WorkflowProblem::new(format!(
             "This workflow has {} nodes, more than the {MAX_NODES} supported.",
@@ -199,6 +311,17 @@ fn check_header_and_nodes(doc: &WorkflowDocument) -> Result<(), WorkflowProblem>
                 ));
             }
         }
+        if doc.is_legacy() && is_phase_3b_kind(&node.kind) {
+            return Err(WorkflowProblem::at(
+                node,
+                "Variables, conditions and loops need schema version 2. Save the workflow to upgrade it.",
+            ));
+        }
+    }
+    if doc.is_legacy() && !doc.variables.is_empty() {
+        return Err(WorkflowProblem::new(
+            "Variables need schema version 2. Save the workflow to upgrade it.",
+        ));
     }
     if let Some(viewport) = doc.viewport {
         if !viewport.x.is_finite() || !viewport.y.is_finite() || !viewport.zoom.is_finite() {
@@ -210,15 +333,25 @@ fn check_header_and_nodes(doc: &WorkflowDocument) -> Result<(), WorkflowProblem>
     Ok(())
 }
 
-/// Exactly one Start and one End, one linear path, no branches, loops or orphans.
+fn is_phase_3b_kind(kind: &NodeKind) -> bool {
+    matches!(
+        kind,
+        NodeKind::SetVariable { .. }
+            | NodeKind::IncrementVariable { .. }
+            | NodeKind::Condition { .. }
+            | NodeKind::Loop { .. }
+    )
+}
+
+/// Checks that the graph has one Start and one End, uses valid ports, has no
+/// uncontrolled cycle and is fully reachable. Joins are allowed; every node has at
+/// most one outgoing connection per named port.
 fn check_graph(doc: &WorkflowDocument) -> Result<(), WorkflowProblem> {
     let mut by_id: HashMap<&str, &WorkflowNode> = HashMap::new();
     for node in &doc.nodes {
         by_id.insert(node.id.as_str(), node);
     }
 
-    // Exactly one Start and one End, checked before the path walk so the message names
-    // the real problem instead of "the path does not reach End".
     let starts: Vec<&WorkflowNode> = doc
         .nodes
         .iter()
@@ -256,146 +389,431 @@ fn check_graph(doc: &WorkflowDocument) -> Result<(), WorkflowProblem> {
         }
     }
 
-    // Connections must reference real nodes, and each pair may exist only once.
-    let mut seen_pairs: HashSet<(&str, &str)> = HashSet::new();
+    let mut outgoing: HashMap<&str, Vec<&WorkflowEdge>> = HashMap::new();
+    let mut incoming: HashMap<&str, Vec<&WorkflowEdge>> = HashMap::new();
+    let mut out_ports: HashMap<(&str, Port), usize> = HashMap::new();
+    let mut in_ports: HashMap<(&str, Port), usize> = HashMap::new();
+    let mut pair_seen: HashSet<(&str, &str)> = HashSet::new();
+    let mut edge_ids: HashSet<&str> = HashSet::new();
+
     for edge in &doc.edges {
         if edge.id.is_empty() || edge.id.chars().count() > 64 {
             return Err(WorkflowProblem::new("A connection has an invalid id."));
         }
-        if !by_id.contains_key(edge.source.as_str()) {
+        if !edge_ids.insert(edge.id.as_str()) {
+            return Err(WorkflowProblem::new(
+                "Two connections share the same id. Recreate one of them.",
+            ));
+        }
+        let Some(source) = by_id.get(edge.source.as_str()).copied() else {
             return Err(WorkflowProblem::new(format!(
                 "A connection starts at \"{}\", which is not in this workflow.",
                 edge.source
             )));
-        }
-        if !by_id.contains_key(edge.target.as_str()) {
+        };
+        let Some(target) = by_id.get(edge.target.as_str()).copied() else {
             return Err(WorkflowProblem::new(format!(
                 "A connection ends at \"{}\", which is not in this workflow.",
                 edge.target
             )));
-        }
-        if edge.source == edge.target {
-            let node = by_id[edge.source.as_str()];
-            return Err(WorkflowProblem::at(
-                node,
-                format!("\"{}\" is connected to itself.", node.title()),
-            ));
-        }
-        if !seen_pairs.insert((edge.source.as_str(), edge.target.as_str())) {
-            return Err(WorkflowProblem::new(
-                "Two connections join the same pair of nodes.",
-            ));
-        }
-    }
-
-    // Linear only: at most one connection in and out of every node.
-    let mut incoming: HashMap<&str, usize> = HashMap::new();
-    let mut outgoing: HashMap<&str, usize> = HashMap::new();
-    for edge in &doc.edges {
-        *outgoing.entry(edge.source.as_str()).or_default() += 1;
-        *incoming.entry(edge.target.as_str()).or_default() += 1;
-    }
-    for node in &doc.nodes {
-        let out = outgoing.get(node.id.as_str()).copied().unwrap_or(0);
-        let inc = incoming.get(node.id.as_str()).copied().unwrap_or(0);
-        let is_start = matches!(node.kind, NodeKind::Start);
-        let is_end = matches!(node.kind, NodeKind::End);
-        if is_start {
-            if inc > 0 {
-                return Err(WorkflowProblem::at(
-                    node,
-                    "The Start node cannot have an incoming connection.",
-                ));
-            }
-            if out != 1 {
-                return Err(WorkflowProblem::at(
-                    node,
-                    format!("The Start node needs exactly one outgoing connection (has {out})."),
-                ));
-            }
-        } else if is_end {
-            if out > 0 {
-                return Err(WorkflowProblem::at(
-                    node,
-                    "The End node cannot have an outgoing connection.",
-                ));
-            }
-            if inc != 1 {
-                return Err(WorkflowProblem::at(
-                    node,
-                    format!("The End node needs exactly one incoming connection (has {inc})."),
-                ));
-            }
-        } else {
-            if inc > 1 || out > 1 {
-                return Err(WorkflowProblem::at(
-                    node,
-                    format!(
-                        "\"{}\" has {inc} incoming and {out} outgoing connections. Only a single linear path is supported.",
-                        node.title()
-                    ),
-                ));
-            }
-            if inc == 0 || out == 0 {
-                return Err(WorkflowProblem::at(
-                    node,
-                    format!(
-                        "\"{}\" is not connected to the Start → End path.",
-                        node.title()
-                    ),
-                ));
-            }
-        }
-    }
-
-    // Walk the single path from Start. Revisiting a node can only be a cycle.
-    let mut next: HashMap<&str, &str> = HashMap::new();
-    for edge in &doc.edges {
-        next.insert(edge.source.as_str(), edge.target.as_str());
-    }
-    let mut visited: Vec<&str> = Vec::new();
-    let mut seen: HashSet<&str> = HashSet::new();
-    let mut cursor = starts[0].id.as_str();
-    loop {
-        if !seen.insert(cursor) {
-            let node = by_id[cursor];
-            return Err(WorkflowProblem::at(
-                node,
-                format!(
-                    "\"{}\" is part of a loop. Loops are not supported.",
-                    node.title()
-                ),
-            ));
-        }
-        visited.push(cursor);
-        let Some(target) = next.get(cursor) else {
-            let node = by_id[cursor];
-            return Err(WorkflowProblem::at(
-                node,
-                format!(
-                    "\"{}\" has no outgoing connection, so the path never reaches End.",
-                    node.title()
-                ),
-            ));
         };
-        cursor = target;
-        if matches!(by_id[cursor].kind, NodeKind::End) {
-            if !seen.insert(cursor) {
-                unreachable!("a single End node cannot be reached twice");
-            }
-            visited.push(cursor);
-            break;
+        if edge.source == edge.target {
+            return Err(WorkflowProblem::at(
+                source,
+                format!("\"{}\" is connected to itself.", source.title()),
+            ));
         }
+        if !pair_seen.insert((edge.source.as_str(), edge.target.as_str())) {
+            return Err(WorkflowProblem::new(format!(
+                "Two connections join \"{}\" to \"{}\". Use a different port or remove one.",
+                source.title(),
+                target.title()
+            )));
+        }
+
+        let source_port = edge.source_port();
+        let target_port = edge.target_port();
+        match &source.kind {
+            NodeKind::Start
+            | NodeKind::MouseClick { .. }
+            | NodeKind::KeyPress { .. }
+            | NodeKind::Delay { .. }
+            | NodeKind::RunMacro { .. }
+            | NodeKind::SetVariable { .. }
+            | NodeKind::IncrementVariable { .. } => {
+                if source_port != Port::Next {
+                    return Err(WorkflowProblem::at(
+                        source,
+                        format!(
+                            "\"{}\" only has a Next output, not a {} output.",
+                            source.title(),
+                            source_port.as_str()
+                        ),
+                    ));
+                }
+            }
+            NodeKind::Condition { .. } => {
+                if !matches!(source_port, Port::True | Port::False) {
+                    return Err(WorkflowProblem::at(
+                        source,
+                        "A Condition must use its True or False output, not Next.",
+                    ));
+                }
+            }
+            NodeKind::Loop { .. } => {
+                if !matches!(source_port, Port::Body | Port::Exit) {
+                    return Err(WorkflowProblem::at(
+                        source,
+                        "A Loop must use its Body or Exit output.",
+                    ));
+                }
+            }
+            NodeKind::End => {
+                return Err(WorkflowProblem::at(
+                    source,
+                    "The End node cannot have an outgoing connection.",
+                ))
+            }
+        }
+
+        if matches!(target.kind, NodeKind::Loop { .. }) {
+            if !matches!(target_port, Port::Next | Port::Body) {
+                return Err(WorkflowProblem::at(
+                    target,
+                    "A Loop accepts a Next entry or a Body back-edge, not this port.",
+                ));
+            }
+        } else if target_port != Port::Next {
+            return Err(WorkflowProblem::at(
+                target,
+                format!(
+                    "\"{}\" has no {} input.",
+                    target.title(),
+                    target_port.as_str()
+                ),
+            ));
+        }
+        if matches!(target.kind, NodeKind::Start) {
+            return Err(WorkflowProblem::at(
+                target,
+                "The Start node cannot have an incoming connection.",
+            ));
+        }
+
+        outgoing.entry(edge.source.as_str()).or_default().push(edge);
+        incoming.entry(edge.target.as_str()).or_default().push(edge);
+        *out_ports
+            .entry((edge.source.as_str(), source_port))
+            .or_default() += 1;
+        *in_ports
+            .entry((edge.target.as_str(), target_port))
+            .or_default() += 1;
     }
 
     for node in &doc.nodes {
-        if !visited.contains(&node.id.as_str()) {
+        let next_out = out_ports
+            .get(&(node.id.as_str(), Port::Next))
+            .copied()
+            .unwrap_or(0);
+        let true_out = out_ports
+            .get(&(node.id.as_str(), Port::True))
+            .copied()
+            .unwrap_or(0);
+        let false_out = out_ports
+            .get(&(node.id.as_str(), Port::False))
+            .copied()
+            .unwrap_or(0);
+        let body_out = out_ports
+            .get(&(node.id.as_str(), Port::Body))
+            .copied()
+            .unwrap_or(0);
+        let exit_out = out_ports
+            .get(&(node.id.as_str(), Port::Exit))
+            .copied()
+            .unwrap_or(0);
+        let incoming_all = incoming.get(node.id.as_str()).map(Vec::len).unwrap_or(0);
+        let body_in = in_ports
+            .get(&(node.id.as_str(), Port::Body))
+            .copied()
+            .unwrap_or(0);
+        let next_in = in_ports
+            .get(&(node.id.as_str(), Port::Next))
+            .copied()
+            .unwrap_or(0);
+
+        match &node.kind {
+            NodeKind::Start => {
+                if incoming_all > 0 {
+                    return Err(WorkflowProblem::at(
+                        node,
+                        "The Start node cannot have an incoming connection.",
+                    ));
+                }
+                if next_out != 1 {
+                    return Err(WorkflowProblem::at(
+                        node,
+                        format!(
+                            "The Start node needs exactly one Next connection (has {next_out})."
+                        ),
+                    ));
+                }
+            }
+            NodeKind::End => {
+                if incoming_all == 0 {
+                    return Err(WorkflowProblem::at(
+                        node,
+                        "The End node needs at least one incoming connection.",
+                    ));
+                }
+                if next_out + true_out + false_out + body_out + exit_out > 0 {
+                    return Err(WorkflowProblem::at(
+                        node,
+                        "The End node cannot have an outgoing connection.",
+                    ));
+                }
+            }
+            NodeKind::Condition { .. } => {
+                if next_in == 0 {
+                    return Err(WorkflowProblem::at(
+                        node,
+                        "\"Condition\" is not connected to the Start path.",
+                    ));
+                }
+                if true_out != 1 || false_out != 1 {
+                    return Err(WorkflowProblem::at(
+                        node,
+                        format!(
+                            "A Condition needs one True and one False connection (True {true_out}, False {false_out})."
+                        ),
+                    ));
+                }
+                if next_out != 0 {
+                    return Err(WorkflowProblem::at(
+                        node,
+                        "A Condition cannot also use a Next connection.",
+                    ));
+                }
+            }
+            NodeKind::Loop { .. } => {
+                if next_in == 0 {
+                    return Err(WorkflowProblem::at(
+                        node,
+                        "A Loop needs a Next entry from the code before it.",
+                    ));
+                }
+                if body_out != 1 || exit_out != 1 {
+                    return Err(WorkflowProblem::at(
+                        node,
+                        format!(
+                            "A Loop needs one Body and one Exit connection (Body {body_out}, Exit {exit_out})."
+                        ),
+                    ));
+                }
+                if body_in != 1 {
+                    return Err(WorkflowProblem::at(
+                        node,
+                        format!(
+                            "A Loop needs exactly one Body back-edge into its body input (has {body_in})."
+                        ),
+                    ));
+                }
+                if next_out != 0 {
+                    return Err(WorkflowProblem::at(
+                        node,
+                        "A Loop cannot also use a Next connection.",
+                    ));
+                }
+            }
+            _ => {
+                if incoming_all == 0 {
+                    return Err(WorkflowProblem::at(
+                        node,
+                        format!("\"{}\" is not connected to the Start path.", node.title()),
+                    ));
+                }
+                if next_out > 1 {
+                    return Err(WorkflowProblem::at(
+                        node,
+                        format!(
+                            "\"{}\" has more than one Next connection; use one named output per port.",
+                            node.title()
+                        ),
+                    ));
+                }
+            }
+        }
+    }
+
+    // All nodes must be reachable from Start, including every branch and loop body.
+    let start_id = starts[0].id.as_str();
+    let mut reachable: HashSet<&str> = HashSet::new();
+    let mut stack = vec![start_id];
+    while let Some(id) = stack.pop() {
+        if !reachable.insert(id) {
+            continue;
+        }
+        if let Some(edges) = outgoing.get(id) {
+            for edge in edges {
+                stack.push(edge.target.as_str());
+            }
+        }
+    }
+    for node in &doc.nodes {
+        if !reachable.contains(node.id.as_str()) {
             return Err(WorkflowProblem::at(
                 node,
                 format!(
-                    "\"{}\" is not on the Start → End path. Connect it or delete it.",
+                    "\"{}\" is not reachable from Start. Connect it or delete it.",
                     node.title()
                 ),
+            ));
+        }
+    }
+
+    // Remove the structured loop back-edges, then the graph must be acyclic. This is
+    // what permits branches and joins while forbidding arbitrary cycles.
+    let mut colors: HashMap<&str, u8> = HashMap::new();
+    for node in &doc.nodes {
+        if !colors.contains_key(node.id.as_str()) {
+            detect_cycle(node.id.as_str(), &outgoing, &by_id, &mut colors)?;
+        }
+    }
+
+    // Validate each loop as a region: one entry through Body, one back-edge, and no
+    // escape to any node outside the region except the loop header itself.
+    let mut regions: HashMap<&str, HashSet<&str>> = HashMap::new();
+    for node in &doc.nodes {
+        if !matches!(node.kind, NodeKind::Loop { .. }) {
+            continue;
+        }
+        let body_edge = outgoing
+            .get(node.id.as_str())
+            .and_then(|edges| edges.iter().find(|e| e.source_port() == Port::Body))
+            .expect("validated loops have a Body edge");
+        let body_entry = body_edge.target.as_str();
+        if matches!(by_id[body_entry].kind, NodeKind::End) {
+            return Err(WorkflowProblem::at(
+                node,
+                "A Loop body cannot be the End node.",
+            ));
+        }
+        let back_edges: Vec<&&WorkflowEdge> = incoming
+            .get(node.id.as_str())
+            .map(|edges| {
+                edges
+                    .iter()
+                    .filter(|e| e.target_port() == Port::Body)
+                    .collect()
+            })
+            .unwrap_or_default();
+        if back_edges.len() != 1 {
+            return Err(WorkflowProblem::at(
+                node,
+                "A Loop needs exactly one body back-edge.",
+            ));
+        }
+        if let Some(edge) = outgoing
+            .get(node.id.as_str())
+            .and_then(|edges| edges.iter().find(|e| e.source_port() == Port::Exit))
+        {
+            if edge.target == body_entry {
+                return Err(WorkflowProblem::at(
+                    node,
+                    "A Loop's Exit cannot re-enter its own body.",
+                ));
+            }
+        }
+
+        let mut body: HashSet<&str> = HashSet::new();
+        let mut stack = vec![body_entry];
+        while let Some(id) = stack.pop() {
+            if id == node.id.as_str() {
+                continue;
+            }
+            if !body.insert(id) {
+                continue;
+            }
+            for edge in outgoing.get(id).into_iter().flatten() {
+                if edge.target == node.id.as_str() && edge.target_port() == Port::Body {
+                    continue;
+                }
+                stack.push(edge.target.as_str());
+            }
+        }
+        if body.is_empty() {
+            return Err(WorkflowProblem::at(
+                node,
+                "A Loop body must contain at least one node.",
+            ));
+        }
+        if body.contains(by_id[ends[0].id.as_str()].id.as_str()) {
+            return Err(WorkflowProblem::at(
+                node,
+                "A Loop body must return to its Loop, not reach End directly.",
+            ));
+        }
+        for id in &body {
+            for edge in outgoing.get(id).into_iter().flatten() {
+                if edge.target == node.id.as_str() {
+                    if edge.target_port() != Port::Body {
+                        return Err(WorkflowProblem::at(
+                            node,
+                            "A loop body must return through the Loop's Body input.",
+                        ));
+                    }
+                } else if !body.contains(edge.target.as_str()) {
+                    return Err(WorkflowProblem::at(
+                        node,
+                        "A branch leaves the Loop body. Every body path must return to the Loop.",
+                    ));
+                }
+            }
+        }
+        // Nothing outside the body may jump into it except the Loop's own Body output.
+        for edge in &doc.edges {
+            if !body.contains(edge.target.as_str()) {
+                continue;
+            }
+            let from_outside = !body.contains(edge.source.as_str());
+            let is_entry = edge.target == body_entry
+                && edge.source == node.id
+                && edge.source_port() == Port::Body;
+            if from_outside && !is_entry {
+                return Err(WorkflowProblem::at(
+                    node,
+                    "A connection outside the Loop enters its body. Use the Loop's Body output instead.",
+                ));
+            }
+        }
+        // Exit must leave the region; entering the body again would be a second entry.
+        if let Some(edge) = outgoing
+            .get(node.id.as_str())
+            .and_then(|edges| edges.iter().find(|e| e.source_port() == Port::Exit))
+        {
+            if body.contains(edge.target.as_str()) {
+                return Err(WorkflowProblem::at(
+                    node,
+                    "A Loop's Exit enters its own body. Point Exit after the loop.",
+                ));
+            }
+        }
+        regions.insert(node.id.as_str(), body);
+    }
+
+    // Bounded nesting: count how many other loop regions contain each loop.
+    for node in &doc.nodes {
+        if !matches!(node.kind, NodeKind::Loop { .. }) {
+            continue;
+        }
+        let depth = regions
+            .iter()
+            .filter(|(id, region)| **id != node.id.as_str() && region.contains(node.id.as_str()))
+            .count()
+            + 1;
+        if depth > MAX_LOOP_DEPTH {
+            return Err(WorkflowProblem::at(
+                node,
+                format!("Loops may be nested at most {MAX_LOOP_DEPTH} levels deep."),
             ));
         }
     }
@@ -403,39 +821,193 @@ fn check_graph(doc: &WorkflowDocument) -> Result<(), WorkflowProblem> {
     Ok(())
 }
 
-/// Full validation plus plan building, resolving every Run Macro node.
-pub fn build_plan(
-    doc: &WorkflowDocument,
-    macros: &dyn MacroLookup,
-) -> Result<WorkflowPlan, WorkflowProblem> {
-    validate_structure(doc)?;
-
-    let start = doc
-        .nodes
-        .iter()
-        .find(|n| matches!(n.kind, NodeKind::Start))
-        .expect("validated workflows have a Start node");
-
-    let mut edges_by_source: HashMap<&str, &str> = HashMap::new();
-    for edge in &doc.edges {
-        edges_by_source.insert(edge.source.as_str(), edge.target.as_str());
+fn detect_cycle<'a>(
+    id: &'a str,
+    outgoing: &HashMap<&'a str, Vec<&'a WorkflowEdge>>,
+    by_id: &HashMap<&'a str, &'a WorkflowNode>,
+    colors: &mut HashMap<&'a str, u8>,
+) -> Result<(), WorkflowProblem> {
+    colors.insert(id, 1);
+    for edge in outgoing.get(id).into_iter().flatten() {
+        // A Body back-edge is the one structured cycle a loop may contain.
+        if edge.target_port() == Port::Body {
+            continue;
+        }
+        match colors.get(edge.target.as_str()).copied().unwrap_or(0) {
+            0 => detect_cycle(edge.target.as_str(), outgoing, by_id, colors)?,
+            1 => {
+                return Err(WorkflowProblem::at(
+                    by_id[edge.target.as_str()],
+                    format!(
+                        "\"{}\" is part of a cycle. Only a Loop's Body back-edge may repeat.",
+                        by_id[edge.target.as_str()].title()
+                    ),
+                ))
+            }
+            _ => {}
+        }
     }
+    colors.insert(id, 2);
+    Ok(())
+}
 
-    let mut steps: Vec<PlannedStep> = Vec::new();
-    let mut total_delay = 0u64;
-    let mut cursor = Some(start.id.as_str());
-    while let Some(current) = cursor {
-        let node = doc
-            .node(current)
-            .expect("validated workflows only reference existing nodes");
+/// Variable references and type-compatible comparisons, plus every existing node limit.
+fn check_variable_configs(doc: &WorkflowDocument) -> Result<(), WorkflowProblem> {
+    let vars: HashMap<&str, &VariableDef> =
+        doc.variables.iter().map(|v| (v.name.as_str(), v)).collect();
+    for node in &doc.nodes {
         match &node.kind {
-            NodeKind::Start | NodeKind::End => {}
+            NodeKind::SetVariable { name, value } => {
+                let variable = vars.get(name.as_str()).ok_or_else(|| {
+                    bad_config(node, format!("the variable \"{name}\" is not declared."))
+                })?;
+                check_value(value).map_err(|detail| bad_config(node, detail))?;
+                if value.kind() != variable.kind {
+                    return Err(bad_config(
+                        node,
+                        format!(
+                            "the value is a {}, but \"{name}\" is a {}.",
+                            value.kind().label(),
+                            variable.kind.label()
+                        ),
+                    ));
+                }
+            }
+            NodeKind::IncrementVariable { name, by } => {
+                let variable = vars.get(name.as_str()).ok_or_else(|| {
+                    bad_config(node, format!("the variable \"{name}\" is not declared."))
+                })?;
+                if variable.kind != VariableType::Number {
+                    return Err(bad_config(
+                        node,
+                        format!("\"{name}\" is not a number, so it cannot be incremented."),
+                    ));
+                }
+                if !by.is_finite() {
+                    return Err(bad_config(node, "the increment must be a finite number."));
+                }
+            }
+            NodeKind::Condition { condition } => validate_condition(node, condition, &vars)?,
+            NodeKind::Loop { mode } => {
+                if let LoopMode::Count { count } = mode {
+                    if *count > MAX_LOOP_COUNT {
+                        return Err(bad_config(
+                            node,
+                            format!("set a loop count from 0 to {MAX_LOOP_COUNT}."),
+                        ));
+                    }
+                }
+                if let LoopMode::While { condition } = mode {
+                    validate_condition(node, condition, &vars)?;
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+fn validate_condition(
+    node: &WorkflowNode,
+    condition: &ConditionSpec,
+    vars: &HashMap<&str, &VariableDef>,
+) -> Result<(), WorkflowProblem> {
+    let left_type = operand_type(node, &condition.left, vars)?;
+    if condition.op.is_boolean_check() {
+        if condition.right.is_some() {
+            return Err(bad_config(
+                node,
+                format!(
+                    "\"{}\" does not take a right-hand value.",
+                    condition.op.symbol()
+                ),
+            ));
+        }
+        if left_type != VariableType::Boolean {
+            return Err(bad_config(
+                node,
+                format!(
+                    "\"{}\" only works on a Boolean, but the left side is a {}.",
+                    condition.op.symbol(),
+                    left_type.label()
+                ),
+            ));
+        }
+        return Ok(());
+    }
+    let Some(right) = &condition.right else {
+        return Err(bad_config(
+            node,
+            format!(
+                "give the {} comparison a right-hand value.",
+                condition.op.symbol()
+            ),
+        ));
+    };
+    let right_type = operand_type(node, right, vars)?;
+    match condition.op {
+        Comparison::Eq | Comparison::Ne => {
+            if left_type != right_type {
+                return Err(bad_config(
+                    node,
+                    format!(
+                        "cannot compare a {} with a {}. Both sides must have the same type.",
+                        left_type.label(),
+                        right_type.label()
+                    ),
+                ));
+            }
+        }
+        Comparison::Lt | Comparison::Lte | Comparison::Gt | Comparison::Gte => {
+            if left_type != VariableType::Number || right_type != VariableType::Number {
+                return Err(bad_config(
+                    node,
+                    "numeric comparisons need Number values on both sides.",
+                ));
+            }
+        }
+        Comparison::IsTrue | Comparison::IsFalse => unreachable!("handled above"),
+    }
+    Ok(())
+}
+
+fn operand_type(
+    node: &WorkflowNode,
+    operand: &Operand,
+    vars: &HashMap<&str, &VariableDef>,
+) -> Result<VariableType, WorkflowProblem> {
+    match operand {
+        Operand::Variable { name } => vars
+            .get(name.as_str())
+            .map(|v| v.kind)
+            .ok_or_else(|| bad_config(node, format!("the variable \"{name}\" is not declared."))),
+        Operand::Literal { value } => {
+            check_value(value).map_err(|detail| bad_config(node, detail))?;
+            Ok(value.kind())
+        }
+    }
+}
+
+fn check_value(value: &VariableValue) -> Result<(), String> {
+    match value {
+        VariableValue::Number(n) if !n.is_finite() => Err("the number must be finite.".into()),
+        VariableValue::String(s) if s.chars().count() > MAX_STRING_VALUE_CHARS => Err(format!(
+            "the string must be at most {MAX_STRING_VALUE_CHARS} characters."
+        )),
+        _ => Ok(()),
+    }
+}
+
+fn check_node_configs(doc: &WorkflowDocument) -> Result<(), WorkflowProblem> {
+    let mut total_delay = 0u64;
+    for node in &doc.nodes {
+        match &node.kind {
             NodeKind::MouseClick {
-                button,
-                x,
-                y,
                 count,
                 interval_ms,
+                x,
+                y,
+                ..
             } => {
                 if *count == 0 || *count > MAX_CLICK_COUNT {
                     return Err(bad_config(
@@ -457,17 +1029,6 @@ pub fn build_plan(
                         format!("keep coordinates within ±{MAX_COORDINATE}."),
                     ));
                 }
-                steps.push(PlannedStep {
-                    node_id: node.id.clone(),
-                    title: node.title(),
-                    action: PlannedAction::MouseClick {
-                        button: *button,
-                        x: *x,
-                        y: *y,
-                        count: *count,
-                        interval: Duration::from_millis(*interval_ms),
-                    },
-                });
             }
             NodeKind::KeyPress {
                 combo,
@@ -475,7 +1036,7 @@ pub fn build_plan(
                 count,
                 interval_ms,
             } => {
-                let parsed = KeyCombo::parse(combo).map_err(|e| bad_config(node, e.to_string()))?;
+                KeyCombo::parse(combo).map_err(|e| bad_config(node, e.to_string()))?;
                 if *hold_ms > MAX_KEY_HOLD_MS {
                     return Err(bad_config(
                         node,
@@ -494,19 +1055,6 @@ pub fn build_plan(
                         format!("set an interval of at most {MAX_KEY_INTERVAL_MS} ms."),
                     ));
                 }
-                steps.push(PlannedStep {
-                    node_id: node.id.clone(),
-                    title: node.title(),
-                    action: PlannedAction::KeyPress {
-                        plan: PressPlan {
-                            combo: parsed,
-                            hold_ms: *hold_ms,
-                            interval_ms: *interval_ms,
-                            start_delay_ms: 0,
-                            repeat_count: Some(u64::from(*count)),
-                        },
-                    },
-                });
             }
             NodeKind::Delay { duration_ms } => {
                 if *duration_ms > MAX_NODE_DELAY_MS {
@@ -516,18 +1064,6 @@ pub fn build_plan(
                     ));
                 }
                 total_delay = total_delay.saturating_add(*duration_ms);
-                if total_delay > MAX_TOTAL_DELAY_MS {
-                    return Err(WorkflowProblem::new(format!(
-                        "The delays in this workflow add up to more than {MAX_TOTAL_DELAY_MS} ms."
-                    )));
-                }
-                steps.push(PlannedStep {
-                    node_id: node.id.clone(),
-                    title: node.title(),
-                    action: PlannedAction::Delay {
-                        duration: Duration::from_millis(*duration_ms),
-                    },
-                });
             }
             NodeKind::RunMacro {
                 macro_id,
@@ -549,6 +1085,101 @@ pub fn build_plan(
                         format!("set a speed from {MIN_SPEED}× to {MAX_SPEED}×."),
                     ));
                 }
+            }
+            _ => {}
+        }
+    }
+    if total_delay > MAX_TOTAL_DELAY_MS {
+        return Err(WorkflowProblem::new(format!(
+            "The delays in this workflow add up to more than {MAX_TOTAL_DELAY_MS} ms."
+        )));
+    }
+    Ok(())
+}
+
+/// Full validation plus resolution of every executable node and Run Macro reference.
+pub fn build_plan(
+    doc: &WorkflowDocument,
+    macros: &dyn MacroLookup,
+) -> Result<WorkflowPlan, WorkflowProblem> {
+    validate_structure(doc)?;
+
+    let start = doc
+        .nodes
+        .iter()
+        .find(|n| matches!(n.kind, NodeKind::Start))
+        .expect("validated workflows have a Start node");
+    let end_id = doc
+        .nodes
+        .iter()
+        .find(|n| matches!(n.kind, NodeKind::End))
+        .expect("validated workflows have an End node")
+        .id
+        .as_str();
+
+    let mut transitions: HashMap<&str, HashMap<Port, Option<Transition>>> = HashMap::new();
+    for edge in &doc.edges {
+        let target = if edge.target == end_id {
+            None
+        } else {
+            Some(Transition {
+                target: edge.target.clone(),
+                target_port: edge.target_port(),
+            })
+        };
+        transitions
+            .entry(edge.source.as_str())
+            .or_default()
+            .insert(edge.source_port(), target);
+    }
+
+    let start_target = transitions
+        .get(start.id.as_str())
+        .and_then(|ports| ports.get(&Port::Next))
+        .and_then(Clone::clone);
+
+    let mut nodes = HashMap::new();
+    for node in &doc.nodes {
+        let action = match &node.kind {
+            NodeKind::Start | NodeKind::End => continue,
+            NodeKind::MouseClick {
+                button,
+                x,
+                y,
+                count,
+                interval_ms,
+            } => PlannedAction::MouseClick {
+                button: *button,
+                x: *x,
+                y: *y,
+                count: *count,
+                interval: Duration::from_millis(*interval_ms),
+            },
+            NodeKind::KeyPress {
+                combo,
+                hold_ms,
+                count,
+                interval_ms,
+            } => {
+                let parsed = KeyCombo::parse(combo).map_err(|e| bad_config(node, e.to_string()))?;
+                PlannedAction::KeyPress {
+                    plan: PressPlan {
+                        combo: parsed,
+                        hold_ms: *hold_ms,
+                        interval_ms: *interval_ms,
+                        start_delay_ms: 0,
+                        repeat_count: Some(u64::from(*count)),
+                    },
+                }
+            }
+            NodeKind::Delay { duration_ms } => PlannedAction::Delay {
+                duration: Duration::from_millis(*duration_ms),
+            },
+            NodeKind::RunMacro {
+                macro_id,
+                repeat_count,
+                speed,
+            } => {
                 let macro_doc = macros.load(macro_id).map_err(|e| {
                     bad_config(
                         node,
@@ -563,20 +1194,48 @@ pub fn build_plan(
                 })?;
                 let plan = PlaybackPlan::build(&macro_doc.events, *repeat_count, *speed, 0)
                     .map_err(|e| bad_config(node, e))?;
-                steps.push(PlannedStep {
-                    node_id: node.id.clone(),
-                    title: node.title(),
-                    action: PlannedAction::RunMacro {
-                        name: macro_doc.name,
-                        plan,
-                    },
-                });
+                PlannedAction::RunMacro {
+                    name: macro_doc.name,
+                    plan,
+                }
             }
-        }
-        cursor = edges_by_source.get(current).copied();
+            NodeKind::SetVariable { name, value } => PlannedAction::SetVariable {
+                name: name.clone(),
+                value: value.clone(),
+            },
+            NodeKind::IncrementVariable { name, by } => PlannedAction::IncrementVariable {
+                name: name.clone(),
+                by: *by,
+            },
+            NodeKind::Condition { condition } => PlannedAction::Condition {
+                condition: condition.clone(),
+            },
+            NodeKind::Loop { mode } => PlannedAction::Loop { mode: mode.clone() },
+        };
+        let ports = transitions.get(node.id.as_str());
+        let take = |port: Port| ports.and_then(|map| map.get(&port)).and_then(Clone::clone);
+        nodes.insert(
+            node.id.clone(),
+            PlannedNode {
+                node_id: node.id.clone(),
+                title: node.title(),
+                action,
+                next: take(Port::Next),
+                true_branch: take(Port::True),
+                false_branch: take(Port::False),
+                body: take(Port::Body),
+                exit: take(Port::Exit),
+            },
+        );
     }
 
-    Ok(WorkflowPlan { steps })
+    let total = nodes.len();
+    Ok(WorkflowPlan {
+        start: start_target.map(|transition| transition.target),
+        nodes,
+        variables: doc.variables.clone(),
+        total,
+    })
 }
 
 fn bad_config(node: &WorkflowNode, detail: impl Into<String>) -> WorkflowProblem {
@@ -591,8 +1250,10 @@ mod tests {
     use super::*;
     use crate::clicker::config::MouseButton;
     use crate::macros::model::{EventKind, MacroEvent};
-    use crate::workflows::model::WorkflowEdge;
-    use std::collections::HashMap;
+    use crate::workflows::model::{
+        ConditionSpec, LoopMode, NodeKind, Operand, Port, VariableDef, VariableType, VariableValue,
+        WorkflowEdge, WorkflowNode,
+    };
 
     struct FakeMacros(HashMap<String, MacroDocument>);
 
@@ -600,10 +1261,9 @@ mod tests {
         fn empty() -> Self {
             Self(HashMap::new())
         }
+
         fn with(doc: MacroDocument) -> Self {
-            let mut map = HashMap::new();
-            map.insert(doc.id.clone(), doc);
-            Self(map)
+            Self(HashMap::from([(doc.id.clone(), doc)]))
         }
     }
 
@@ -612,235 +1272,485 @@ mod tests {
             self.0
                 .get(id)
                 .cloned()
-                .ok_or_else(|| format!("Macro \"{id}\" was not found."))
+                .ok_or_else(|| "not found".to_string())
         }
     }
 
     fn macro_doc() -> MacroDocument {
-        let mut doc = MacroDocument::new("Type hi", "m-1-abc");
-        doc.events = vec![
-            MacroEvent::new(0, EventKind::MouseMove { x: 10, y: 20 }),
-            MacroEvent::new(
-                0,
-                EventKind::MouseDown {
-                    button: MouseButton::Left,
+        let mut doc = MacroDocument::new("Macro", "m-1-abc");
+        doc.events = vec![MacroEvent::new(0, EventKind::KeyDown { key: "A".into() })];
+        doc.events
+            .push(MacroEvent::new(0, EventKind::KeyUp { key: "A".into() }));
+        doc
+    }
+
+    fn doc(nodes: Vec<WorkflowNode>, edges: Vec<WorkflowEdge>) -> WorkflowDocument {
+        let mut doc = WorkflowDocument::new("Program", "w-test");
+        doc.nodes = nodes;
+        doc.edges = edges;
+        doc
+    }
+
+    fn endpoints() -> (WorkflowNode, WorkflowNode) {
+        (
+            WorkflowNode::new("start-1", NodeKind::Start),
+            WorkflowNode::new("end-1", NodeKind::End),
+        )
+    }
+
+    fn linear(nodes: Vec<WorkflowNode>) -> WorkflowDocument {
+        let (start, end) = endpoints();
+        let mut all = vec![start];
+        all.extend(nodes);
+        all.push(end);
+        let edges = all
+            .windows(2)
+            .enumerate()
+            .map(|(i, pair)| {
+                WorkflowEdge::with_ports(
+                    format!("e-{i}"),
+                    pair[0].id.clone(),
+                    Port::Next,
+                    pair[1].id.clone(),
+                    Port::Next,
+                )
+            })
+            .collect();
+        doc(all, edges)
+    }
+
+    fn counter_setup(mode: LoopMode) -> WorkflowDocument {
+        let (start, end) = endpoints();
+        let nodes = vec![
+            start,
+            WorkflowNode::new(
+                "n-set",
+                NodeKind::SetVariable {
+                    name: "counter".into(),
+                    value: VariableValue::Number(0.0),
                 },
             ),
-            MacroEvent::new(
-                10,
-                EventKind::MouseUp {
-                    button: MouseButton::Left,
+            WorkflowNode::new("n-loop", NodeKind::Loop { mode }),
+            WorkflowNode::new(
+                "n-inc",
+                NodeKind::IncrementVariable {
+                    name: "counter".into(),
+                    by: 1.0,
                 },
             ),
+            WorkflowNode::new(
+                "n-key",
+                NodeKind::KeyPress {
+                    combo: "E".into(),
+                    hold_ms: 10,
+                    count: 1,
+                    interval_ms: 0,
+                },
+            ),
+            end,
         ];
-        doc
+        let edges = vec![
+            WorkflowEdge::with_ports("e-1", "start-1", Port::Next, "n-set", Port::Next),
+            WorkflowEdge::with_ports("e-2", "n-set", Port::Next, "n-loop", Port::Next),
+            WorkflowEdge::with_ports("e-3", "n-loop", Port::Body, "n-inc", Port::Next),
+            WorkflowEdge::with_ports("e-4", "n-inc", Port::Next, "n-key", Port::Next),
+            WorkflowEdge::with_ports("e-5", "n-key", Port::Next, "n-loop", Port::Body),
+            WorkflowEdge::with_ports("e-6", "n-loop", Port::Exit, "end-1", Port::Next),
+        ];
+        let mut d = doc(nodes, edges);
+        d.variables.push(VariableDef {
+            name: "counter".into(),
+            kind: VariableType::Number,
+            initial: VariableValue::Number(0.0),
+        });
+        d
     }
 
-    /// Start → the given nodes in order → End.
-    fn chain(middle: Vec<WorkflowNode>) -> WorkflowDocument {
-        let mut doc = WorkflowDocument::new("Test", "w-1");
-        doc.nodes.clear();
-        doc.edges.clear();
-        doc.nodes
-            .push(WorkflowNode::new("start-1", NodeKind::Start));
-        doc.nodes.extend(middle);
-        doc.nodes.push(WorkflowNode::new("end-1", NodeKind::End));
-        let ids: Vec<String> = doc.nodes.iter().map(|n| n.id.clone()).collect();
-        for (index, pair) in ids.windows(2).enumerate() {
-            doc.edges.push(WorkflowEdge::new(
-                format!("e-{index}"),
-                pair[0].clone(),
-                pair[1].clone(),
-            ));
-        }
-        doc
-    }
-
-    /// Start → Delay → End.
-    fn linear() -> WorkflowDocument {
-        chain(vec![WorkflowNode::new(
+    #[test]
+    fn accepts_the_linear_phase_3a_shape() {
+        let d = linear(vec![WorkflowNode::new(
             "n-delay",
-            NodeKind::Delay { duration_ms: 40 },
-        )])
-    }
-
-    #[test]
-    fn a_new_workflow_is_a_draft_that_needs_a_path() {
-        let doc = WorkflowDocument::new("New", "w-1");
-        validate_draft(&doc).unwrap();
-        let err = validate_structure(&doc).unwrap_err();
-        assert!(err.message.contains("Start node"), "{err:?}");
-        assert!(build_plan(&doc, &FakeMacros::empty()).is_err());
-    }
-
-    #[test]
-    fn a_single_step_path_is_valid() {
-        let plan = build_plan(&linear(), &FakeMacros::empty()).unwrap();
+            NodeKind::Delay { duration_ms: 10 },
+        )]);
+        assert!(validate_structure(&d).is_ok());
+        let plan = build_plan(&d, &FakeMacros::empty()).unwrap();
         assert_eq!(plan.len(), 1);
+        assert_eq!(plan.start.as_deref(), Some("n-delay"));
     }
 
     #[test]
-    fn missing_start_is_rejected() {
-        let mut doc = WorkflowDocument::new("Test", "w-1");
-        doc.nodes.retain(|n| !matches!(n.kind, NodeKind::Start));
-        doc.edges.clear();
-        let err = validate_structure(&doc).unwrap_err();
-        assert!(err.message.contains("Add a Start node"), "{err:?}");
+    fn schema_one_linear_document_still_builds() {
+        let mut d = linear(vec![WorkflowNode::new(
+            "n-delay",
+            NodeKind::Delay { duration_ms: 10 },
+        )]);
+        d.schema_version = 1;
+        assert!(validate_structure(&d).is_ok());
+        assert_eq!(build_plan(&d, &FakeMacros::empty()).unwrap().len(), 1);
     }
 
     #[test]
-    fn missing_end_is_rejected() {
-        let mut doc = WorkflowDocument::new("Test", "w-1");
-        doc.nodes.retain(|n| !matches!(n.kind, NodeKind::End));
-        doc.edges.clear();
-        let err = validate_structure(&doc).unwrap_err();
-        assert!(err.message.contains("Add an End node"), "{err:?}");
-    }
-
-    #[test]
-    fn multiple_starts_are_rejected() {
-        let mut doc = WorkflowDocument::new("Test", "w-1");
-        doc.nodes
-            .push(WorkflowNode::new("start-2", NodeKind::Start));
-        doc.edges.push(WorkflowEdge::new("e-x", "start-2", "end-1"));
-        let err = validate_structure(&doc).unwrap_err();
-        assert!(err.message.contains("only one Start"), "{err:?}");
-    }
-
-    #[test]
-    fn a_branch_is_rejected() {
-        let mut doc = linear();
-        doc.nodes.push(WorkflowNode::new(
-            "n-extra",
-            NodeKind::Delay { duration_ms: 5 },
+    fn a_condition_requires_both_named_outputs() {
+        let (start, end) = endpoints();
+        let mut d = doc(
+            vec![
+                start,
+                WorkflowNode::new(
+                    "n-if",
+                    NodeKind::Condition {
+                        condition: ConditionSpec {
+                            left: Operand::Literal {
+                                value: VariableValue::Boolean(true),
+                            },
+                            op: Comparison::IsTrue,
+                            right: None,
+                        },
+                    },
+                ),
+                end,
+            ],
+            vec![
+                WorkflowEdge::with_ports("e-1", "start-1", Port::Next, "n-if", Port::Next),
+                WorkflowEdge::with_ports("e-2", "n-if", Port::True, "end-1", Port::Next),
+            ],
+        );
+        assert!(validate_structure(&d)
+            .unwrap_err()
+            .message
+            .contains("one True and one False"));
+        d.nodes.insert(
+            2,
+            WorkflowNode::new("n-false", NodeKind::Delay { duration_ms: 1 }),
+        );
+        d.edges.push(WorkflowEdge::with_ports(
+            "e-3",
+            "n-if",
+            Port::False,
+            "n-false",
+            Port::Next,
         ));
-        // Start now has two outgoing connections; a merge anywhere implies the same.
-        doc.edges
-            .push(WorkflowEdge::new("e-3", "start-1", "n-extra"));
-        doc.edges.push(WorkflowEdge::new("e-4", "n-extra", "end-1"));
-        let err = validate_structure(&doc).unwrap_err();
-        assert!(err.message.contains("Start node"), "{err:?}");
-        assert!(err.message.contains("exactly one outgoing"), "{err:?}");
+        d.edges.push(WorkflowEdge::with_ports(
+            "e-4",
+            "n-false",
+            Port::Next,
+            "end-1",
+            Port::Next,
+        ));
+        assert!(validate_structure(&d).is_ok());
     }
 
     #[test]
-    fn a_self_cycle_is_rejected() {
-        let mut doc = chain(vec![WorkflowNode::new(
-            "n-a",
+    fn accepts_a_counted_loop_region() {
+        let d = counter_setup(LoopMode::Count { count: 3 });
+        assert!(validate_structure(&d).is_ok());
+        let plan = build_plan(&d, &FakeMacros::empty()).unwrap();
+        assert_eq!(plan.len(), 4);
+        assert!(plan.variables.iter().any(|v| v.name == "counter"));
+    }
+
+    #[test]
+    fn accepts_a_while_loop_region() {
+        let d = counter_setup(LoopMode::While {
+            condition: ConditionSpec {
+                left: Operand::Variable {
+                    name: "counter".into(),
+                },
+                op: Comparison::Lt,
+                right: Some(Operand::Literal {
+                    value: VariableValue::Number(3.0),
+                }),
+            },
+        });
+        assert!(validate_structure(&d).is_ok());
+    }
+
+    #[test]
+    fn rejects_a_loop_without_a_body_back_edge() {
+        let mut d = counter_setup(LoopMode::Count { count: 2 });
+        d.edges
+            .retain(|e| !(e.source == "n-key" && e.target == "n-loop"));
+        let error = validate_structure(&d).unwrap_err();
+        assert!(error.message.contains("Body back-edge"), "{error}");
+    }
+
+    #[test]
+    fn rejects_a_body_that_escapes_to_end() {
+        let mut d = counter_setup(LoopMode::Count { count: 2 });
+        d.edges
+            .retain(|edge| !(edge.source == "n-loop" && edge.source_port == Some(Port::Exit)));
+        for edge in &mut d.edges {
+            if edge.source == "n-loop" && edge.source_port == Some(Port::Body) {
+                edge.target = "end-1".into();
+            }
+        }
+        d.edges.push(WorkflowEdge::with_ports(
+            "e-exit",
+            "n-loop",
+            Port::Exit,
+            "n-inc",
+            Port::Next,
+        ));
+        let error = validate_structure(&d).unwrap_err();
+        assert!(
+            error.message.contains("Loop body cannot be the End")
+                || error.message.contains("body")
+                || error.message.contains("re-enter"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn rejects_an_uncontrolled_cycle() {
+        let (start, end) = endpoints();
+        let mut d = doc(
+            vec![
+                start,
+                WorkflowNode::new(
+                    "n-if",
+                    NodeKind::Condition {
+                        condition: ConditionSpec {
+                            left: Operand::Literal {
+                                value: VariableValue::Boolean(true),
+                            },
+                            op: Comparison::IsTrue,
+                            right: None,
+                        },
+                    },
+                ),
+                WorkflowNode::new("n-delay", NodeKind::Delay { duration_ms: 1 }),
+                end,
+            ],
+            vec![
+                WorkflowEdge::with_ports("e-1", "start-1", Port::Next, "n-if", Port::Next),
+                WorkflowEdge::with_ports("e-2", "n-if", Port::True, "n-delay", Port::Next),
+                WorkflowEdge::with_ports("e-3", "n-if", Port::False, "end-1", Port::Next),
+                WorkflowEdge::with_ports("e-4", "n-delay", Port::Next, "n-if", Port::Next),
+            ],
+        );
+        d.variables = vec![];
+        let error = validate_structure(&d).unwrap_err();
+        assert!(error.message.contains("cycle"), "{error}");
+    }
+
+    #[test]
+    fn rejects_a_condition_with_undefined_variable() {
+        let (start, end) = endpoints();
+        let d = doc(
+            vec![
+                start,
+                WorkflowNode::new(
+                    "n-if",
+                    NodeKind::Condition {
+                        condition: ConditionSpec {
+                            left: Operand::Variable {
+                                name: "missing".into(),
+                            },
+                            op: Comparison::IsTrue,
+                            right: None,
+                        },
+                    },
+                ),
+                WorkflowNode::new("n-a", NodeKind::Delay { duration_ms: 1 }),
+                WorkflowNode::new("n-b", NodeKind::Delay { duration_ms: 1 }),
+                end,
+            ],
+            vec![
+                WorkflowEdge::with_ports("e-1", "start-1", Port::Next, "n-if", Port::Next),
+                WorkflowEdge::with_ports("e-2", "n-if", Port::True, "n-a", Port::Next),
+                WorkflowEdge::with_ports("e-3", "n-if", Port::False, "n-b", Port::Next),
+                WorkflowEdge::with_ports("e-4", "n-a", Port::Next, "end-1", Port::Next),
+                WorkflowEdge::with_ports("e-5", "n-b", Port::Next, "end-1", Port::Next),
+            ],
+        );
+        let error = validate_structure(&d).unwrap_err();
+        assert!(error.message.contains("not declared"), "{error}");
+        assert_eq!(error.node_id.as_deref(), Some("n-if"));
+    }
+
+    #[test]
+    fn rejects_type_mismatched_comparisons() {
+        let (start, end) = endpoints();
+        let mut d = doc(
+            vec![
+                start,
+                WorkflowNode::new(
+                    "n-if",
+                    NodeKind::Condition {
+                        condition: ConditionSpec {
+                            left: Operand::Literal {
+                                value: VariableValue::Number(1.0),
+                            },
+                            op: Comparison::Eq,
+                            right: Some(Operand::Literal {
+                                value: VariableValue::String("one".into()),
+                            }),
+                        },
+                    },
+                ),
+                WorkflowNode::new("n-a", NodeKind::Delay { duration_ms: 1 }),
+                WorkflowNode::new("n-b", NodeKind::Delay { duration_ms: 1 }),
+                end,
+            ],
+            vec![
+                WorkflowEdge::with_ports("e-1", "start-1", Port::Next, "n-if", Port::Next),
+                WorkflowEdge::with_ports("e-2", "n-if", Port::True, "n-a", Port::Next),
+                WorkflowEdge::with_ports("e-3", "n-if", Port::False, "n-b", Port::Next),
+                WorkflowEdge::with_ports("e-4", "n-a", Port::Next, "end-1", Port::Next),
+                WorkflowEdge::with_ports("e-5", "n-b", Port::Next, "end-1", Port::Next),
+            ],
+        );
+        d.variables.push(VariableDef {
+            name: "unused".into(),
+            kind: VariableType::Number,
+            initial: VariableValue::Number(0.0),
+        });
+        let error = validate_structure(&d).unwrap_err();
+        assert!(error.message.contains("cannot compare"), "{error}");
+    }
+
+    #[test]
+    fn rejects_a_set_value_of_the_wrong_type() {
+        let mut d = linear(vec![WorkflowNode::new(
+            "n-set",
+            NodeKind::SetVariable {
+                name: "counter".into(),
+                value: VariableValue::String("nope".into()),
+            },
+        )]);
+        d.variables.push(VariableDef {
+            name: "counter".into(),
+            kind: VariableType::Number,
+            initial: VariableValue::Number(0.0),
+        });
+        let error = validate_structure(&d).unwrap_err();
+        assert!(error.message.contains("value is a string"), "{error}");
+    }
+
+    #[test]
+    fn duplicate_variable_names_are_rejected() {
+        let mut d = counter_setup(LoopMode::Count { count: 1 });
+        d.variables.push(d.variables[0].clone());
+        let error = validate_structure(&d).unwrap_err();
+        assert!(error.message.contains("share the name"), "{error}");
+    }
+
+    #[test]
+    fn missing_start_and_end_are_still_rejected() {
+        let (start, end) = endpoints();
+        let mut d = linear(vec![WorkflowNode::new(
+            "n-delay",
             NodeKind::Delay { duration_ms: 1 },
         )]);
-        doc.edges.push(WorkflowEdge::new("e-self", "n-a", "n-a"));
-        let err = validate_structure(&doc).unwrap_err();
-        assert!(err.message.contains("connected to itself"), "{err:?}");
+        d.nodes.retain(|n| n.id != start.id);
+        assert!(validate_structure(&d)
+            .unwrap_err()
+            .message
+            .contains("Add a Start"));
+        let mut d = linear(vec![WorkflowNode::new(
+            "n-delay",
+            NodeKind::Delay { duration_ms: 1 },
+        )]);
+        d.nodes.retain(|n| n.id != end.id);
+        assert!(validate_structure(&d)
+            .unwrap_err()
+            .message
+            .contains("Add an End"));
     }
 
     #[test]
-    fn a_disconnected_node_is_rejected() {
-        let mut doc = linear();
-        doc.nodes.push(WorkflowNode::new(
+    fn an_unreachable_node_is_rejected() {
+        let mut d = linear(vec![WorkflowNode::new(
+            "n-delay",
+            NodeKind::Delay { duration_ms: 1 },
+        )]);
+        d.nodes.push(WorkflowNode::new(
             "n-orphan",
-            NodeKind::Delay { duration_ms: 5 },
+            NodeKind::Delay { duration_ms: 1 },
         ));
-        let err = validate_structure(&doc).unwrap_err();
-        assert!(err.message.contains("not connected"), "{err:?}");
-        assert_eq!(err.node_id.as_deref(), Some("n-orphan"));
-    }
-
-    #[test]
-    fn an_unreachable_end_is_rejected() {
-        let mut doc = WorkflowDocument::new("Test", "w-1");
-        doc.edges.clear();
-        // Start has no outgoing edge at all.
-        let err = validate_structure(&doc).unwrap_err();
-        assert!(err.message.contains("outgoing connection"), "{err:?}");
-    }
-
-    #[test]
-    fn a_connection_to_a_missing_node_is_rejected() {
-        let mut doc = linear();
-        doc.edges
-            .push(WorkflowEdge::new("e-3", "n-delay", "n-missing"));
-        let err = validate_structure(&doc).unwrap_err();
-        assert!(err.message.contains("not in this workflow"), "{err:?}");
-    }
-
-    #[test]
-    fn unsupported_schema_version_is_rejected() {
-        let mut doc = WorkflowDocument::new("Test", "w-1");
-        doc.schema_version = 99;
-        let err = validate_structure(&doc).unwrap_err();
-        assert!(err.message.contains("schema version 99"), "{err:?}");
-    }
-
-    #[test]
-    fn plan_follows_the_linear_path_in_order() {
-        let mut doc = linear();
-        doc.nodes.push(WorkflowNode::new(
-            "n-click",
-            NodeKind::MouseClick {
-                button: MouseButton::Right,
-                x: 400,
-                y: 300,
-                count: 2,
-                interval_ms: 30,
-            },
-        ));
-        doc.nodes.push(WorkflowNode::new(
-            "n-key",
-            NodeKind::KeyPress {
-                combo: "Ctrl+Shift+H".into(),
-                hold_ms: 40,
-                count: 3,
-                interval_ms: 100,
-            },
-        ));
-        doc.edges.clear();
-        doc.edges
-            .push(WorkflowEdge::new("e-1", "start-1", "n-delay"));
-        doc.edges
-            .push(WorkflowEdge::new("e-2", "n-delay", "n-click"));
-        doc.edges.push(WorkflowEdge::new("e-3", "n-click", "n-key"));
-        doc.edges.push(WorkflowEdge::new("e-4", "n-key", "end-1"));
-
-        let plan = build_plan(&doc, &FakeMacros::empty()).unwrap();
-        let ids: Vec<&str> = plan.steps.iter().map(|s| s.node_id.as_str()).collect();
-        assert_eq!(ids, vec!["n-delay", "n-click", "n-key"]);
-        assert_eq!(
-            plan.steps[0].action,
-            PlannedAction::Delay {
-                duration: Duration::from_millis(40)
-            }
+        let error = validate_structure(&d).unwrap_err();
+        assert!(
+            error.message.contains("not connected") || error.message.contains("not reachable"),
+            "{error}"
         );
-        match &plan.steps[2].action {
-            PlannedAction::KeyPress { plan } => {
-                assert_eq!(plan.repeat_count, Some(3));
-                assert_eq!(plan.hold_ms, 40);
-                assert_eq!(plan.combo.label(), "Ctrl+Shift+H");
-            }
+        assert_eq!(error.node_id.as_deref(), Some("n-orphan"));
+    }
+
+    #[test]
+    fn a_branch_join_is_allowed_and_builds_two_targets() {
+        let (start, end) = endpoints();
+        let mut d = doc(
+            vec![
+                start,
+                WorkflowNode::new(
+                    "n-if",
+                    NodeKind::Condition {
+                        condition: ConditionSpec {
+                            left: Operand::Literal {
+                                value: VariableValue::Boolean(true),
+                            },
+                            op: Comparison::IsTrue,
+                            right: None,
+                        },
+                    },
+                ),
+                WorkflowNode::new("n-true", NodeKind::Delay { duration_ms: 1 }),
+                WorkflowNode::new("n-false", NodeKind::Delay { duration_ms: 1 }),
+                WorkflowNode::new("n-join", NodeKind::Delay { duration_ms: 1 }),
+                end,
+            ],
+            vec![
+                WorkflowEdge::with_ports("e-1", "start-1", Port::Next, "n-if", Port::Next),
+                WorkflowEdge::with_ports("e-2", "n-if", Port::True, "n-true", Port::Next),
+                WorkflowEdge::with_ports("e-3", "n-if", Port::False, "n-false", Port::Next),
+                WorkflowEdge::with_ports("e-4", "n-true", Port::Next, "n-join", Port::Next),
+                WorkflowEdge::with_ports("e-5", "n-false", Port::Next, "n-join", Port::Next),
+                WorkflowEdge::with_ports("e-6", "n-join", Port::Next, "end-1", Port::Next),
+            ],
+        );
+        d.variables = vec![];
+        assert!(validate_structure(&d).is_ok());
+        let plan = build_plan(&d, &FakeMacros::empty()).unwrap();
+        let ifn = &plan.nodes["n-if"];
+        assert_eq!(ifn.true_branch.as_ref().unwrap().target, "n-true");
+        assert_eq!(ifn.false_branch.as_ref().unwrap().target, "n-false");
+    }
+
+    #[test]
+    fn a_missing_macro_is_rejected_only_at_build() {
+        let d = linear(vec![WorkflowNode::new(
+            "n-macro",
+            NodeKind::RunMacro {
+                macro_id: "m-missing".into(),
+                repeat_count: 1,
+                speed: 1.0,
+            },
+        )]);
+        assert!(validate_structure(&d).is_ok());
+        let error = build_plan(&d, &FakeMacros::empty()).unwrap_err();
+        assert!(error.message.contains("could not be loaded"), "{error}");
+        assert_eq!(error.node_id.as_deref(), Some("n-macro"));
+    }
+
+    #[test]
+    fn a_valid_macro_is_resolved_into_the_program() {
+        let d = linear(vec![WorkflowNode::new(
+            "n-macro",
+            NodeKind::RunMacro {
+                macro_id: "m-1-abc".into(),
+                repeat_count: 2,
+                speed: 1.0,
+            },
+        )]);
+        let plan = build_plan(&d, &FakeMacros::with(macro_doc())).unwrap();
+        match &plan.nodes["n-macro"].action {
+            PlannedAction::RunMacro { name, .. } => assert_eq!(name, "Macro"),
             other => panic!("unexpected action: {other:?}"),
         }
     }
 
     #[test]
-    fn bad_node_config_is_rejected_with_its_node_id() {
-        let doc = chain(vec![WorkflowNode::new(
-            "n-key",
-            NodeKind::KeyPress {
-                combo: "Banana".into(),
-                hold_ms: 0,
-                count: 1,
-                interval_ms: 0,
-            },
-        )]);
-        let err = build_plan(&doc, &FakeMacros::empty()).unwrap_err();
-        assert_eq!(err.node_id.as_deref(), Some("n-key"));
-        assert!(err.message.contains("Unknown key"), "{err:?}");
-        assert!(err.message.starts_with("Node \"Press Banana\""), "{err:?}");
-    }
-
-    #[test]
-    fn out_of_range_values_are_rejected() {
-        let doc = chain(vec![WorkflowNode::new(
+    fn invalid_click_and_key_values_are_rejected_before_building() {
+        let d = linear(vec![WorkflowNode::new(
             "n-click",
             NodeKind::MouseClick {
                 button: MouseButton::Left,
@@ -850,98 +1760,44 @@ mod tests {
                 interval_ms: 0,
             },
         )]);
-        let err = build_plan(&doc, &FakeMacros::empty()).unwrap_err();
-        assert!(err.message.contains("coordinates"), "{err:?}");
-
-        let doc = chain(vec![WorkflowNode::new(
-            "n-delay",
-            NodeKind::Delay {
-                duration_ms: MAX_NODE_DELAY_MS + 1,
+        assert!(validate_structure(&d)
+            .unwrap_err()
+            .message
+            .contains("coordinates"));
+        let d = linear(vec![WorkflowNode::new(
+            "n-key",
+            NodeKind::KeyPress {
+                combo: "NotAKey".into(),
+                hold_ms: 0,
+                count: 1,
+                interval_ms: 0,
             },
         )]);
-        let err = build_plan(&doc, &FakeMacros::empty()).unwrap_err();
-        assert!(err.message.contains("at most"), "{err:?}");
+        assert!(validate_structure(&d)
+            .unwrap_err()
+            .message
+            .contains("Unknown key"));
     }
 
     #[test]
-    fn a_missing_macro_is_reported_on_its_node() {
-        let doc = chain(vec![WorkflowNode::new(
-            "n-macro",
-            NodeKind::RunMacro {
-                macro_id: "m-404-zzz".into(),
-                repeat_count: 1,
-                speed: 1.0,
-            },
-        )]);
-        let err = build_plan(&doc, &FakeMacros::empty()).unwrap_err();
-        assert_eq!(err.node_id.as_deref(), Some("n-macro"));
-        assert!(err.message.contains("could not be loaded"), "{err:?}");
-        assert!(err.message.contains("m-404-zzz"), "{err:?}");
+    fn a_loop_count_over_the_limit_is_rejected() {
+        let d = counter_setup(LoopMode::Count {
+            count: MAX_LOOP_COUNT + 1,
+        });
+        assert!(validate_structure(&d)
+            .unwrap_err()
+            .message
+            .contains("loop count"));
     }
 
     #[test]
-    fn a_run_macro_node_resolves_its_plan() {
-        let doc = chain(vec![WorkflowNode::new(
-            "n-macro",
-            NodeKind::RunMacro {
-                macro_id: "m-1-abc".into(),
-                repeat_count: 2,
-                speed: 2.0,
-            },
-        )]);
-        let plan = build_plan(&doc, &FakeMacros::with(macro_doc())).unwrap();
-        match &plan.steps[0].action {
-            PlannedAction::RunMacro { name, plan } => {
-                assert_eq!(name, "Type hi");
-                assert_eq!(plan.repeat_count, 2);
-                assert_eq!(plan.speed, 2.0);
-                assert_eq!(plan.steps.len(), 3);
-            }
-            other => panic!("unexpected action: {other:?}"),
-        }
-    }
-
-    #[test]
-    fn an_invalid_macro_is_rejected_before_running() {
-        let doc = chain(vec![WorkflowNode::new(
-            "n-macro",
-            NodeKind::RunMacro {
-                macro_id: "m-1-bad".into(),
-                repeat_count: 1,
-                speed: 1.0,
-            },
-        )]);
-        // A macro that ends with a key held down cannot be replayed safely.
-        let mut bad = MacroDocument::new("Bad", "m-1-bad");
-        bad.events = vec![MacroEvent::new(0, EventKind::KeyDown { key: "A".into() })];
-        let err = build_plan(&doc, &FakeMacros::with(bad)).unwrap_err();
-        assert!(err.message.contains("not valid"), "{err:?}");
-    }
-
-    #[test]
-    fn the_total_delay_limit_is_enforced() {
-        let mut doc = WorkflowDocument::new("Long", "w-1");
-        doc.nodes.clear();
-        doc.edges.clear();
-        doc.nodes
-            .push(WorkflowNode::new("start-1", NodeKind::Start));
-        doc.nodes.push(WorkflowNode::new("end-1", NodeKind::End));
-        let mut previous = "start-1".to_string();
-        for i in 0..7 {
-            let id = format!("n-{i}");
-            doc.nodes.push(WorkflowNode::new(
-                id.clone(),
-                NodeKind::Delay {
-                    duration_ms: MAX_NODE_DELAY_MS,
-                },
-            ));
-            doc.edges
-                .push(WorkflowEdge::new(format!("e-{i}"), previous, id.clone()));
-            previous = id;
-        }
-        doc.edges
-            .push(WorkflowEdge::new("e-last", previous, "end-1"));
-        let err = build_plan(&doc, &FakeMacros::empty()).unwrap_err();
-        assert!(err.message.contains("add up to more than"), "{err:?}");
+    fn build_plan_keeps_the_named_body_transition() {
+        let d = counter_setup(LoopMode::Count { count: 2 });
+        let plan = build_plan(&d, &FakeMacros::empty()).unwrap();
+        let loop_node = &plan.nodes["n-loop"];
+        assert_eq!(loop_node.body.as_ref().unwrap().target, "n-inc");
+        let key = &plan.nodes["n-key"];
+        assert_eq!(key.next.as_ref().unwrap().target, "n-loop");
+        assert_eq!(key.next.as_ref().unwrap().target_port, Port::Body);
     }
 }

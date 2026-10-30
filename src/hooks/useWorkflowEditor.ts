@@ -18,9 +18,12 @@ import type {
   WorkflowEdge,
   WorkflowNodeKind,
   WorkflowNodeType,
+  WorkflowPort,
   WorkflowPosition,
   WorkflowProblem,
   WorkflowSummary,
+  WorkflowVariable,
+  WorkflowVariableType,
 } from "../lib/types";
 
 export interface WorkflowMeta {
@@ -35,9 +38,11 @@ function snapshot(
   name: string,
   nodes: EditorNode[],
   edges: WorkflowEdge[],
+  variables: WorkflowVariable[],
 ): string {
   return JSON.stringify({
     name,
+    variables,
     nodes: nodes.map((node) => ({
       id: node.id,
       kind: node.kind,
@@ -51,6 +56,8 @@ function snapshot(
       id: e.id,
       source: e.source,
       target: e.target,
+      sourcePort: e.sourcePort ?? "next",
+      targetPort: e.targetPort ?? "next",
     })),
   });
 }
@@ -66,6 +73,7 @@ export function useWorkflowEditor() {
   const [name, setName] = useState("Untitled workflow");
   const [nodes, setNodes] = useState<EditorNode[]>([]);
   const [edges, setEdges] = useState<WorkflowEdge[]>([]);
+  const [variables, setVariables] = useState<WorkflowVariable[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const [error, setError] = useState<WorkflowProblem | null>(null);
@@ -75,7 +83,8 @@ export function useWorkflowEditor() {
 
   const status = useWorkflowStatus(wake);
   const running = status.state === "running" || status.state === "stopping";
-  const dirty = meta !== null && saved !== snapshot(name, nodes, edges);
+  const dirty =
+    meta !== null && saved !== snapshot(name, nodes, edges, variables);
   const problemNodeId = error?.nodeId ?? null;
 
   const refreshLibrary = useCallback(async () => {
@@ -113,14 +122,15 @@ export function useWorkflowEditor() {
     setName(doc.name);
     setNodes(nextNodes);
     setEdges(doc.edges);
+    setVariables(doc.variables ?? []);
     setSelected(null);
-    setSaved(snapshot(doc.name, nextNodes, doc.edges));
+    setSaved(snapshot(doc.name, nextNodes, doc.edges, doc.variables ?? []));
     setError(null);
   };
 
   const buildDocument = (): WorkflowDocument | null => {
     if (!meta) return null;
-    return toWorkflowDocument(meta, name, nodes, edges);
+    return toWorkflowDocument(meta, name, nodes, edges, undefined, variables);
   };
 
   /** Asks before throwing away unsaved editor changes. */
@@ -178,7 +188,7 @@ export function useWorkflowEditor() {
       setMeta((previous) =>
         previous ? { ...previous, modifiedAt: now } : previous,
       );
-      setSaved(snapshot(name, nodes, edges));
+      setSaved(snapshot(name, nodes, edges, variables));
       setNotice("Workflow saved.");
       await refreshLibrary();
       return true;
@@ -197,7 +207,7 @@ export function useWorkflowEditor() {
       if (meta?.id === id) {
         const trimmed = nextName.trim();
         setName(trimmed);
-        setSaved(snapshot(trimmed, nodes, edges));
+        setSaved(snapshot(trimmed, nodes, edges, variables));
         setMeta((previous) =>
           previous
             ? { ...previous, modifiedAt: new Date().toISOString() }
@@ -286,7 +296,7 @@ export function useWorkflowEditor() {
       ...previous,
       {
         id,
-        kind: defaultKind(type),
+        kind: defaultKind(type, variables),
         label: "",
         position: freeNodePosition(previous),
       },
@@ -321,22 +331,83 @@ export function useWorkflowEditor() {
     );
   };
 
-  const connect = (source: string, target: string) => {
+  const connect = (
+    source: string,
+    target: string,
+    sourcePort: WorkflowPort = "next",
+    targetPort: WorkflowPort = "next",
+  ) => {
     if (source === target) return;
+    // One connection per named output port; the backend enforces the same rule.
     if (
-      edges.some((edge) => edge.source === source && edge.target === target)
+      edges.some(
+        (edge) =>
+          edge.source === source && (edge.sourcePort ?? "next") === sourcePort,
+      )
     ) {
       return;
     }
     setEdges((previous) => [
       ...previous,
       {
-        id: newEdgeId(source, target, new Set(previous.map((e) => e.id))),
+        id: newEdgeId(
+          source,
+          target,
+          new Set(previous.map((e) => e.id)),
+          sourcePort,
+          targetPort,
+        ),
         source,
         target,
+        sourcePort,
+        targetPort,
       },
     ]);
     setError(null);
+  };
+
+  const updateVariables = (next: WorkflowVariable[]) => {
+    setVariables(next);
+    setError(null);
+  };
+
+  const addVariable = (kind: WorkflowVariableType) => {
+    const base =
+      kind === "number" ? "counter" : kind === "boolean" ? "flag" : "text";
+    let name = base;
+    for (
+      let n = 2;
+      variables.some((v) => v.name === name) ||
+      nodes.some((node) => node.id === name);
+      n++
+    ) {
+      name = `${base}${n}`;
+    }
+    updateVariables([
+      ...variables,
+      {
+        name,
+        kind,
+        initial:
+          kind === "number"
+            ? { type: "number", value: 0 }
+            : kind === "boolean"
+              ? { type: "boolean", value: false }
+              : { type: "string", value: "" },
+      },
+    ]);
+  };
+
+  const updateVariable = (index: number, patch: Partial<WorkflowVariable>) => {
+    updateVariables(
+      variables.map((variable, i) =>
+        i === index ? { ...variable, ...patch } : variable,
+      ),
+    );
+  };
+
+  const removeVariable = (name: string) => {
+    updateVariables(variables.filter((variable) => variable.name !== name));
   };
 
   const removeEdge = (id: string) => {
@@ -393,6 +464,7 @@ export function useWorkflowEditor() {
     setName,
     nodes,
     edges,
+    variables,
     selected,
     select: setSelected,
     selectedNode: nodes.find((node) => node.id === selected) ?? null,
@@ -416,6 +488,9 @@ export function useWorkflowEditor() {
     exportJson,
     importJson,
     addNode,
+    addVariable,
+    updateVariable,
+    removeVariable,
     removeNode,
     updateNodeKind,
     updateNodeLabel,

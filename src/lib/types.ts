@@ -166,6 +166,41 @@ export interface RepairOutcome {
 
 // --------------------------------------------------------------- workflows
 
+/// A typed workflow-local variable. Values are data and never executable.
+export type WorkflowVariableType = "number" | "boolean" | "string";
+
+export type WorkflowVariableValue =
+  | { type: "number"; value: number }
+  | { type: "boolean"; value: boolean }
+  | { type: "string"; value: string };
+
+export interface WorkflowVariable {
+  name: string;
+  kind: WorkflowVariableType;
+  initial: WorkflowVariableValue;
+}
+
+/// Explicit graph ports. Simple nodes use `next`; a Condition uses `true`/`false`;
+/// a Loop uses `body`/`exit`, and its body returns into the Loop's `body` input.
+export type WorkflowPort = "next" | "true" | "false" | "body" | "exit";
+
+export type WorkflowComparison =
+  "eq" | "ne" | "lt" | "lte" | "gt" | "gte" | "isTrue" | "isFalse";
+
+export type WorkflowOperand =
+  | { source: "variable"; name: string }
+  | { source: "literal"; value: WorkflowVariableValue };
+
+export interface WorkflowCondition {
+  left: WorkflowOperand;
+  op: WorkflowComparison;
+  right?: WorkflowOperand;
+}
+
+export type WorkflowLoopMode =
+  | { type: "count"; count: number }
+  | { type: "while"; condition: WorkflowCondition };
+
 /// One node's executable configuration. Mirrors `workflows::model::NodeKind`.
 export type WorkflowNodeKind =
   | { type: "start" }
@@ -191,6 +226,10 @@ export type WorkflowNodeKind =
       repeatCount: number;
       speed: number;
     }
+  | { type: "setVariable"; name: string; value: WorkflowVariableValue }
+  | { type: "incrementVariable"; name: string; by: number }
+  | { type: "condition"; condition: WorkflowCondition }
+  | { type: "loop"; mode: WorkflowLoopMode }
   | { type: "end" };
 
 export type WorkflowNodeType = WorkflowNodeKind["type"];
@@ -211,6 +250,8 @@ export interface WorkflowEdge {
   id: string;
   source: string;
   target: string;
+  sourcePort?: WorkflowPort;
+  targetPort?: WorkflowPort;
 }
 
 export interface WorkflowViewport {
@@ -225,6 +266,7 @@ export interface WorkflowDocument {
   name: string;
   createdAt: string;
   modifiedAt: string;
+  variables?: WorkflowVariable[];
   nodes: WorkflowNode[];
   edges: WorkflowEdge[];
   viewport?: WorkflowViewport;
@@ -240,11 +282,28 @@ export interface WorkflowSummary {
 export type WorkflowRunState =
   "idle" | "running" | "stopping" | "completed" | "stopped" | "failed";
 
+export interface WorkflowTraceEntry {
+  step: number;
+  nodeId: string;
+  title: string;
+  action: string;
+  event: string;
+}
+
 export interface WorkflowProgress {
   index: number;
   total: number;
   completed: number;
   nodeId: string | null;
+  step?: number;
+  maxSteps?: number;
+  elapsedMs?: number;
+  loopId?: string | null;
+  loopIteration?: number | null;
+  branch?: string | null;
+  branchSource?: string | null;
+  variables?: Record<string, WorkflowVariableValue>;
+  trace?: WorkflowTraceEntry[];
 }
 
 export interface WorkflowStatus {

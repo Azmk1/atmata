@@ -8,7 +8,7 @@ Universal Desktop Automation sends synthetic mouse and keyboard input to the cur
 
 - **No network access.** There is no HTTP client, no updater, no analytics and no telemetry. The production build's CSP is `default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ipc: http://ipc.localhost`, which blocks remote fetches from the webview.
 - **No accounts, no cloud, no AI features.**
-- **No scripting.** There is no embedded interpreter, and no automation file is executed. Future macro or workflow files are data only.
+- **No scripting.** There is no embedded scripting language. The workflow engine walks a fixed set of typed nodes and named ports; no automation file is executed as code. Macro and workflow files are data only.
 - **No process injection, no hooks, no anti-cheat bypasses.** Input is plain `SendInput` (Windows), CoreGraphics (macOS) or XTest (X11). The app does not read other processes' memory or inject code.
 - **No background-window targeting.** Input goes where the OS sends it: the focused window. Target lock can refuse an action, but it never injects into a window that is not foreground.
 
@@ -31,10 +31,11 @@ Universal Desktop Automation sends synthetic mouse and keyboard input to the cur
 
 ## Workflow files and execution
 
-- **Workflows are data, not scripts.** A workflow is a versioned JSON document of typed nodes and edges. The executor knows six node kinds; an unknown `type` fails to deserialise, and no field can execute code, read a file, open a URL or address another process.
+- **Workflows are data, not scripts.** A workflow is a versioned JSON document of typed nodes and edges. The executor knows ten node kinds, including Start and End; an unknown `type` fails to deserialise, and no field can execute code, read a file, open a URL or address another process.
+- **Workflow variables are local data.** A schema-2 workflow can declare up to 16 typed Number, Boolean or String variables. Set, Increment and Condition nodes only read and write that run's own map; there are no expressions, environment lookups, file reads or network access.
 - **A workflow can only reference a saved macro by id.** The id is validated as a file-name stem, the macro is loaded through the same store the Macro Recorder uses, and it must pass macro validation before the run. A missing or invalid macro fails the run on that node before any input is sent.
 - **Import is bounded and validated.** Workflow import rejects oversized files (over 512 KiB), unknown schema versions, malformed JSON, unknown node types, duplicate or invalid node ids, path-like ids and non-finite positions. It always assigns a new id, so it cannot overwrite an existing workflow, and nothing is written before validation passes.
-- **Drafts are allowed; execution is not.** Saving checks the file shape only, so a half-built workflow can be kept. Running additionally requires exactly one Start and one End, a single connected path and valid node configuration.
+- **Drafts are allowed; execution is not.** Saving checks the file shape only, so a half-built workflow can be kept. Running additionally requires exactly one Start and one End, a connected graph with valid named ports, and valid node configuration. Loops must have one Body back-edge and one Exit, and execution is bounded by 1000 iterations, 100 000 steps and one hour.
 - **A run owns input exclusively.** The workflow holds the shared input lease for its whole duration, so the Auto Clicker, Key Presser, Macro Recorder and macro playback are all refused while it runs, and the workflow itself is refused when any of them runs. Run Macro nodes reuse the macro engine inline and never acquire the lease again.
 - **Stopping releases input.** Stop, emergency stop, a failed node and normal application exit release every key and mouse button the workflow pressed, in reverse order, through the same ownership rules as the other engines. A forced kill still cannot be handled.
 - **No network and no telemetry.** Workflows are local files and never leave the machine.

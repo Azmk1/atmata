@@ -1,6 +1,7 @@
-//! The workflow data model: a versioned document holding typed nodes and directed
-//! edges. Execution is linear in this phase, so the graph is validated into a single
-//! Start → … → End path before anything runs.
+//! The workflow data model: a versioned document holding typed nodes, named ports
+//! and directed edges. Schema 1 documents are the linear Phase 3A format; schema 2
+//! adds variables and branch/loop nodes. Both are accepted by the validator so old
+//! workflows continue to load and run unchanged.
 //!
 //! Presentation (node position, viewport) is stored beside the executable data but is
 //! never read by the executor, so moving a node on the canvas cannot change behaviour.
@@ -8,14 +9,22 @@
 use crate::clicker::config::MouseButton;
 use serde::{Deserialize, Serialize};
 
-/// On-disk schema version for a single workflow file.
-pub const WORKFLOW_SCHEMA_VERSION: u32 = 1;
+/// On-disk schema version written by this build.
+pub const WORKFLOW_SCHEMA_VERSION: u32 = 2;
+/// Oldest schema version still accepted. Schema 1 is the linear Phase 3A format.
+pub const MIN_WORKFLOW_SCHEMA_VERSION: u32 = 1;
 /// Hard cap on nodes in one workflow.
 pub const MAX_NODES: usize = 200;
-/// Hard cap on edges in one workflow. A linear graph needs at most `nodes - 1`.
+/// Hard cap on edges in one workflow.
 pub const MAX_EDGES: usize = 400;
+/// Hard cap on workflow-local variables.
+pub const MAX_VARIABLES: usize = 16;
 /// Longest accepted workflow name, in characters.
 pub const MAX_WORKFLOW_NAME_CHARS: usize = 80;
+/// Longest accepted variable name, in characters.
+pub const MAX_VARIABLE_NAME_CHARS: usize = 32;
+/// Longest accepted String variable value, in characters.
+pub const MAX_STRING_VALUE_CHARS: usize = 200;
 /// Largest workflow JSON accepted from disk or an import (512 KiB).
 pub const MAX_WORKFLOW_BYTES: usize = 512 * 1024;
 /// Longest single Delay node (ten minutes).
@@ -34,8 +43,195 @@ pub const MAX_KEY_HOLD_MS: u64 = 3_000;
 pub const MAX_KEY_INTERVAL_MS: u64 = 60_000;
 /// Largest absolute screen coordinate accepted for a click.
 pub const MAX_COORDINATE: i32 = 1_000_000;
-/// Longest accepted node id, in characters.
+/// Largest accepted node id, in characters.
 pub const MAX_NODE_ID_CHARS: usize = 64;
+/// Largest fixed loop repetition count.
+pub const MAX_LOOP_COUNT: u32 = 1000;
+/// Most times one Loop node may run, including a `while` loop.
+pub const MAX_LOOP_ITERATIONS: u32 = 1000;
+/// Hard cap on node executions in one run, including loop repetitions.
+pub const MAX_EXECUTION_STEPS: u64 = 100_000;
+/// Hard cap on wall-clock execution time in one run (one hour).
+pub const MAX_EXECUTION_MS: u64 = 60 * 60 * 1000;
+/// Most nested Loop nodes one workflow may contain.
+pub const MAX_LOOP_DEPTH: usize = 8;
+/// Most entries retained in the live execution trace.
+pub const MAX_TRACE_ENTRIES: usize = 50;
+
+/// One workflow-local variable type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum VariableType {
+    Number,
+    Boolean,
+    String,
+}
+
+impl VariableType {
+    pub fn label(self) -> &'static str {
+        match self {
+            VariableType::Number => "number",
+            VariableType::Boolean => "boolean",
+            VariableType::String => "string",
+        }
+    }
+}
+
+/// A typed workflow-local value. No value is executable.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "value", rename_all = "camelCase")]
+pub enum VariableValue {
+    Number(f64),
+    Boolean(bool),
+    String(String),
+}
+
+impl VariableValue {
+    pub fn kind(&self) -> VariableType {
+        match self {
+            VariableValue::Number(_) => VariableType::Number,
+            VariableValue::Boolean(_) => VariableType::Boolean,
+            VariableValue::String(_) => VariableType::String,
+        }
+    }
+
+    pub fn zero(kind: VariableType) -> Self {
+        match kind {
+            VariableType::Number => VariableValue::Number(0.0),
+            VariableType::Boolean => VariableValue::Boolean(false),
+            VariableType::String => VariableValue::String(String::new()),
+        }
+    }
+}
+
+impl std::fmt::Display for VariableValue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            VariableValue::Number(n) => {
+                if n.fract() == 0.0 && n.abs() < 1e15 {
+                    write!(f, "{n:.0}")
+                } else {
+                    write!(f, "{n}")
+                }
+            }
+            VariableValue::Boolean(v) => write!(f, "{v}"),
+            VariableValue::String(s) => write!(f, "\"{s}\""),
+        }
+    }
+}
+
+/// A declared variable with its starting value.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VariableDef {
+    pub name: String,
+    pub kind: VariableType,
+    pub initial: VariableValue,
+}
+
+/// One side of a comparison. A literal is data; a variable is looked up at run time.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "source", rename_all = "camelCase")]
+pub enum Operand {
+    Variable { name: String },
+    Literal { value: VariableValue },
+}
+
+impl std::fmt::Display for Operand {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Operand::Variable { name } => write!(f, "{name}"),
+            Operand::Literal { value } => write!(f, "{value}"),
+        }
+    }
+}
+
+/// Supported comparisons. Equality, inequality, ordering and Boolean checks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Comparison {
+    Eq,
+    Ne,
+    Lt,
+    Lte,
+    Gt,
+    Gte,
+    IsTrue,
+    IsFalse,
+}
+
+impl Comparison {
+    pub fn symbol(self) -> &'static str {
+        match self {
+            Comparison::Eq => "==",
+            Comparison::Ne => "!=",
+            Comparison::Lt => "<",
+            Comparison::Lte => "<=",
+            Comparison::Gt => ">",
+            Comparison::Gte => ">=",
+            Comparison::IsTrue => "is true",
+            Comparison::IsFalse => "is false",
+        }
+    }
+
+    pub fn is_boolean_check(self) -> bool {
+        matches!(self, Comparison::IsTrue | Comparison::IsFalse)
+    }
+}
+
+/// A comparison with an optional right side (absent for `is true` / `is false`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConditionSpec {
+    pub left: Operand,
+    pub op: Comparison,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub right: Option<Operand>,
+}
+
+impl std::fmt::Display for ConditionSpec {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.right {
+            Some(right) => write!(f, "{} {} {}", self.left, self.op.symbol(), right),
+            None => write!(f, "{} {}", self.left, self.op.symbol()),
+        }
+    }
+}
+
+/// How a Loop node decides whether to run its body again.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum LoopMode {
+    /// Run the body exactly `count` times. Zero is valid and skips the body.
+    Count { count: u32 },
+    /// Run the body while the condition is true, bounded by the global iteration cap.
+    While { condition: ConditionSpec },
+}
+
+/// Explicit named graph ports. Simple nodes use `Next`; a Condition has `True` and
+/// `False`; a Loop has `Body` and `Exit`, and its body returns through a `Body`
+/// target port.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Port {
+    Next,
+    True,
+    False,
+    Body,
+    Exit,
+}
+
+impl Port {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Port::Next => "next",
+            Port::True => "true",
+            Port::False => "false",
+            Port::Body => "body",
+            Port::Exit => "exit",
+        }
+    }
+}
 
 /// One node. `kind` carries the executable configuration; `position` is view state.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -117,6 +313,18 @@ pub enum NodeKind {
         #[serde(default = "one_speed")]
         speed: f64,
     },
+    /// Assign a typed value to a declared variable.
+    SetVariable { name: String, value: VariableValue },
+    /// Add a numeric amount to a declared Number variable.
+    IncrementVariable {
+        name: String,
+        #[serde(default = "one_number")]
+        by: f64,
+    },
+    /// Choose the True or False port after evaluating a comparison.
+    Condition { condition: ConditionSpec },
+    /// Repeat a structured body, then continue through Exit.
+    Loop { mode: LoopMode },
     /// The single exit point of the workflow.
     End,
 }
@@ -129,6 +337,10 @@ const fn one_speed() -> f64 {
     1.0
 }
 
+const fn one_number() -> f64 {
+    1.0
+}
+
 impl NodeKind {
     /// Short machine name used by the UI.
     pub fn type_name(&self) -> &'static str {
@@ -138,6 +350,10 @@ impl NodeKind {
             NodeKind::KeyPress { .. } => "keyPress",
             NodeKind::Delay { .. } => "delay",
             NodeKind::RunMacro { .. } => "runMacro",
+            NodeKind::SetVariable { .. } => "setVariable",
+            NodeKind::IncrementVariable { .. } => "incrementVariable",
+            NodeKind::Condition { .. } => "condition",
+            NodeKind::Loop { .. } => "loop",
             NodeKind::End => "end",
         }
     }
@@ -184,20 +400,36 @@ impl NodeKind {
                     "Run macro".into()
                 }
             }
+            NodeKind::SetVariable { name, value } => format!("Set {name} = {value}"),
+            NodeKind::IncrementVariable { name, by } => {
+                format!("Increment {name} by {by}")
+            }
+            NodeKind::Condition { condition } => format!("If {condition}"),
+            NodeKind::Loop { mode } => match mode {
+                LoopMode::Count { count } => format!("Loop {count}×"),
+                LoopMode::While { condition } => format!("While {condition}"),
+            },
         }
     }
 }
 
 /// A directed connection between two nodes. `id` is generated by the editor.
+///
+/// Schema 1 files have no ports; both fields are then `None` and mean `Next`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowEdge {
     pub id: String,
     pub source: String,
     pub target: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_port: Option<Port>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_port: Option<Port>,
 }
 
 impl WorkflowEdge {
+    /// Legacy constructor: a plain Next → Next connection.
     pub fn new(
         id: impl Into<String>,
         source: impl Into<String>,
@@ -207,7 +439,33 @@ impl WorkflowEdge {
             id: id.into(),
             source: source.into(),
             target: target.into(),
+            source_port: None,
+            target_port: None,
         }
+    }
+
+    pub fn with_ports(
+        id: impl Into<String>,
+        source: impl Into<String>,
+        source_port: Port,
+        target: impl Into<String>,
+        target_port: Port,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            source: source.into(),
+            target: target.into(),
+            source_port: Some(source_port),
+            target_port: Some(target_port),
+        }
+    }
+
+    pub fn source_port(&self) -> Port {
+        self.source_port.unwrap_or(Port::Next)
+    }
+
+    pub fn target_port(&self) -> Port {
+        self.target_port.unwrap_or(Port::Next)
     }
 }
 
@@ -239,6 +497,8 @@ pub struct WorkflowDocument {
     pub created_at: String,
     pub modified_at: String,
     #[serde(default)]
+    pub variables: Vec<VariableDef>,
+    #[serde(default)]
     pub nodes: Vec<WorkflowNode>,
     #[serde(default)]
     pub edges: Vec<WorkflowEdge>,
@@ -269,6 +529,7 @@ impl WorkflowDocument {
             name: name.into(),
             created_at: now.clone(),
             modified_at: now,
+            variables: Vec::new(),
             nodes: vec![start, end],
             edges: Vec::new(),
             viewport: None,
@@ -292,6 +553,11 @@ impl WorkflowDocument {
     pub fn touch(&mut self) {
         self.modified_at = crate::macros::model::iso_now();
     }
+
+    /// True when this is a schema 1 (linear) document.
+    pub fn is_legacy(&self) -> bool {
+        self.schema_version == 1
+    }
 }
 
 /// True when `id` is safe to use as a node id: a short token of letters, digits,
@@ -307,6 +573,23 @@ pub fn is_valid_node_id(id: &str) -> bool {
     }
     id.chars()
         .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
+/// Variable names are separate from node ids but use the same conservative token
+/// shape. A leading underscore is accepted for conventional internal names.
+pub fn is_valid_variable_name(name: &str) -> bool {
+    let len = name.chars().count();
+    if len == 0 || len > MAX_VARIABLE_NAME_CHARS {
+        return false;
+    }
+    let mut chars = name.chars();
+    if !chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+    {
+        return false;
+    }
+    name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 #[cfg(test)]
@@ -387,6 +670,7 @@ mod tests {
         }"#;
         let doc: WorkflowDocument = serde_json::from_str(json).unwrap();
         assert_eq!(doc.edges.len(), 0);
+        assert!(doc.variables.is_empty());
         match &doc.nodes[0].kind {
             NodeKind::KeyPress { count, hold_ms, .. } => {
                 assert_eq!(*count, 1);
@@ -418,6 +702,7 @@ mod tests {
         assert_eq!(doc.nodes[1].kind, NodeKind::End);
         assert!(doc.edges.is_empty(), "the user draws the path");
         assert_eq!(doc.schema_version, WORKFLOW_SCHEMA_VERSION);
+        assert!(doc.variables.is_empty());
     }
 
     #[test]
@@ -432,6 +717,18 @@ mod tests {
     }
 
     #[test]
+    fn variable_names_are_restricted_to_identifiers() {
+        assert!(is_valid_variable_name("counter"));
+        assert!(is_valid_variable_name("_flag"));
+        assert!(!is_valid_variable_name(""));
+        assert!(!is_valid_variable_name("1counter"));
+        assert!(!is_valid_variable_name("has space"));
+        assert!(!is_valid_variable_name(
+            &"x".repeat(MAX_VARIABLE_NAME_CHARS + 1)
+        ));
+    }
+
+    #[test]
     fn titles_prefer_the_user_label() {
         let mut node = WorkflowNode::new("n-1", NodeKind::Delay { duration_ms: 30 });
         assert_eq!(node.title(), "Wait 30 ms");
@@ -439,5 +736,132 @@ mod tests {
         assert_eq!(node.title(), "Let the dialog open");
         node.label = Some("   ".into());
         assert_eq!(node.title(), "Wait 30 ms");
+    }
+
+    #[test]
+    fn phase_3b_nodes_round_trip_with_named_ports() {
+        let mut doc = WorkflowDocument::new("Program", "w-3");
+        doc.variables.push(VariableDef {
+            name: "counter".into(),
+            kind: VariableType::Number,
+            initial: VariableValue::Number(0.0),
+        });
+        doc.nodes.push(WorkflowNode::new(
+            "n-set",
+            NodeKind::SetVariable {
+                name: "counter".into(),
+                value: VariableValue::Number(1.0),
+            },
+        ));
+        doc.nodes.push(WorkflowNode::new(
+            "n-inc",
+            NodeKind::IncrementVariable {
+                name: "counter".into(),
+                by: 1.0,
+            },
+        ));
+        doc.nodes.push(WorkflowNode::new(
+            "n-if",
+            NodeKind::Condition {
+                condition: ConditionSpec {
+                    left: Operand::Variable {
+                        name: "counter".into(),
+                    },
+                    op: Comparison::Gte,
+                    right: Some(Operand::Literal {
+                        value: VariableValue::Number(3.0),
+                    }),
+                },
+            },
+        ));
+        doc.nodes.push(WorkflowNode::new(
+            "n-loop",
+            NodeKind::Loop {
+                mode: LoopMode::While {
+                    condition: ConditionSpec {
+                        left: Operand::Variable {
+                            name: "counter".into(),
+                        },
+                        op: Comparison::Lt,
+                        right: Some(Operand::Literal {
+                            value: VariableValue::Number(3.0),
+                        }),
+                    },
+                },
+            },
+        ));
+        doc.edges.push(WorkflowEdge::with_ports(
+            "e-1",
+            "start-1",
+            Port::Next,
+            "n-set",
+            Port::Next,
+        ));
+        doc.edges.push(WorkflowEdge::with_ports(
+            "e-2",
+            "n-if",
+            Port::True,
+            "end-1",
+            Port::Next,
+        ));
+        doc.edges.push(WorkflowEdge::with_ports(
+            "e-3",
+            "n-loop",
+            Port::Body,
+            "n-inc",
+            Port::Next,
+        ));
+        doc.edges.push(WorkflowEdge::with_ports(
+            "e-4",
+            "n-inc",
+            Port::Next,
+            "n-loop",
+            Port::Body,
+        ));
+        doc.edges.push(WorkflowEdge::with_ports(
+            "e-5",
+            "n-loop",
+            Port::Exit,
+            "end-1",
+            Port::Next,
+        ));
+        let text = serde_json::to_string_pretty(&doc).unwrap();
+        let back: WorkflowDocument = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, doc);
+        assert_eq!(back.edges[1].source_port, Some(Port::True));
+        assert_eq!(back.edges[3].target_port, Some(Port::Body));
+        let loop_node = back.node("n-loop").unwrap();
+        let json = serde_json::to_value(loop_node).unwrap();
+        assert_eq!(json["type"], "loop");
+        assert_eq!(json["mode"]["type"], "while");
+        let set_node = back.node("n-set").unwrap();
+        let json = serde_json::to_value(set_node).unwrap();
+        assert_eq!(json["type"], "setVariable");
+        assert_eq!(json["value"]["type"], "number");
+        assert_eq!(json["value"]["value"], 1.0);
+    }
+
+    #[test]
+    fn schema_one_edges_default_to_next_ports() {
+        let json = r#"{
+            "schemaVersion": 1,
+            "id": "w-old",
+            "name": "Old",
+            "createdAt": "2026-10-27T09:41:07Z",
+            "modifiedAt": "2026-10-27T09:41:07Z",
+            "nodes": [
+                { "id": "start-1", "type": "start" },
+                { "id": "n-1", "type": "delay", "durationMs": 10 },
+                { "id": "end-1", "type": "end" }
+            ],
+            "edges": [
+                { "id": "e-1", "source": "start-1", "target": "n-1" },
+                { "id": "e-2", "source": "n-1", "target": "end-1" }
+            ]
+        }"#;
+        let doc: WorkflowDocument = serde_json::from_str(json).unwrap();
+        assert!(doc.is_legacy());
+        assert_eq!(doc.edges[0].source_port(), Port::Next);
+        assert_eq!(doc.edges[0].target_port(), Port::Next);
     }
 }

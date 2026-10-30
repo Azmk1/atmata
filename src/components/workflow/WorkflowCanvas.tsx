@@ -8,9 +8,19 @@ import {
   type ReactFlowInstance,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import type { WorkflowEdge, WorkflowPosition } from "../../lib/types";
+import type {
+  WorkflowEdge,
+  WorkflowPort,
+  WorkflowPosition,
+} from "../../lib/types";
 import type { EditorNode } from "../../lib/workflow";
-import { describeNode, nodeTitleFromEditor } from "../../lib/workflow";
+import {
+  describeNode,
+  edgeSourcePort,
+  edgeTargetPort,
+  nodeTitleFromEditor,
+  PORT_LABELS,
+} from "../../lib/workflow";
 import { WorkflowNodeCard, type WorkflowFlowNode } from "./WorkflowNodeCard";
 
 // Defined once: React Flow warns when the type map changes identity every render.
@@ -21,11 +31,18 @@ interface Props {
   edges: WorkflowEdge[];
   selectedId: string | null;
   activeNodeId: string | null;
+  activeBranch: { source: string; port: WorkflowPort } | null;
+  activeLoopIteration: number | null;
   problemNodeId: string | null;
   disabled: boolean;
   onSelect: (id: string | null) => void;
   onMove: (id: string, position: WorkflowPosition) => void;
-  onConnect: (source: string, target: string) => void;
+  onConnect: (
+    source: string,
+    target: string,
+    sourcePort: WorkflowPort,
+    targetPort: WorkflowPort,
+  ) => void;
   onDeleteNode: (id: string) => void;
   onDeleteEdge: (id: string) => void;
 }
@@ -40,6 +57,8 @@ export function WorkflowCanvas({
   edges,
   selectedId,
   activeNodeId,
+  activeBranch,
+  activeLoopIteration,
   problemNodeId,
   disabled,
   onSelect,
@@ -80,21 +99,52 @@ export function WorkflowCanvas({
           active: node.id === activeNodeId,
           problem: node.id === problemNodeId,
           selected: node.id === selectedId,
+          loopIteration:
+            node.id === activeNodeId ? activeLoopIteration : undefined,
+          branch:
+            activeBranch?.source === node.id ? activeBranch.port : undefined,
         },
       })),
-    [nodes, selectedId, activeNodeId, problemNodeId],
+    [
+      nodes,
+      selectedId,
+      activeNodeId,
+      activeBranch,
+      activeLoopIteration,
+      problemNodeId,
+    ],
   );
 
   const flowEdges = useMemo<Edge[]>(
     () =>
-      edges.map((edge) => ({
-        id: edge.id,
-        source: edge.source,
-        target: edge.target,
-        type: "smoothstep",
-        style: { stroke: "#3aa8bb", strokeWidth: 1.5 },
-      })),
-    [edges],
+      edges.map((edge) => {
+        const sourcePort = edgeSourcePort(edge);
+        const targetPort = edgeTargetPort(edge);
+        const active =
+          activeBranch?.source === edge.source &&
+          activeBranch.port === sourcePort;
+        return {
+          id: edge.id,
+          source: edge.source,
+          target: edge.target,
+          sourceHandle: sourcePort,
+          targetHandle: targetPort,
+          type: "smoothstep",
+          animated: active,
+          label:
+            sourcePort === "next" && targetPort === "next"
+              ? undefined
+              : `${PORT_LABELS[sourcePort]}${
+                  targetPort === "body" ? " → body" : ""
+                }`,
+          labelStyle: { fill: "#9adbe8", fontSize: 10 },
+          labelBgStyle: { fill: "#0a1418", fillOpacity: 0.85 },
+          style: active
+            ? { stroke: "#7cf7ff", strokeWidth: 3 }
+            : { stroke: "#3aa8bb", strokeWidth: 1.5 },
+        };
+      }),
+    [edges, activeBranch],
   );
 
   return (
@@ -121,7 +171,12 @@ export function WorkflowCanvas({
         onPaneClick={() => onSelect(null)}
         onConnect={(connection) => {
           if (connection.source && connection.target) {
-            onConnect(connection.source, connection.target);
+            onConnect(
+              connection.source,
+              connection.target,
+              (connection.sourceHandle as WorkflowPort | null) ?? "next",
+              (connection.targetHandle as WorkflowPort | null) ?? "next",
+            );
           }
         }}
         onNodesChange={(changes) => {

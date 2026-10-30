@@ -1,9 +1,9 @@
 //! Visual workflow builder foundation: a versioned node graph, a validator that
-//! resolves it into one linear plan, an executor that composes the existing input
+//! resolves it into a cursor program, an executor that composes the existing input
 //! engines, and a local workflow library.
 //!
-//! Phase 3A supports a single Start → … → End path. Branches, loops, variables and
-//! triggers are deliberately absent; the schema leaves room for them.
+//! Schema 2 supports typed variables, conditions and structured bounded loops.
+//! Triggers are deliberately absent; workflow files remain data, not scripts.
 
 pub mod controller;
 pub mod executor;

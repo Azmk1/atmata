@@ -91,10 +91,18 @@ Acceptance evidence for Phase 3A.2 is recorded in [.uda-test/README.md](.uda-tes
 
 Known limits after 3A.2: target lock is Windows-only and session-only, it requires the target to be foreground and never raises it, and a focus change between the final check and the OS call remains an unavoidable race. The barrier waits at most 1.2 s and cannot release a user's physical keys.
 
-## Phase 3B: Richer workflows
+## Phase 3B.1 (implemented and Windows desktop-tested)
 
-- Branching and conditions with an explicit, validated graph interpreter
-- Variables and simple triggers, still as data rather than scripts
+- Schema 2 workflow files: up to 16 typed Number, Boolean and String variables with initial values, alongside the existing schema 1 format
+- Named ports (`next`, `true`, `false`, `body`, `exit`) and a validated cursor interpreter: branches, joins and structured loops, with only a Loop Body back-edge allowed to cycle
+- Set Variable, Increment Variable, Condition and Loop nodes; comparisons and loop conditions are typed and checked before any input is sent
+- Bounded execution: 1000 loop iterations, 8 nested loops, 100 000 steps and one hour per run, plus live variables, current branch/loop and a 50-row trace
+- Editor support: Variables panel, inspectors for the new nodes, named handles and port labels, live run values and trace; schema 1 workflows still load and are upgraded to schema 2 on save
+- Deterministic Rust and frontend tests plus real-desktop acceptance: branch selection, counted/while/nested loops, joins, invalid-graph rejection, restart persistence, schema 1 compatibility and a 50-run resource soak are recorded in [.uda-test/README.md](.uda-test/README.md)
+
+## Phase 3B: Richer workflows (remaining)
+
+- Simple triggers, still as data rather than scripts
 - Node duplication and multi-select editing
 - My Automations library on top of the saved workflow library
 - A concurrency model beyond the single input lease (per-action reservations, queueing)

@@ -2,30 +2,34 @@
 
 A free, open-source, lightweight desktop automation utility for Windows, macOS and Linux. Built with Tauri 2 (Rust backend) and React + TypeScript. No Electron, no account, no telemetry, no cloud, no AI features.
 
-## Status: Phase 3A.2
+## Status: Phase 3B.1 (Windows desktop-tested)
 
-| Area                    | State                                                                                                                  | Verified on Windows |
-| ----------------------- | ---------------------------------------------------------------------------------------------------------------------- | ------------------- |
-| Dashboard               | Working: real status for both tools, active indicator, emergency-stop control, no fabricated history                   | Desktop-tested      |
-| Auto Clicker            | Working: left/right/middle, interval, fixed count or continuous, start delay, current or fixed position, live counters | Desktop-tested      |
-| Key Presser             | Working: single keys and modifier combinations, interval, hold, start delay, fixed count or continuous, live counters  | Desktop-tested      |
-| Global hotkeys          | Start, Stop and Toggle for each tool, selected macro/workflow, recording and emergency stop; validated and persisted   | Desktop-tested      |
-| Input safety            | Shortcut-release barrier before hotkey starts; optional session-only target-window lock checked before every action    | Desktop-tested      |
-| Shared input lease      | Only one automation may send input at a time; a conflicting start is rejected with an explanation                      | Desktop-tested      |
-| Settings                | `schemaVersion` 4 with migration from Phase 1, 2A and 3A; hotkeys, selections, tool defaults, reduced motion           | Desktop-tested      |
-| Safety Center           | Informational                                                                                                          | Desktop-tested      |
-| Macro Recorder          | Record real mouse and keyboard input, edit the timeline, save locally, replay with speed, repeats and pause/resume     | Desktop-tested      |
-| Macro library           | Save, open, rename, duplicate, delete, export and import versioned macro JSON files                                    | Desktop-tested      |
-| Windows installer       | NSIS per-user installer and standalone release executable, unsigned; install, upgrade, uninstall checked               | Desktop-tested      |
-| Visual workflow builder | Drag-and-drop canvas, palette, inspector, validation, local library, import/export                                     | Desktop-tested      |
-| Workflow execution      | Linear Start → … → End runs of clicks, key presses, delays and saved macros, with pause, stop and emergency stop       | Desktop-tested      |
-| My Automations          | Placeholder: "Coming in a future phase"                                                                                | —                   |
+| Area                    | State                                                                                                                     | Verified on Windows |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------- | ------------------- |
+| Dashboard               | Working: real status for both tools, active indicator, emergency-stop control, no fabricated history                      | Desktop-tested      |
+| Auto Clicker            | Working: left/right/middle, interval, fixed count or continuous, start delay, current or fixed position, live counters    | Desktop-tested      |
+| Key Presser             | Working: single keys and modifier combinations, interval, hold, start delay, fixed count or continuous, live counters     | Desktop-tested      |
+| Global hotkeys          | Start, Stop and Toggle for each tool, selected macro/workflow, recording and emergency stop; validated and persisted      | Desktop-tested      |
+| Input safety            | Shortcut-release barrier before hotkey starts; optional session-only target-window lock checked before every action       | Desktop-tested      |
+| Shared input lease      | Only one automation may send input at a time; a conflicting start is rejected with an explanation                         | Desktop-tested      |
+| Settings                | `schemaVersion` 4 with migration from Phase 1, 2A and 3A; hotkeys, selections, tool defaults, reduced motion              | Desktop-tested      |
+| Safety Center           | Informational                                                                                                             | Desktop-tested      |
+| Macro Recorder          | Record real mouse and keyboard input, edit the timeline, save locally, replay with speed, repeats and pause/resume        | Desktop-tested      |
+| Macro library           | Save, open, rename, duplicate, delete, export and import versioned macro JSON files                                       | Desktop-tested      |
+| Windows installer       | NSIS per-user installer and standalone release executable, unsigned; install, upgrade, uninstall checked                  | Desktop-tested      |
+| Visual workflow builder | Drag-and-drop canvas, palette, inspector, validation, local library, import/export                                        | Desktop-tested      |
+| Workflow variables      | Number, Boolean and String variables with initial values, Set/Increment nodes and type-checked comparisons                | Desktop-tested      |
+| Workflow branches/loops | Condition nodes with True/False ports; counted and while loops with a structured body; bounded nesting and iterations     | Desktop-tested      |
+| Workflow execution      | Linear and graph runs of clicks, key presses, delays and saved macros; live values, current branch/loop and bounded trace | Desktop-tested      |
+| My Automations          | Placeholder: "Coming in a future phase"                                                                                   | —                   |
 
 Terminology used in this repository:
 
 - **Unit-tested** — covered by `cargo test` or `npm test` with a fake input device.
 - **Desktop-tested** — exercised against the real desktop application with real OS input, on Windows 11.
 - **Unverified** — implemented but not exercised on hardware.
+
+Phase 3B.1 adds schema-2 workflows: typed variables, Condition nodes and bounded Loop nodes. Its real-desktop acceptance run is recorded in [.uda-test/README.md](.uda-test/README.md), including exact target-side click and key counts, held-key release measurements, restart persistence, schema-1 compatibility, the invalid-graph rejection messages and the 50-run resource soak.
 
 See [ROADMAP.md](ROADMAP.md) for what comes next, [ARCHITECTURE.md](ARCHITECTURE.md) for the code layout, [PLATFORM_SUPPORT.md](PLATFORM_SUPPORT.md) for per-OS behaviour, and [SECURITY.md](SECURITY.md) for what the app does and does not touch.
 
@@ -111,10 +115,12 @@ Pause takes effect between events. Stop and the emergency-stop shortcut release 
 ## Using the Workflow Builder
 
 1. Open **Workflows** and press **New**. You get a Start and an End; drag from Start’s right-hand dot to the first node, and from the last node into End.
-2. Add nodes with the palette above the canvas: **Mouse Click**, **Key Press**, **Delay**, **Run Macro**. Select a node to edit it in the inspector.
-3. Set fixed physical coordinates for clicks, or a key/combination with a hold and repeat count. A Run Macro node uses a macro from your saved library.
-4. Press **Save** at any point: an unfinished workflow is kept as a draft. **Run** only starts when the whole path is valid.
-5. While a run is active the current node is highlighted and the panel shows progress. **Pause** takes effect at the next node boundary (or between a macro node’s own events); **Stop** and the emergency-stop shortcut release every key and button the run pressed.
+2. Declare variables in the **Variables** panel when a workflow needs to remember values: Number, Boolean or String, each with an initial value. Up to 16 per workflow.
+3. Add nodes with the palette above the canvas: **Mouse Click**, **Key Press**, **Delay**, **Run Macro**, **Set Variable**, **Increment Variable**, **Condition** and **Loop**. Select a node to edit it in the inspector.
+4. Connect named ports, not anonymous dots: an ordinary node has **Next**, a **Condition** has **True** and **False**, and a **Loop** has **Body** and **Exit**. Every path through the body must return to the Loop’s **Body** input; **Exit** continues after it.
+5. Set fixed physical coordinates for clicks, or a key/combination with a hold and repeat count. Conditions compare typed values, and loops run a fixed count or while a condition stays true. A Run Macro node uses a macro from your saved library.
+6. Press **Save** at any point: an unfinished workflow is kept as a draft. **Run** only starts when the whole graph is valid.
+7. While a run is active the current node is highlighted; the panel shows progress, live variable values, the last branch or loop, and a bounded execution trace. **Pause** takes effect at the next node boundary (or between a macro node’s own events); **Stop** and the emergency-stop shortcut release every key and button the run pressed.
 
 A running workflow owns input for its whole duration, so the Auto Clicker, Key Presser, Macro Recorder and macro playback are refused until it stops. Without target lock, fixed coordinates hit whatever is at that screen point if a window moves; turn on Input safety to make that a refusal instead.
 
@@ -161,16 +167,20 @@ If the recorder cannot keep up, it counts dropped events and says so instead of 
 
 ## Workflow limits
 
-| Limit                     | Value                                                     |
-| ------------------------- | --------------------------------------------------------- |
-| Nodes per workflow        | 200                                                       |
-| Connections               | 400                                                       |
-| Delay node                | 10 minutes each, 1 hour in total per run                  |
-| Clicks per Mouse Click    | 1–1000, interval 0–60 000 ms                              |
-| Key repeats per Key Press | 1–1000, hold 0–3000 ms, interval 0–60 000 ms              |
-| Run Macro node            | repeats 1–1000, speed 0.1×–8×                             |
-| Workflow file size        | 512 KiB                                                   |
-| Path shape                | One Start, one End, one linear path, no branches or loops |
+| Limit                     | Value                                                                    |
+| ------------------------- | ------------------------------------------------------------------------ |
+| Nodes per workflow        | 200                                                                      |
+| Connections               | 400                                                                      |
+| Variables                 | 16; names 32 characters; String values 200 characters                    |
+| Condition                 | One True and one False connection; comparisons must use matching types   |
+| Loop                      | Count 0–1000, while limited to 1000 iterations, up to 8 nested loops     |
+| Run bounds                | 100 000 steps and 1 hour per run                                         |
+| Delay node                | 10 minutes each, 1 hour in total per run                                 |
+| Clicks per Mouse Click    | 1–1000, interval 0–60 000 ms                                             |
+| Key repeats per Key Press | 1–1000, hold 0–3000 ms, interval 0–60 000 ms                             |
+| Run Macro node            | repeats 1–1000, speed 0.1×–8×                                            |
+| Workflow file size        | 512 KiB                                                                  |
+| Path shape                | One Start, one End, joins allowed; only a Loop Body back-edge may repeat |
 
 ## Recording privacy
 
@@ -244,7 +254,9 @@ Limits of that evidence: one machine, one display scale, no code signing, and ma
 - A macro records one canonical key per event. Left and right variants of a modifier collapse to the same name, keys outside the supported list are not recorded, and characters produced by a different keyboard layout are replayed as the named key, not the character.
 - Macro playback timing is best-effort like every other automation: waits wake every 5 ms, and an OS input call already in flight cannot be interrupted.
 - **Export** hands the file to the webview's download handling, so it lands in the system download folder. The app does not prompt for a location, and it never overwrites a saved macro: exports are copies.
-- Workflows execute **linearly** in this phase: no conditions, variables, loops, triggers or branching. Branches and loops are rejected with an explanation rather than guessed at.
+- Workflows are deterministic data: there are no triggers, scripts, expressions, sub-workflows or image recognition. Conditions compare typed values, and loops are bounded by a fixed count or a while condition.
+- Variables live for one run, start from their declared initial values, and are not persisted between runs or shared across workflows.
+- A Loop has exactly one Body entry, one Body back-edge and one Exit. Every path in the body must return to the Loop; a branch that leaves the body is rejected. Nested loops are limited to 8 levels.
 - A workflow owns the input lease for its whole run. Recording cannot start in parallel; there is no queueing.
 - Workflow click coordinates are physical and fixed. With target lock off there is no foreground-window guard, so a moved window means the click lands somewhere else; with it on, a covered or out-of-bounds point stops the run.
 - Workflow pause is a node-boundary pause (and event-boundary inside a macro). A Key Press hold finishes before the pause, deliberately, so pausing cannot leave a key down.

@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { WorkflowBuilderPage } from "./WorkflowBuilderPage";
@@ -25,6 +26,7 @@ const mocks = vi.hoisted(() => ({
   workflowResume: vi.fn(),
   workflowStatus: vi.fn(),
   macroList: vi.fn(),
+  canvasMounts: { count: 0 },
 }));
 
 vi.mock("../lib/api", () => ({
@@ -53,41 +55,46 @@ vi.mock("../components/workflow/WorkflowCanvas", () => ({
     onSelect: (id: string) => void;
     onConnect: (source: string, target: string) => void;
     onDeleteNode: (id: string) => void;
-  }) => (
-    <div data-testid="mock-canvas">
-      {nodes.map((node) => (
+  }) => {
+    useEffect(() => {
+      mocks.canvasMounts.count += 1;
+    }, []);
+    return (
+      <div data-testid="mock-canvas">
+        {nodes.map((node) => (
+          <button
+            key={node.id}
+            type="button"
+            data-testid={`mock-node-${node.id}`}
+            data-kind={node.kind.type}
+            data-active={node.id === activeNodeId ? "true" : undefined}
+            onClick={() => onSelect(node.id)}
+          >
+            {node.id}
+          </button>
+        ))}
         <button
-          key={node.id}
           type="button"
-          data-testid={`mock-node-${node.id}`}
-          data-kind={node.kind.type}
-          data-active={node.id === activeNodeId ? "true" : undefined}
-          onClick={() => onSelect(node.id)}
-        >
-          {node.id}
-        </button>
-      ))}
-      <button
-        type="button"
-        data-testid="mock-connect"
-        onClick={() => {
-          const first = nodes.find((n) => n.kind.type === "start");
-          const target = nodes.find((n) => n.kind.type === "delay");
-          if (first && target) onConnect(first.id, target.id);
-        }}
-      />
-      <button
-        type="button"
-        data-testid="mock-delete-delay"
-        onClick={() => {
-          const target = nodes.find((n) => n.kind.type === "delay");
-          if (target) onDeleteNode(target.id);
-        }}
-      />
-      <span data-testid="mock-edge-count">{edges.length}</span>
-      <span data-testid="mock-problem">{problemNodeId ?? "none"}</span>
-    </div>
-  ),
+          data-testid="mock-connect"
+          onClick={() => {
+            const first = nodes.find((n) => n.kind.type === "start");
+            const target = nodes.find((n) => n.kind.type === "delay");
+            if (first && target) onConnect(first.id, target.id);
+          }}
+        />
+        <button
+          type="button"
+          data-testid="mock-delete-delay"
+          onClick={() => {
+            const target = nodes.find((n) => n.kind.type === "delay");
+            if (target) onDeleteNode(target.id);
+          }}
+        />
+        <span data-testid="mock-edge-count">{edges.length}</span>
+        <span data-testid="mock-problem">{problemNodeId ?? "none"}</span>
+      </div>
+    );
+  },
 }));
 
 const idleStatus: WorkflowStatus = {
@@ -153,6 +160,7 @@ async function openNew() {
 describe("WorkflowBuilderPage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mocks.canvasMounts.count = 0;
     vi.spyOn(window, "confirm").mockReturnValue(true);
     mocks.workflowStatus.mockResolvedValue(idleStatus);
     mocks.workflowList.mockResolvedValue([]);
@@ -221,6 +229,27 @@ describe("WorkflowBuilderPage", () => {
     expect(screen.getByTestId("mock-edge-count")).toHaveTextContent("0");
   });
 
+  it("remounts the canvas when a different workflow is opened", async () => {
+    const second = { ...connectedDoc(), id: "w-2-fedcba", name: "Second" };
+    mocks.workflowList.mockResolvedValue([
+      summary(connectedDoc()),
+      summary(second),
+    ]);
+    mocks.workflowLoad.mockImplementation((id: string) =>
+      Promise.resolve(id === second.id ? second : connectedDoc()),
+    );
+    render(<WorkflowBuilderPage />);
+    fireEvent.click(await screen.findByTestId("wf-open-Connected"));
+    await screen.findByTestId("mock-node-n-delay");
+    expect(mocks.canvasMounts.count).toBe(1);
+
+    fireEvent.click(screen.getByTestId("wf-open-Second"));
+    await waitFor(() =>
+      expect(mocks.workflowLoad).toHaveBeenLastCalledWith(second.id),
+    );
+    await waitFor(() => expect(mocks.canvasMounts.count).toBe(2));
+  });
+
   it("opens a saved workflow from the library", async () => {
     mocks.workflowList.mockResolvedValue([summary(connectedDoc())]);
     render(<WorkflowBuilderPage />);
@@ -237,7 +266,9 @@ describe("WorkflowBuilderPage", () => {
     fireEvent.click(screen.getByTestId("wf-add-delay"));
     fireEvent.click(screen.getByTestId("wf-run"));
     const alert = await screen.findByTestId("wf-error");
-    expect(alert).toHaveTextContent("Start node needs exactly one outgoing");
+    expect(alert).toHaveTextContent(
+      "The Start node needs exactly one Next connection",
+    );
     expect(screen.getByTestId("mock-problem")).toHaveTextContent("start-1");
     expect(mocks.workflowRun).not.toHaveBeenCalled();
   });
@@ -314,6 +345,136 @@ describe("WorkflowBuilderPage", () => {
     expect(await screen.findByTestId("wf-library-error")).toHaveTextContent(
       "not a valid workflow file",
     );
+  });
+
+  it("adds a typed variable, keeps its input focused and uses it in a node", async () => {
+    await openNew();
+    fireEvent.click(screen.getByTestId("wf-add-variable-number"));
+    const name = await screen.findByTestId("wf-variable-name-0");
+    name.focus();
+    fireEvent.change(name, { target: { value: "attempts" } });
+    expect(screen.getByTestId("wf-variable-name-0")).toHaveFocus();
+    expect(screen.getByTestId("wf-variable-name-0")).toHaveValue("attempts");
+    fireEvent.change(screen.getByTestId("wf-variable-value-0"), {
+      target: { value: "4" },
+    });
+
+    fireEvent.click(screen.getByTestId("wf-add-setVariable"));
+    expect(await screen.findByTestId("wf-field-variable")).toHaveValue(
+      "attempts",
+    );
+    fireEvent.change(screen.getByTestId("wf-field-value"), {
+      target: { value: "7" },
+    });
+
+    fireEvent.click(screen.getByTestId("wf-save"));
+    await waitFor(() => expect(mocks.workflowSave).toHaveBeenCalledTimes(1));
+    const sent = mocks.workflowSave.mock.calls[0][0] as WorkflowDocument;
+    expect(sent.schemaVersion).toBe(2);
+    expect(sent.variables).toEqual([
+      {
+        name: "attempts",
+        kind: "number",
+        initial: { type: "number", value: 4 },
+      },
+    ]);
+    expect(
+      sent.nodes.find((node) => node.type === "setVariable"),
+    ).toMatchObject({
+      name: "attempts",
+      value: { type: "number", value: 7 },
+    });
+  });
+
+  it("edits a condition and a loop with the new node kinds", async () => {
+    await openNew();
+    fireEvent.click(screen.getByTestId("wf-add-variable-boolean"));
+    fireEvent.change(screen.getByTestId("wf-variable-name-0"), {
+      target: { value: "enabled" },
+    });
+    fireEvent.click(screen.getByTestId("wf-add-variable-boolean"));
+    fireEvent.change(screen.getByTestId("wf-variable-name-1"), {
+      target: { value: "armed" },
+    });
+
+    fireEvent.click(screen.getByTestId("wf-add-condition"));
+    expect(await screen.findByTestId("wf-field-cond-left")).toHaveValue(
+      "enabled",
+    );
+    expect(screen.getByTestId("wf-field-cond-op")).toHaveValue("isTrue");
+    expect(screen.queryByTestId("wf-field-cond-right")).toBeNull();
+    fireEvent.change(screen.getByTestId("wf-field-cond-op"), {
+      target: { value: "eq" },
+    });
+    expect(screen.getByTestId("wf-field-cond-right")).toHaveValue("false");
+    fireEvent.change(screen.getByTestId("wf-field-cond-right-source"), {
+      target: { value: "armed" },
+    });
+    expect(screen.getByTestId("wf-field-cond-right-source")).toHaveValue(
+      "armed",
+    );
+    expect(screen.queryByTestId("wf-field-cond-right")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("wf-add-loop"));
+    expect(await screen.findByTestId("wf-field-loop-mode")).toHaveValue(
+      "while",
+    );
+    fireEvent.change(screen.getByTestId("wf-field-loop-mode"), {
+      target: { value: "count" },
+    });
+    fireEvent.change(screen.getByTestId("wf-field-loop-count"), {
+      target: { value: "2" },
+    });
+
+    fireEvent.click(screen.getByTestId("wf-save"));
+    await waitFor(() => expect(mocks.workflowSave).toHaveBeenCalledTimes(1));
+    const sent = mocks.workflowSave.mock.calls[0][0] as WorkflowDocument;
+    expect(sent.nodes.find((node) => node.type === "condition")).toMatchObject({
+      condition: {
+        left: { source: "variable", name: "enabled" },
+        op: "eq",
+        right: { source: "variable", name: "armed" },
+      },
+    });
+    expect(sent.nodes.find((node) => node.type === "loop")).toMatchObject({
+      mode: { type: "count", count: 2 },
+    });
+  });
+
+  it("shows live variable values and the bounded trace from the runner", async () => {
+    mocks.workflowStatus.mockResolvedValue({
+      state: "completed",
+      workflowId: "w-1-abcdef",
+      workflowName: "Program",
+      progress: {
+        index: 3,
+        total: 3,
+        completed: 3,
+        nodeId: null,
+        step: 4,
+        maxSteps: 100000,
+        elapsedMs: 1250,
+        variables: { counter: { type: "number", value: 2 } },
+        trace: [
+          {
+            step: 1,
+            nodeId: "n-set",
+            title: "Set counter",
+            action: "setVariable",
+            event: "completed",
+          },
+        ],
+      },
+      paused: false,
+      message: null,
+    });
+    render(<WorkflowBuilderPage />);
+    expect(await screen.findByTestId("wf-live-variables")).toHaveTextContent(
+      "counter = 2",
+    );
+    expect(screen.getByTestId("wf-step")).toHaveTextContent("4");
+    expect(screen.getByText("Execution trace (1)")).toBeInTheDocument();
+    expect(screen.getByText("1 · setVariable · completed")).toBeInTheDocument();
   });
 
   it("asks before discarding unsaved changes when creating another workflow", async () => {

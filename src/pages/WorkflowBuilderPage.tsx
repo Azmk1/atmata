@@ -4,22 +4,34 @@ import {
   Circle,
   Clock,
   FilePlus,
+  GitBranch,
   Keyboard,
   MousePointerClick,
   Pause,
   Play,
+  Plus,
+  Repeat,
   Save,
   Square,
+  Variable,
 } from "lucide-react";
 import { useWorkflowEditor } from "../hooks/useWorkflowEditor";
 import { WorkflowCanvas } from "../components/workflow/WorkflowCanvas";
 import { WorkflowInspector } from "../components/workflow/WorkflowInspector";
 import { WorkflowLibraryPanel } from "../components/workflow/WorkflowLibraryPanel";
-import { MAX_SPEED, MIN_SPEED, NODE_LABELS } from "../lib/workflow";
+import { WorkflowVariablesPanel } from "../components/workflow/WorkflowVariablesPanel";
+import {
+  formatValue,
+  MAX_SPEED,
+  MIN_SPEED,
+  NODE_LABELS,
+  nodeTitleFromEditor,
+} from "../lib/workflow";
 import { ShortcutHints } from "../components/ShortcutHints";
 import type {
   AppSettings,
   WorkflowNodeType,
+  WorkflowPort,
   WorkflowStatus,
 } from "../lib/types";
 
@@ -28,6 +40,10 @@ const PALETTE: { type: WorkflowNodeType; icon: typeof Circle }[] = [
   { type: "keyPress", icon: Keyboard },
   { type: "delay", icon: Clock },
   { type: "runMacro", icon: Play },
+  { type: "setVariable", icon: Variable },
+  { type: "incrementVariable", icon: Plus },
+  { type: "condition", icon: GitBranch },
+  { type: "loop", icon: Repeat },
 ];
 
 /// The visual workflow builder. Every action goes through `useWorkflowEditor`, which
@@ -45,18 +61,31 @@ export function WorkflowBuilderPage({ settings }: { settings?: AppSettings }) {
   const activeNode =
     editor.nodes.find((node) => node.id === activeNodeId) ?? null;
   const editable = !editor.running && !editor.busy;
+  const branchValue = status.progress.branch;
+  const branchPort: WorkflowPort | null =
+    branchValue === "true" ||
+    branchValue === "false" ||
+    branchValue === "body" ||
+    branchValue === "exit"
+      ? branchValue
+      : null;
+  const activeBranch =
+    status.progress.branchSource && branchPort
+      ? { source: status.progress.branchSource, port: branchPort }
+      : null;
+  const liveVariables = status.progress.variables ?? {};
 
   return (
     <div className="mx-auto flex max-w-[1400px] flex-col gap-3 min-[1400px]:gap-5">
       <header>
         <p className="hud-label text-arcane">
-          Workflow Builder · Linear execution · Local data only
+          Workflow Builder · Typed variables · Bounded branches and loops
         </p>
         <h2 className="mt-1 text-2xl font-semibold tracking-wide">
           Build, connect and run
         </h2>
         <p className="mt-1 hidden text-sm text-muted min-[1400px]:block">
-          A workflow runs Start → … → End on your own machine. One tool owns
+          Connect named ports to build a deterministic program. One tool owns
           input at a time, and the emergency stop releases everything.
         </p>
         {settings && (
@@ -138,13 +167,47 @@ export function WorkflowBuilderPage({ settings }: { settings?: AppSettings }) {
             </p>
           </div>
           <div>
+            <p className="hud-label">Step</p>
+            <p
+              className="hud-value text-base font-semibold"
+              data-testid="wf-step"
+            >
+              {status.progress.step ?? 0}
+              <span className="text-xs font-normal text-muted">
+                {" / "}
+                {status.progress.maxSteps ?? "—"}
+              </span>
+            </p>
+          </div>
+          <div>
             <p className="hud-label">Current node</p>
             <p
               className="hud-value max-w-[16rem] truncate text-base font-semibold min-[1400px]:text-lg"
               data-testid="wf-active-node"
-              title={activeNode ? NODE_LABELS[activeNode.kind.type] : undefined}
+              title={activeNode ? nodeTitleFromEditor(activeNode) : undefined}
             >
               {activeNode ? NODE_LABELS[activeNode.kind.type] : "—"}
+            </p>
+          </div>
+          <div>
+            <p className="hud-label">Loop / branch</p>
+            <p
+              className="hud-value text-sm font-medium"
+              data-testid="wf-loop-branch"
+            >
+              {status.progress.loopId
+                ? `${status.progress.loopId} #${status.progress.loopIteration ?? 0}`
+                : "—"}
+              {status.progress.branch ? ` · ${status.progress.branch}` : ""}
+            </p>
+          </div>
+          <div>
+            <p className="hud-label">Elapsed</p>
+            <p
+              className="hud-value text-sm font-medium"
+              data-testid="wf-elapsed"
+            >
+              {formatElapsed(status.progress.elapsedMs ?? 0)}
             </p>
           </div>
         </div>
@@ -194,6 +257,38 @@ export function WorkflowBuilderPage({ settings }: { settings?: AppSettings }) {
           >
             {status.message}
           </p>
+        )}
+        {Object.keys(liveVariables).length > 0 && (
+          <div className="w-full border-t border-primary/15 pt-2">
+            <p className="hud-label">Live variables</p>
+            <div
+              className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs"
+              data-testid="wf-live-variables"
+            >
+              {Object.entries(liveVariables).map(([name, value]) => (
+                <span key={name}>
+                  <span className="text-muted">{name} = </span>
+                  <span className="font-medium text-primary">
+                    {formatValue(value)}
+                  </span>
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+        {status.progress.trace && status.progress.trace.length > 0 && (
+          <details className="w-full border-t border-primary/15 pt-2 text-xs">
+            <summary className="cursor-pointer text-muted hover:text-text">
+              Execution trace ({status.progress.trace.length})
+            </summary>
+            <ol className="mt-1 max-h-32 overflow-auto font-mono text-[0.65rem] text-muted">
+              {status.progress.trace.map((entry, index) => (
+                <li key={`${entry.step}-${entry.nodeId}-${index}`}>
+                  {entry.step} · {entry.action} · {entry.event}
+                </li>
+              ))}
+            </ol>
+          </details>
         )}
       </section>
 
@@ -279,11 +374,13 @@ export function WorkflowBuilderPage({ settings }: { settings?: AppSettings }) {
 
             {showHelp && (
               <p className="text-xs text-muted" data-testid="wf-limits">
-                Up to 200 nodes, one Start and one End, a single linear path,
-                delays up to ten minutes each and one hour in total. Playback
-                speed {MIN_SPEED}×–{MAX_SPEED}×, repeats up to 1000. Windows
-                input timing is not hard real-time and fixed coordinates hit
-                whatever is at that point.
+                Up to 200 nodes, one Start and one End, named Next/True/False/
+                Body/Exit ports, up to 16 typed variables, 1000 loop iterations,
+                100000 steps and one hour per run. Delays are up to ten minutes
+                each and one hour in total. Playback speed {MIN_SPEED}×–
+                {MAX_SPEED}×, repeats up to 1000. Windows input timing is not
+                hard real-time and fixed coordinates hit whatever is at that
+                point.
               </p>
             )}
 
@@ -324,11 +421,16 @@ export function WorkflowBuilderPage({ settings }: { settings?: AppSettings }) {
               Nothing to draw yet.
             </div>
           ) : (
+            // A new document needs a fresh flow surface: React Flow keeps the previous
+            // viewport and can hide nodes outside it before they are measured.
             <WorkflowCanvas
+              key={editor.meta.id}
               nodes={editor.nodes}
               edges={editor.edges}
               selectedId={editor.selected}
               activeNodeId={activeNodeId}
+              activeBranch={activeBranch}
+              activeLoopIteration={status.progress.loopIteration ?? null}
               problemNodeId={editor.problemNodeId}
               disabled={!editable}
               onSelect={editor.select}
@@ -340,10 +442,23 @@ export function WorkflowBuilderPage({ settings }: { settings?: AppSettings }) {
           )}
         </div>
 
-        <div className="order-3 min-w-0">
+        <div className="order-3 flex min-w-0 flex-col gap-3">
+          <WorkflowVariablesPanel
+            variables={editor.variables}
+            disabled={!editable}
+            onAdd={editor.addVariable}
+            onUpdate={editor.updateVariable}
+            onRemove={editor.removeVariable}
+          />
           <WorkflowInspector
             node={editor.selectedNode}
             macros={editor.macros}
+            variables={editor.variables}
+            problem={
+              editor.error && editor.problemNodeId === editor.selected
+                ? editor.error
+                : null
+            }
             disabled={!editable}
             onChange={(kind) => {
               if (editor.selected) editor.updateNodeKind(editor.selected, kind);
@@ -393,12 +508,21 @@ function runLabel(status: WorkflowStatus): string {
 }
 
 function progressLabel(status: WorkflowStatus): string {
-  const { index, total, completed } = status.progress;
+  const { completed, step, total } = status.progress;
   if (status.state === "idle") return "—";
+  const action = `${completed} action${completed === 1 ? "" : "s"}`;
   if (status.state === "running" || status.state === "stopping") {
-    return total === 0
-      ? "0 nodes"
-      : `Node ${index + 1} / ${total} · ${completed} done`;
+    return total === 0 ? "No actions" : `${action} · ${total} nodes`;
   }
-  return `${completed} / ${total} nodes`;
+  return `${action} · ${step ?? 0} steps`;
+}
+
+function formatElapsed(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return "0 ms";
+  if (ms < 1000) return `${Math.round(ms)} ms`;
+  const seconds = Math.floor(ms / 1000);
+  const minutes = Math.floor(seconds / 60);
+  return minutes > 0
+    ? `${minutes}m ${seconds % 60}s`
+    : `${seconds}.${Math.floor((ms % 1000) / 100)}s`;
 }

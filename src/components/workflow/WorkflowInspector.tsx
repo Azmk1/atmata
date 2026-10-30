@@ -1,19 +1,32 @@
 import { Trash2 } from "lucide-react";
 import type {
   MacroSummary,
+  WorkflowComparison,
+  WorkflowCondition,
   WorkflowNodeKind,
   WorkflowNodeType,
+  WorkflowOperand,
+  WorkflowProblem,
+  WorkflowVariable,
+  WorkflowVariableType,
+  WorkflowVariableValue,
 } from "../../lib/types";
 import {
+  COMPARISON_OPTIONS,
+  defaultValue,
+  isBooleanComparison,
   MAX_CLICK_COUNT,
   MAX_CLICK_INTERVAL_MS,
   MAX_COORDINATE,
   MAX_KEY_COUNT,
   MAX_KEY_HOLD_MS,
   MAX_KEY_INTERVAL_MS,
+  MAX_LOOP_COUNT,
+  MAX_LOOP_ITERATIONS,
   MAX_NODE_DELAY_MS,
   MAX_REPEAT,
   MAX_SPEED,
+  MAX_STRING_VALUE_CHARS,
   MIN_SPEED,
   NODE_LABELS,
   type EditorNode,
@@ -22,6 +35,8 @@ import {
 interface Props {
   node: EditorNode | null;
   macros: MacroSummary[];
+  variables: WorkflowVariable[];
+  problem: WorkflowProblem | null;
   disabled: boolean;
   onChange: (kind: WorkflowNodeKind) => void;
   onLabel: (label: string) => void;
@@ -33,6 +48,8 @@ interface Props {
 export function WorkflowInspector({
   node,
   macros,
+  variables,
+  problem,
   disabled,
   onChange,
   onLabel,
@@ -55,6 +72,9 @@ export function WorkflowInspector({
 
   const kind = node.kind;
   const type: WorkflowNodeType = kind.type;
+  const numberVariables = variables.filter(
+    (variable) => variable.kind === "number",
+  );
 
   return (
     <section
@@ -66,9 +86,7 @@ export function WorkflowInspector({
         <div>
           <p className="hud-label">{NODE_LABELS[type]}</p>
           <h3 className="mt-1 font-semibold" data-testid="wf-inspector-title">
-            {type === "start" || type === "end"
-              ? NODE_LABELS[type]
-              : NODE_LABELS[type]}
+            {NODE_LABELS[type]}
           </h3>
         </div>
         <button
@@ -82,6 +100,16 @@ export function WorkflowInspector({
           <Trash2 size={15} aria-hidden="true" />
         </button>
       </div>
+
+      {problem && (
+        <p
+          role="alert"
+          data-testid="wf-node-problem"
+          className="rounded-md border border-danger/40 bg-danger/10 p-2 text-xs text-danger"
+        >
+          {problem.message}
+        </p>
+      )}
 
       <label className="flex flex-col gap-1 text-sm">
         <span className="font-medium">Label (optional)</span>
@@ -292,11 +320,152 @@ export function WorkflowInspector({
         </>
       )}
 
+      {kind.type === "setVariable" && (
+        <>
+          <VariableSelect
+            label="Variable"
+            testId="wf-field-variable"
+            value={kind.name}
+            variables={variables}
+            disabled={disabled}
+            onChange={(name) => {
+              const variable = variables.find((v) => v.name === name);
+              onChange({
+                ...kind,
+                name,
+                value: defaultValue(variable?.kind ?? "number"),
+              });
+            }}
+          />
+          <ValueEditor
+            label="Value"
+            testId="wf-field-value"
+            value={kind.value}
+            disabled={disabled}
+            onChange={(value) => onChange({ ...kind, value })}
+          />
+          <p className="text-xs text-muted">
+            Values are typed workflow-local data. They are never interpreted as
+            code.
+          </p>
+        </>
+      )}
+
+      {kind.type === "incrementVariable" && (
+        <>
+          <label className="flex flex-col gap-1 text-sm">
+            <span className="font-medium">Number variable</span>
+            <select
+              value={kind.name}
+              disabled={disabled}
+              onChange={(e) => onChange({ ...kind, name: e.target.value })}
+              data-testid="wf-field-increment-variable"
+              className="focus-ring rounded-md border border-primary/30 bg-bg px-3 py-2 text-sm disabled:opacity-50"
+            >
+              <option value="">Choose a variable…</option>
+              {numberVariables.map((variable) => (
+                <option key={variable.name} value={variable.name}>
+                  {variable.name}
+                </option>
+              ))}
+              {kind.name !== "" &&
+                !numberVariables.some(
+                  (variable) => variable.name === kind.name,
+                ) && <option value={kind.name}>{kind.name} (missing)</option>}
+            </select>
+          </label>
+          <NumberField
+            label="Add"
+            testId="wf-field-increment-by"
+            value={kind.by}
+            min={-1000000}
+            max={1000000}
+            step={1}
+            disabled={disabled}
+            onChange={(by) => onChange({ ...kind, by })}
+          />
+          <p className="text-xs text-muted">
+            Overflow is refused at run time; keep increments finite.
+          </p>
+        </>
+      )}
+
+      {kind.type === "condition" && (
+        <>
+          <ConditionEditor
+            condition={kind.condition}
+            variables={variables}
+            disabled={disabled}
+            onChange={(condition) => onChange({ ...kind, condition })}
+          />
+          <p className="text-xs text-muted">
+            True and False are separate named outputs. Only the selected branch
+            runs.
+          </p>
+        </>
+      )}
+
+      {kind.type === "loop" && (
+        <>
+          <label className="flex flex-col gap-1 text-sm">
+            <span className="font-medium">Loop mode</span>
+            <select
+              value={kind.mode.type}
+              disabled={disabled}
+              onChange={(e) =>
+                onChange({
+                  ...kind,
+                  mode:
+                    e.target.value === "count"
+                      ? { type: "count", count: 3 }
+                      : {
+                          type: "while",
+                          condition: defaultConditionFor(variables),
+                        },
+                })
+              }
+              data-testid="wf-field-loop-mode"
+              className="focus-ring rounded-md border border-primary/30 bg-bg px-3 py-2 text-sm disabled:opacity-50"
+            >
+              <option value="count">Fixed count</option>
+              <option value="while">While condition</option>
+            </select>
+          </label>
+          {kind.mode.type === "count" ? (
+            <NumberField
+              label="Iterations (0 skips the body)"
+              testId="wf-field-loop-count"
+              value={kind.mode.count}
+              min={0}
+              max={MAX_LOOP_COUNT}
+              disabled={disabled}
+              onChange={(count) =>
+                onChange({ ...kind, mode: { type: "count", count } })
+              }
+            />
+          ) : (
+            <ConditionEditor
+              condition={kind.mode.condition}
+              variables={variables}
+              disabled={disabled}
+              onChange={(condition) =>
+                onChange({ ...kind, mode: { type: "while", condition } })
+              }
+            />
+          )}
+          <p className="text-xs text-muted">
+            Body returns to this Loop through its Body input; Exit continues
+            after the loop. While loops stop at {MAX_LOOP_ITERATIONS}{" "}
+            iterations.
+          </p>
+        </>
+      )}
+
       {(kind.type === "start" || kind.type === "end") && (
         <p className="text-sm text-muted">
           {kind.type === "start"
-            ? "Entry point. It has no settings; connect it to the first action."
-            : "Exit point. A workflow needs exactly one of each."}
+            ? "Entry point. It has no settings; connect its Next output to the first action."
+            : "Exit point. A workflow needs exactly one Start and one End."}
         </p>
       )}
 
@@ -305,6 +474,323 @@ export function WorkflowInspector({
         {Math.round(node.position.y)}
       </p>
     </section>
+  );
+}
+
+function VariableSelect({
+  label,
+  testId,
+  value,
+  variables,
+  disabled,
+  onChange,
+}: {
+  label: string;
+  testId: string;
+  value: string;
+  variables: WorkflowVariable[];
+  disabled: boolean;
+  onChange: (name: string) => void;
+}) {
+  return (
+    <label className="flex flex-col gap-1 text-sm">
+      <span className="font-medium">{label}</span>
+      <select
+        value={value}
+        disabled={disabled}
+        onChange={(e) => onChange(e.target.value)}
+        data-testid={testId}
+        className="focus-ring rounded-md border border-primary/30 bg-bg px-3 py-2 text-sm disabled:opacity-50"
+      >
+        <option value="">Choose a variable…</option>
+        {variables.map((variable) => (
+          <option key={variable.name} value={variable.name}>
+            {variable.name} ({variable.kind})
+          </option>
+        ))}
+        {value !== "" &&
+          !variables.some((variable) => variable.name === value) && (
+            <option value={value}>{value} (missing)</option>
+          )}
+      </select>
+      {variables.length === 0 && (
+        <span className="text-xs text-warn">
+          Add a variable in the Variables panel before using this node.
+        </span>
+      )}
+    </label>
+  );
+}
+
+function ValueEditor({
+  label,
+  testId,
+  value,
+  disabled,
+  onChange,
+}: {
+  label: string;
+  testId: string;
+  value: WorkflowVariableValue;
+  disabled: boolean;
+  onChange: (value: WorkflowVariableValue) => void;
+}) {
+  return (
+    <div className="flex flex-col gap-1 text-sm">
+      <span className="font-medium">{label}</span>
+      <div className="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-2">
+        <select
+          value={value.type}
+          disabled={disabled}
+          aria-label={`${label} type`}
+          data-testid={`${testId}-type`}
+          onChange={(e) => {
+            const type = e.target.value as WorkflowVariableType;
+            onChange(defaultValue(type));
+          }}
+          className="focus-ring rounded-md border border-primary/30 bg-bg px-2 py-2 text-sm disabled:opacity-50"
+        >
+          <option value="number">Number</option>
+          <option value="boolean">Boolean</option>
+          <option value="string">String</option>
+        </select>
+        {value.type === "boolean" ? (
+          <select
+            value={value.value ? "true" : "false"}
+            disabled={disabled}
+            aria-label={label}
+            data-testid={testId}
+            onChange={(e) =>
+              onChange({ type: "boolean", value: e.target.value === "true" })
+            }
+            className="focus-ring rounded-md border border-primary/30 bg-bg px-2 py-2 text-sm disabled:opacity-50"
+          >
+            <option value="true">true</option>
+            <option value="false">false</option>
+          </select>
+        ) : value.type === "number" ? (
+          <input
+            type="number"
+            value={Number.isFinite(value.value) ? value.value : ""}
+            disabled={disabled}
+            aria-label={label}
+            data-testid={testId}
+            onChange={(e) =>
+              onChange({ type: "number", value: Number(e.target.value) })
+            }
+            className="focus-ring rounded-md border border-primary/30 bg-bg px-2 py-2 text-sm tabular-nums disabled:opacity-50"
+          />
+        ) : (
+          <input
+            value={value.value}
+            maxLength={MAX_STRING_VALUE_CHARS}
+            disabled={disabled}
+            aria-label={label}
+            data-testid={testId}
+            onChange={(e) =>
+              onChange({ type: "string", value: e.target.value })
+            }
+            className="focus-ring rounded-md border border-primary/30 bg-bg px-2 py-2 text-sm disabled:opacity-50"
+          />
+        )}
+      </div>
+    </div>
+  );
+}
+
+function defaultConditionFor(variables: WorkflowVariable[]): WorkflowCondition {
+  const variable = variables[0];
+  if (!variable) {
+    return {
+      left: { source: "literal", value: { type: "boolean", value: true } },
+      op: "isTrue",
+    };
+  }
+  if (variable.kind === "boolean") {
+    return {
+      left: { source: "variable", name: variable.name },
+      op: "isTrue",
+    };
+  }
+  return {
+    left: { source: "variable", name: variable.name },
+    op: variable.kind === "number" ? "lt" : "eq",
+    right: { source: "literal", value: defaultValue(variable.kind) },
+  };
+}
+
+function leftType(
+  condition: WorkflowCondition,
+  variables: WorkflowVariable[],
+): WorkflowVariableType {
+  const left = condition.left;
+  if (left.source === "literal") return left.value.type;
+  return (
+    variables.find((variable) => variable.name === left.name)?.kind ?? "number"
+  );
+}
+
+function defaultRight(
+  condition: WorkflowCondition,
+  variables: WorkflowVariable[],
+): WorkflowOperand {
+  return {
+    source: "literal",
+    value: defaultValue(leftType(condition, variables)),
+  };
+}
+
+function ConditionEditor({
+  condition,
+  variables,
+  disabled,
+  onChange,
+}: {
+  condition: WorkflowCondition;
+  variables: WorkflowVariable[];
+  disabled: boolean;
+  onChange: (condition: WorkflowCondition) => void;
+}) {
+  const setLeft = (operand: WorkflowOperand) => {
+    const next = { ...condition, left: operand };
+    if (!isBooleanComparison(condition.op) && !next.right) {
+      next.right = defaultRight(next, variables);
+    }
+    onChange(next);
+  };
+  const setOp = (op: WorkflowComparison) => {
+    if (isBooleanComparison(op)) {
+      const next = { ...condition, op };
+      delete next.right;
+      onChange(next);
+      return;
+    }
+    onChange({
+      ...condition,
+      op,
+      right: condition.right ?? defaultRight(condition, variables),
+    });
+  };
+  return (
+    <div className="flex flex-col gap-2 rounded-lg border border-primary/20 p-2">
+      <label className="flex flex-col gap-1 text-sm">
+        <span className="font-medium">Left value</span>
+        <select
+          value={
+            condition.left.source === "variable" ? condition.left.name : ""
+          }
+          disabled={disabled}
+          onChange={(e) => {
+            if (e.target.value === "") {
+              setLeft({ source: "literal", value: defaultValue("number") });
+            } else {
+              setLeft({ source: "variable", name: e.target.value });
+            }
+          }}
+          data-testid="wf-field-cond-left"
+          className="focus-ring rounded-md border border-primary/30 bg-bg px-2 py-2 text-sm disabled:opacity-50"
+        >
+          {variables.map((variable) => (
+            <option key={variable.name} value={variable.name}>
+              {variable.name} ({variable.kind})
+            </option>
+          ))}
+          <option value="">Literal value…</option>
+        </select>
+      </label>
+      {condition.left.source === "literal" && (
+        <ValueEditor
+          label="Left literal"
+          testId="wf-field-cond-left-value"
+          value={condition.left.value}
+          disabled={disabled}
+          onChange={(value) => setLeft({ source: "literal", value })}
+        />
+      )}
+      <label className="flex flex-col gap-1 text-sm">
+        <span className="font-medium">Comparison</span>
+        <select
+          value={condition.op}
+          disabled={disabled}
+          onChange={(e) => setOp(e.target.value as WorkflowComparison)}
+          data-testid="wf-field-cond-op"
+          className="focus-ring rounded-md border border-primary/30 bg-bg px-2 py-2 text-sm disabled:opacity-50"
+        >
+          {COMPARISON_OPTIONS.map((option) => (
+            <option key={option.value} value={option.value}>
+              {option.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      {!isBooleanComparison(condition.op) && (
+        <>
+          <label className="flex flex-col gap-1 text-sm">
+            <span className="font-medium">Right value</span>
+            <select
+              value={
+                condition.right?.source === "variable"
+                  ? condition.right.name
+                  : ""
+              }
+              disabled={disabled}
+              onChange={(e) => {
+                if (e.target.value === "") {
+                  onChange({
+                    ...condition,
+                    right: {
+                      source: "literal",
+                      value: defaultValue(leftType(condition, variables)),
+                    },
+                  });
+                } else {
+                  onChange({
+                    ...condition,
+                    right: { source: "variable", name: e.target.value },
+                  });
+                }
+              }}
+              data-testid="wf-field-cond-right-source"
+              className="focus-ring rounded-md border border-primary/30 bg-bg px-2 py-2 text-sm disabled:opacity-50"
+            >
+              {variables.map((variable) => (
+                <option key={variable.name} value={variable.name}>
+                  {variable.name} ({variable.kind})
+                </option>
+              ))}
+              <option value="">Literal value…</option>
+            </select>
+          </label>
+          {condition.right?.source === "variable" ? (
+            <p className="text-xs text-muted">
+              Compared with the variable {condition.right.name}. Both sides must
+              have the same type.
+            </p>
+          ) : (
+            <ValueEditor
+              label="Right literal"
+              testId="wf-field-cond-right"
+              value={
+                condition.right?.source === "literal"
+                  ? condition.right.value
+                  : defaultValue(leftType(condition, variables))
+              }
+              disabled={disabled}
+              onChange={(value) =>
+                onChange({
+                  ...condition,
+                  right: { source: "literal", value },
+                })
+              }
+            />
+          )}
+        </>
+      )}
+      <p className="text-[0.65rem] text-muted">
+        The left and right value types are checked before a run. Use is true /
+        is false for a Boolean check.
+      </p>
+    </div>
   );
 }
 

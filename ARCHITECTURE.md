@@ -130,11 +130,12 @@ Backend state per tool: `Idle`, `Running`, `Stopping`, `Finished { stats }`, `St
 
 ```json
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "id": "w-1793094067000-0",
   "name": "Open the menu and press H",
   "createdAt": "2026-10-27T09:41:07Z",
   "modifiedAt": "2026-10-27T09:41:07Z",
+  "variables": [],
   "nodes": [
     { "id": "start-1", "type": "start", "position": { "x": 80, "y": 160 } },
     {
@@ -166,19 +167,22 @@ Backend state per tool: `Idle`, `Running`, `Stopping`, `Finished { stats }`, `St
 }
 ```
 
-- **Five node kinds plus the endpoints.** `mouseClick` (button, physical x/y, count, interval), `keyPress` (combination, hold, count, interval), `delay` (ms), `runMacro` (saved macro id, repeat, speed), `start`, `end`. Unknown `type` values fail to deserialise, so a workflow cannot smuggle in a node the engine does not know.
+Schema 2 adds `variables` and optional `sourcePort`/`targetPort` fields on edges. A branch edge looks like `{ "id": "e-true", "source": "n-if", "sourcePort": "true", "target": "n-yes" }`; a loop body returns to its Loop with `"targetPort": "body"`, while its Exit edge continues after the loop.
+
+- **Ten node kinds including the endpoints.** `mouseClick` (button, physical x/y, count, interval), `keyPress` (combination, hold, count, interval), `delay` (ms), `runMacro` (saved macro id, repeat, speed), `setVariable` (declared name, typed value), `incrementVariable` (Number name, amount), `condition` (a typed comparison), `loop` (fixed count or while condition), `start`, `end`. Unknown `type` values fail to deserialise, so a workflow cannot smuggle in a node the engine does not know.
+- **Variables are data, never expressions.** A schema-2 document declares up to 16 Number, Boolean or String variables with an initial value. The executor starts each run with those values in a map, and Set/Increment/Condition nodes are type-checked before any input is sent. No value is evaluated as code, and a variable cannot name a file, process or network endpoint.
 - **Presentation is separate.** `position` and `viewport` are stored so the canvas can restore its layout; the executor never reads them. Moving a node cannot change behaviour, and the frontend can redraw without touching the plan.
-- **One linear path.** Validation requires exactly one Start and one End, at most one incoming and one outgoing connection per node, no self-connections, no duplicate edges, no unreachable nodes and a walk from Start that reaches End. Branches, merges and loops are rejected with the node to highlight. Phase 3A deliberately has no conditionals, variables, loops or triggers; the schema has room for them because edges are explicit and node ids are stable.
-- **Save keeps a draft; Run enforces everything.** `workflow_save` checks the file shape (schema, name, ids, limits, labels, finite positions) so an unfinished graph can be kept. `workflow_run` calls `build_plan`, which adds the graph rules, parses every combination, resolves every Run Macro node and the total delay limit. The frontend mirrors the same rules for instant feedback, but the backend result is authoritative.
-- **Plan resolution happens once.** Combinations are parsed, macro files are loaded and each macro's playback plan is built before any input is sent. A missing or invalid macro fails the run on its node and nothing is pressed.
+- **Named ports and a bounded graph.** Schema 2 edges carry `sourcePort` and `targetPort` (`next`, `true`, `false`, `body`, `exit`). Validation requires exactly one Start and one End, at most one outgoing edge per named output, no self-connections, no duplicate endpoint pairs and no unreachable nodes. Joins are allowed. Only a Loop body back-edge may form a cycle; every loop has exactly one Body entry, one Body back-edge and one Exit, an exit may not re-enter the body, and nesting is capped at 8. Schema 1 documents still load unchanged; new kinds and variables require schema 2, and saving upgrades the file.
+- **Save keeps a draft; Run enforces everything.** `workflow_save` checks the file shape (schema, name, ids, limits, labels, finite positions) so an unfinished graph can be kept. `workflow_run` calls `build_plan`, which adds the graph and variable rules, parses every combination, resolves every Run Macro node and the total delay limit, and turns ports into a cursor program. The frontend mirrors the same rules for instant feedback, but the backend result is authoritative.
+- **Plan resolution happens once.** Combinations are parsed, macro files are loaded and each macro's playback plan is built before any input is sent. A missing or invalid macro fails the run on its node and nothing is pressed. The cursor program stores resolved transitions; the executor does no text parsing or file access.
 - **Timing.** Delay nodes wait in 10 ms slices and check stop first. Node timing is sequential: the next node starts after the previous one returns, so drift is bounded by the input call, not accumulated from a global schedule. Windows input timing is not hard real-time.
 - **Pause and stop.** Pause is honoured before each node, during a Delay, and between the events of a Run Macro node. A Key Press node finishes its current press and hold before pausing, so pausing can never leave a key down. Stop uses the same cooperative flag as the other engines; a stop or pause reaches an in-flight Run Macro node through its playback control.
-- **Progress.** The worker publishes `{index, total, completed, nodeId}` after each node starts and finishes. A failed node is never counted as completed, and the status message names the node title. The UI only polls; it never drives execution.
+- **Progress.** The worker publishes `{index, total, completed, nodeId, step, maxSteps, elapsedMs, loopId, loopIteration, branch, branchSource, variables, trace}` after each node starts and finishes. `step` counts node executions including loop repetitions and is capped at 100 000; `elapsedMs` stops moving when the worker finishes. The trace holds the last 50 node/action/event rows and deliberately omits key names, coordinates and window contents. A failed node is never counted as completed, and the status message names the node title. The UI only polls; it never drives execution.
 - **Shutdown.** `RunEvent::ExitRequested` calls `shutdown(500 ms)` on the workflow controller before playback and the recorder, so a run inside a Run Macro node releases its keys before the process exits.
 
 ## Visual editor
 
-The Workflows page uses [React Flow (`@xyflow/react`)](https://reactflow.dev) for pan, zoom, node dragging and connection handles. React Flow is a projection of ordinary React state: node data, positions and edges live in `useWorkflowEditor`, and the canvas only draws them and reports drags, selections and connections back. Nothing in the canvas executes anything. The dependency is the only sizeable addition in Phase 3A (about 20 transitive packages, MIT); it is loaded with the page and replaced a placeholder rather than an existing editor.
+The Workflows page uses [React Flow (`@xyflow/react`)](https://reactflow.dev) for pan, zoom, node dragging and connection handles. React Flow is a projection of ordinary React state: node data, positions and edges live in `useWorkflowEditor`, and the canvas only draws them and reports drags, selections and connections back. Nothing in the canvas executes anything. The dependency is the only sizeable addition in Phase 3A (about 20 transitive packages, MIT); it is loaded with the page and replaced a placeholder rather than an existing editor. Phase 3B.1 adds a Variables panel and editors for the new nodes; handles are named by port, so a branch or loop body is connected explicitly rather than inferred from node order.
 
 ## Dashboard and workflows
 
@@ -191,5 +195,5 @@ The Workflows page uses [React Flow (`@xyflow/react`)](https://reactflow.dev) fo
 - New automation types should add a trait alongside `MouseInput`/`KeyboardInput` and a module under `src-tauri/src/`, rather than changing an engine.
 - Platform-specific code belongs behind `input/` or `keyboard/`, never in an engine.
 - New workflow node kinds belong in `workflows/model.rs` (with a default and an inspector panel) and `workflows/validate.rs` (with a resolved `PlannedAction`), not in the executor's match as an afterthought. The executor switch is exhaustive, so adding a kind forces every decision to be made.
-- Future branching would replace the linear walk with a small interpreter over the same node/edge document; the plan type and the executor's ownership rules can stay.
+- Triggers, node duplication and multi-select are editor and validation work; they should extend the existing cursor program rather than add a second executor.
 - Recording is behind `InputCapture`/`CaptureFactory`. Adding macOS or Linux capture means one new implementation of that trait; nothing in the recorder core imports a platform API.

@@ -170,12 +170,14 @@ describe("workflow validation", () => {
     );
   });
 
-  it("rejects a branch", () => {
+  it("rejects a second unnamed output on the Start node", () => {
     const doc = chain([delayNode()]);
     doc.nodes.push(delayNode("n-extra"));
     doc.edges.push({ id: "e-x", source: "start-1", target: "n-extra" });
     doc.edges.push({ id: "e-y", source: "n-extra", target: "end-1" });
-    expect(validateWorkflow(doc, noMacros)?.message).toContain("Start node");
+    expect(validateWorkflow(doc, noMacros)?.message).toContain(
+      "Start node needs exactly one Next",
+    );
   });
 
   it("rejects a disconnected node with its id", () => {
@@ -339,5 +341,182 @@ describe("workflow documents", () => {
       { ...start, id: "n-1", position: first },
     ]);
     expect(second).not.toEqual(first);
+  });
+});
+
+describe("workflow v2 programs", () => {
+  function program(): WorkflowDocument {
+    return {
+      schemaVersion: 2,
+      id: "w-program",
+      name: "Program",
+      createdAt: "2026-10-29T00:00:00Z",
+      modifiedAt: "2026-10-29T00:00:00Z",
+      variables: [
+        {
+          name: "counter",
+          kind: "number",
+          initial: { type: "number", value: 0 },
+        },
+        {
+          name: "enabled",
+          kind: "boolean",
+          initial: { type: "boolean", value: true },
+        },
+      ],
+      nodes: [
+        { id: "start-1", type: "start" },
+        {
+          id: "n-set",
+          type: "setVariable",
+          name: "counter",
+          value: { type: "number", value: 1 },
+        },
+        { id: "n-inc", type: "incrementVariable", name: "counter", by: 1 },
+        {
+          id: "n-if",
+          type: "condition",
+          condition: {
+            left: { source: "variable", name: "counter" },
+            op: "lt",
+            right: { source: "literal", value: { type: "number", value: 3 } },
+          },
+        },
+        {
+          id: "n-loop",
+          type: "loop",
+          mode: { type: "count", count: 3 },
+        },
+        { id: "n-yes", type: "delay", durationMs: 1 },
+        { id: "n-no", type: "delay", durationMs: 1 },
+        { id: "n-join", type: "delay", durationMs: 1 },
+        { id: "end-1", type: "end" },
+      ],
+      edges: [
+        { id: "e-1", source: "start-1", target: "n-set" },
+        { id: "e-2", source: "n-set", target: "n-inc" },
+        { id: "e-3", source: "n-inc", target: "n-if" },
+        {
+          id: "e-4",
+          source: "n-if",
+          sourcePort: "true",
+          target: "n-loop",
+        },
+        {
+          id: "e-5",
+          source: "n-if",
+          sourcePort: "false",
+          target: "n-no",
+        },
+        {
+          id: "e-6",
+          source: "n-loop",
+          sourcePort: "body",
+          target: "n-yes",
+        },
+        {
+          id: "e-7",
+          source: "n-loop",
+          sourcePort: "exit",
+          target: "n-join",
+        },
+        {
+          id: "e-8",
+          source: "n-yes",
+          target: "n-loop",
+          targetPort: "body",
+        },
+        { id: "e-9", source: "n-no", target: "n-join" },
+        { id: "e-10", source: "n-join", target: "end-1" },
+      ],
+    };
+  }
+
+  it("accepts typed variables, branch ports and a counted loop", () => {
+    expect(validateWorkflow(program(), noMacros)).toBeNull();
+  });
+
+  it("rejects a condition without both named outputs", () => {
+    const doc = program();
+    doc.edges = doc.edges.filter((edge) => edge.id !== "e-5");
+    expect(validateWorkflow(doc, noMacros)?.message).toContain(
+      "one True and one False",
+    );
+  });
+
+  it("rejects an undeclared variable reference", () => {
+    const doc = program();
+    const set = doc.nodes.find((node) => node.id === "n-set");
+    if (set?.type === "setVariable") set.name = "missing";
+    expect(validateWorkflow(doc, noMacros)?.message).toContain("not declared");
+  });
+
+  it("rejects a type-mismatched condition", () => {
+    const doc = program();
+    const condition = doc.nodes.find((node) => node.id === "n-if");
+    if (condition?.type === "condition")
+      condition.condition = {
+        left: { source: "variable", name: "counter" },
+        op: "eq",
+        right: { source: "literal", value: { type: "string", value: "one" } },
+      };
+    expect(validateWorkflow(doc, noMacros)?.message).toContain(
+      "cannot compare",
+    );
+  });
+
+  it("rejects a loop body with no back-edge", () => {
+    const doc = program();
+    doc.edges = doc.edges.filter((edge) => edge.id !== "e-8");
+    expect(validateWorkflow(doc, noMacros)?.message).toContain("back-edge");
+  });
+
+  it("rejects a while loop count outside the limit", () => {
+    const doc = program();
+    const loop = doc.nodes.find((node) => node.id === "n-loop");
+    if (loop?.type === "loop") loop.mode = { type: "count", count: 1001 };
+    expect(validateWorkflow(doc, noMacros)?.message).toContain("loop count");
+  });
+
+  it("persists variables and named ports in a schema-2 document", () => {
+    const doc = program();
+    const rebuilt = toWorkflowDocument(
+      doc,
+      doc.name,
+      toEditorNodes(doc),
+      doc.edges,
+      undefined,
+      doc.variables,
+    );
+    expect(rebuilt.schemaVersion).toBe(2);
+    expect(rebuilt.variables).toEqual(doc.variables);
+    expect(rebuilt.edges[3].sourcePort).toBe("true");
+    expect(rebuilt.edges[7].targetPort).toBe("body");
+  });
+
+  it("creates the new node kinds with usable defaults", () => {
+    const variables = [
+      {
+        name: "counter",
+        kind: "number" as const,
+        initial: { type: "number" as const, value: 0 },
+      },
+    ];
+    expect(defaultKind("setVariable", variables)).toMatchObject({
+      type: "setVariable",
+      name: "counter",
+    });
+    expect(defaultKind("incrementVariable", variables)).toMatchObject({
+      type: "incrementVariable",
+      name: "counter",
+    });
+    expect(defaultKind("condition", variables)).toMatchObject({
+      type: "condition",
+      condition: { left: { source: "variable", name: "counter" } },
+    });
+    expect(defaultKind("loop", variables)).toMatchObject({
+      type: "loop",
+      mode: { type: "while" },
+    });
   });
 });

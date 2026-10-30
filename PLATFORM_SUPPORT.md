@@ -17,7 +17,8 @@ Status legend: **Tested** = exercised on real hardware with real OS input; **Com
 | Macro editing, storage, import/export                     | Tested                                         | Unverified (platform-neutral code) | Unverified      | Unverified                                                 |
 | Macro playback (mouse + keyboard, pause/stop)             | Tested (real input recorded by a test window)  | Unverified                         | Unverified      | Not supported                                              |
 | Workflow builder (canvas, library, import/export)         | Tested                                         | Unverified (platform-neutral code) | Unverified      | Unverified                                                 |
-| Workflow execution (clicks, keys, delays, macros)         | Tested (real input recorded by a test window)  | Unverified                         | Unverified      | Not supported                                              |
+| Workflow execution (clicks, keys, delays, macros)         | Tested (linear and graph, real input)          | Unverified                         | Unverified      | Not supported                                              |
+| Workflow variables, conditions and loops                  | Tested (real Windows input)                    | Unverified (platform-neutral code) | Unverified      | Unverified (input nodes need X11 support)                  |
 
 ## Windows
 
@@ -37,7 +38,7 @@ Status legend: **Tested** = exercised on real hardware with real OS input; **Com
 - Keys are recorded as canonical names, not characters. Left and right variants of Ctrl/Alt/Shift collapse to one name, keys outside the supported list (media keys, layout-specific keys, AltGr characters) are not recorded, and replay presses the named physical key, so a different keyboard layout produces layout-appropriate output rather than the recorded character.
 - Mouse-move events are sampled: a move is kept when it travels at least 3 physical pixels or after 30 ms without one. Holds and clicks are always recorded.
 - A key auto-repeat is recorded as one press, not as repeated presses.
-- **Workflows** run on one worker thread and compose the same input paths. Click coordinates are physical; keyboard and mouse input go to the focused window, and Key Press nodes are subject to UIPI like every other key press. A Run Macro node inherits the workflow's target policy, so a nested macro cannot bypass the lock. Pause is honoured at node boundaries; a Key Press hold finishes before pausing. Delay nodes are scheduled in 10 ms slices and recheck the target, so timing is best-effort rather than real-time. Running a workflow holds the input lease, which refuses the other tools (and vice versa).
+- **Workflows** run on one worker thread and compose the same input paths. Click coordinates are physical; keyboard and mouse input go to the focused window, and Key Press nodes are subject to UIPI like every other key press. Variables, conditions and loop control are platform-neutral data handled by the same engine on every OS; only the click and key nodes reach platform code. A Run Macro node inherits the workflow's target policy, so a nested macro cannot bypass the lock. Pause is honoured at node boundaries; a Key Press hold finishes before pausing. Delay nodes are scheduled in 10 ms slices and recheck the target, so timing is best-effort rather than real-time. Running a workflow holds the input lease, which refuses the other tools (and vice versa).
 
 ## macOS
 

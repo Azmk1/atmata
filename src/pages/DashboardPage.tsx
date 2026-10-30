@@ -137,7 +137,7 @@ export function DashboardPage({ onOpen }: Props) {
         <FeatureCard
           icon={Workflow}
           title="Workflows"
-          body={`Chain nodes into a linear run. Status: ${workflowLabel(workflowStatus.state, workflowStatus.paused)}.`}
+          body={`Build a graph of clicks, keys and variables. Status: ${workflowLabel(workflowStatus.state, workflowStatus.paused)}.`}
           available
           onOpen={() => onOpen("workflows")}
         />
