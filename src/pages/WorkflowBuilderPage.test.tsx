@@ -20,7 +20,9 @@ const mocks = vi.hoisted(() => ({
   workflowExport: vi.fn(),
   workflowImport: vi.fn(),
   workflowValidate: vi.fn(),
+  workflowCheck: vi.fn(),
   workflowRun: vi.fn(),
+  workflowSimulate: vi.fn(),
   workflowStop: vi.fn(),
   workflowPause: vi.fn(),
   workflowResume: vi.fn(),
@@ -47,6 +49,10 @@ vi.mock("../components/workflow/WorkflowCanvas", () => ({
     onSelect,
     onConnect,
     onDeleteNode,
+    onNodeDragStart,
+    onNodeDragStop,
+    initialViewport,
+    onViewportChange,
   }: {
     nodes: { id: string; kind: { type: string } }[];
     edges: { id: string }[];
@@ -55,6 +61,14 @@ vi.mock("../components/workflow/WorkflowCanvas", () => ({
     onSelect: (id: string) => void;
     onConnect: (source: string, target: string) => void;
     onDeleteNode: (id: string) => void;
+    onNodeDragStart?: (id: string) => void;
+    onNodeDragStop?: () => void;
+    initialViewport?: { x: number; y: number; zoom: number } | null;
+    onViewportChange?: (viewport: {
+      x: number;
+      y: number;
+      zoom: number;
+    }) => void;
   }) => {
     useEffect(() => {
       mocks.canvasMounts.count += 1;
@@ -92,6 +106,27 @@ vi.mock("../components/workflow/WorkflowCanvas", () => ({
         />
         <span data-testid="mock-edge-count">{edges.length}</span>
         <span data-testid="mock-problem">{problemNodeId ?? "none"}</span>
+        <button
+          type="button"
+          data-testid="mock-move-start"
+          onClick={() => {
+            const target = nodes.find((n) => n.kind.type === "delay");
+            if (target) onNodeDragStart?.(target.id);
+          }}
+        />
+        <button
+          type="button"
+          data-testid="mock-move-stop"
+          onClick={() => onNodeDragStop?.()}
+        />
+        <button
+          type="button"
+          data-testid="mock-viewport-change"
+          onClick={() => onViewportChange?.({ x: 10, y: 20, zoom: 1.5 })}
+        />
+        <span data-testid="mock-initial-viewport">
+          {initialViewport ? JSON.stringify(initialViewport) : "none"}
+        </span>
       </div>
     );
   },
@@ -177,6 +212,8 @@ describe("WorkflowBuilderPage", () => {
     mocks.workflowRename.mockResolvedValue(newDoc());
     mocks.workflowExport.mockResolvedValue("{}");
     mocks.workflowImport.mockResolvedValue(newDoc("Imported"));
+    mocks.workflowCheck.mockResolvedValue(null);
+    mocks.workflowSimulate.mockResolvedValue(undefined);
   });
 
   afterEach(() => {
@@ -189,7 +226,27 @@ describe("WorkflowBuilderPage", () => {
     fireEvent.click(screen.getByTestId("wf-new"));
     await waitFor(() => expect(mocks.workflowNew).toHaveBeenCalledTimes(1));
     expect(await screen.findByTestId("mock-node-start-1")).toBeInTheDocument();
-    expect(screen.getByTestId("wf-clean")).toBeInTheDocument();
+    // workflow_new only mints the document in memory; nothing is on disk yet.
+    expect(screen.getByTestId("wf-dirty")).toBeInTheDocument();
+    expect(screen.queryByTestId("wf-clean")).not.toBeInTheDocument();
+  });
+
+  it("does not show another workflow's simulation result for a new document", async () => {
+    mocks.workflowStatus.mockResolvedValue({
+      state: "completed",
+      workflowId: "w-other",
+      workflowName: "Other workflow",
+      progress: { index: 2, total: 2, completed: 2, nodeId: "tpl-yes" },
+      paused: false,
+      message: null,
+      mode: "simulation",
+    });
+    render(<WorkflowBuilderPage />);
+    fireEvent.click(await screen.findByTestId("wf-new"));
+    await screen.findByTestId("mock-canvas");
+    expect(screen.queryByTestId("wf-simulation")).not.toBeInTheDocument();
+    expect(screen.getByTestId("wf-status")).toHaveTextContent("Idle");
+    expect(screen.getByTestId("wf-progress")).toHaveTextContent("—");
   });
 
   it("adds a node from the palette, edits it, and saves a draft", async () => {
@@ -485,5 +542,158 @@ describe("WorkflowBuilderPage", () => {
     fireEvent.click(screen.getByTestId("wf-new"));
     await waitFor(() => expect(window.confirm).toHaveBeenCalled());
     expect(mocks.workflowNew).toHaveBeenCalledTimes(2);
+  });
+
+  it("undoes and redoes graph additions with bounded history", async () => {
+    await openNew();
+    const count = () => screen.queryAllByTestId(/^mock-node-/).length;
+    expect(count()).toBe(2);
+    fireEvent.click(screen.getByTestId("wf-add-delay"));
+    expect(count()).toBe(3);
+    expect(screen.getByTestId("wf-undo")).toBeEnabled();
+
+    fireEvent.click(screen.getByTestId("wf-undo"));
+    await waitFor(() => expect(count()).toBe(2));
+    expect(screen.getByTestId("wf-redo")).toBeEnabled();
+
+    fireEvent.click(screen.getByTestId("wf-redo"));
+    await waitFor(() => expect(count()).toBe(3));
+  });
+
+  it("undoes and redoes a complex edit sequence in order", async () => {
+    await openNew();
+    fireEvent.click(screen.getByTestId("wf-add-delay"));
+    await screen.findByTestId("wf-field-duration");
+    fireEvent.change(screen.getByTestId("wf-node-label"), {
+      target: { value: "Wait here" },
+    });
+    fireEvent.click(screen.getByTestId("mock-connect"));
+    await waitFor(() =>
+      expect(screen.getByTestId("mock-edge-count")).toHaveTextContent("1"),
+    );
+
+    fireEvent.click(screen.getByTestId("wf-undo"));
+    await waitFor(() =>
+      expect(screen.getByTestId("mock-edge-count")).toHaveTextContent("0"),
+    );
+    expect(screen.getByTestId("wf-node-label")).toHaveValue("Wait here");
+
+    fireEvent.click(screen.getByTestId("wf-undo"));
+    await waitFor(() =>
+      expect(screen.getByTestId("wf-node-label")).toHaveValue(""),
+    );
+
+    fireEvent.click(screen.getByTestId("wf-undo"));
+    expect(await screen.findByTestId("wf-inspector-empty")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("wf-redo"));
+    expect(await screen.findByTestId("wf-node-label")).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("wf-redo"));
+    await waitFor(() =>
+      expect(screen.getByTestId("wf-node-label")).toHaveValue("Wait here"),
+    );
+    fireEvent.click(screen.getByTestId("wf-redo"));
+    await waitFor(() =>
+      expect(screen.getByTestId("mock-edge-count")).toHaveTextContent("1"),
+    );
+  });
+
+  it("restores a saved viewport and includes the current viewport when saving", async () => {
+    const saved = {
+      ...connectedDoc(),
+      viewport: { x: -120, y: -40, zoom: 1.25 },
+    };
+    mocks.workflowList.mockResolvedValue([summary(saved)]);
+    mocks.workflowLoad.mockResolvedValue(saved);
+    render(<WorkflowBuilderPage />);
+    fireEvent.click(await screen.findByTestId("wf-open-Connected"));
+    expect(
+      await screen.findByTestId("mock-initial-viewport"),
+    ).toHaveTextContent('"zoom":1.25');
+    fireEvent.click(screen.getByTestId("mock-viewport-change"));
+    fireEvent.click(screen.getByTestId("wf-save"));
+    await waitFor(() => expect(mocks.workflowSave).toHaveBeenCalledTimes(1));
+    const sent = mocks.workflowSave.mock.calls[0][0] as WorkflowDocument;
+    expect(sent.viewport).toEqual({ x: 10, y: 20, zoom: 1.5 });
+  });
+
+  it("creates a valid workflow from a template and saves it under a new id", async () => {
+    render(<WorkflowBuilderPage />);
+    fireEvent.click(await screen.findByTestId("wf-templates"));
+    expect(
+      await screen.findByTestId("wf-template-gallery"),
+    ).toBeInTheDocument();
+    expect(screen.getAllByTestId(/^wf-use-template-/)).toHaveLength(4);
+    fireEvent.click(screen.getByTestId("wf-use-template-click-loop"));
+
+    await waitFor(() => expect(mocks.workflowSave).toHaveBeenCalledTimes(1));
+    const sent = mocks.workflowSave.mock.calls[0][0] as WorkflowDocument;
+    expect(sent.id).toBe("w-1-abcdef");
+    expect(sent.schemaVersion).toBe(2);
+    expect(sent.nodes.find((node) => node.type === "loop")).toMatchObject({
+      mode: { type: "count", count: 5 },
+    });
+    expect(sent.edges).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ targetPort: "body" }),
+        expect.objectContaining({ sourcePort: "body" }),
+        expect.objectContaining({ sourcePort: "exit" }),
+      ]),
+    );
+    expect(await screen.findByTestId("mock-node-tpl-loop")).toBeInTheDocument();
+    expect(screen.queryByTestId("wf-template-gallery")).toBeNull();
+  });
+
+  it("shows an authoritative issue and selects its node", async () => {
+    mocks.workflowList.mockResolvedValue([summary(connectedDoc())]);
+    mocks.workflowCheck.mockResolvedValue({
+      severity: "error",
+      message: "A Condition needs one True and one False connection.",
+      nodeId: "n-delay",
+      nodeTitle: "Wait 500 ms",
+      suggestion:
+        "Connect both the True and False outputs to a node or to End.",
+    });
+    render(<WorkflowBuilderPage />);
+    fireEvent.click(await screen.findByTestId("wf-open-Connected"));
+    const issue = await screen.findByTestId("wf-issue");
+    expect(issue).toHaveTextContent("one True and one False connection");
+    expect(issue).toHaveTextContent("Connect both the True and False outputs");
+    fireEvent.click(screen.getByTestId("wf-issue-focus-n-delay"));
+    expect(await screen.findByTestId("wf-inspector-title")).toHaveTextContent(
+      "Wait",
+    );
+  });
+
+  it("runs a simulation through the simulated backend mode", async () => {
+    mocks.workflowList.mockResolvedValue([summary(connectedDoc())]);
+    mocks.workflowStatus.mockResolvedValue({
+      ...idleStatus,
+      state: "completed",
+      workflowId: "w-1-abcdef",
+      workflowName: "Connected",
+      mode: "simulation",
+      progress: {
+        index: 2,
+        total: 2,
+        completed: 2,
+        nodeId: null,
+        lastNodeId: "n-delay",
+        step: 2,
+        maxSteps: 100000,
+        elapsedMs: 500,
+      },
+    });
+    render(<WorkflowBuilderPage />);
+    fireEvent.click(await screen.findByTestId("wf-open-Connected"));
+    expect(await screen.findByTestId("wf-simulation")).toHaveTextContent(
+      "no input sent",
+    );
+    expect(screen.getByTestId("wf-last-node")).toHaveTextContent("Wait 500 ms");
+    fireEvent.click(screen.getByTestId("wf-simulate"));
+    await waitFor(() =>
+      expect(mocks.workflowSimulate).toHaveBeenCalledTimes(1),
+    );
+    expect(mocks.workflowRun).not.toHaveBeenCalled();
   });
 });

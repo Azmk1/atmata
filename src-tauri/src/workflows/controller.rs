@@ -6,7 +6,7 @@
 //! input. The worker also keeps publishing its progress through [`Control`], so the UI
 //! polls one status and never drives execution with a timer.
 
-use super::executor::{run_plan, Control, Outcome, Progress};
+use super::executor::{run_plan, run_simulated, Control, Outcome, Progress};
 use super::validate::WorkflowPlan;
 use crate::input::lease::{InputLease, Owner};
 use crate::input::safety::{InputSafety, SafetyAction};
@@ -16,6 +16,14 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 use thiserror::Error;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum RunMode {
+    #[default]
+    Real,
+    Simulation,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -45,6 +53,8 @@ pub struct WorkflowStatus {
     /// True while a Running workflow is paused.
     pub paused: bool,
     pub message: Option<String>,
+    /// `simulation` means the run sent no OS input and held no input lease.
+    pub mode: RunMode,
 }
 
 impl Default for WorkflowStatus {
@@ -56,6 +66,7 @@ impl Default for WorkflowStatus {
             progress: Progress::default(),
             paused: false,
             message: None,
+            mode: RunMode::Real,
         }
     }
 }
@@ -123,6 +134,28 @@ impl WorkflowController {
         workflow_id: impl Into<String>,
         workflow_name: impl Into<String>,
     ) -> Result<(), WorkflowError> {
+        self.start_with_mode(plan, workflow_id, workflow_name, RunMode::Real)
+    }
+
+    /// Starts a dry run: same plan, same conditions and loops, no OS input and no
+    /// input-lease acquisition. It still uses the one active-run slot, so it cannot
+    /// overlap a real run and Stop/Pause work identically.
+    pub fn start_simulation(
+        &self,
+        plan: WorkflowPlan,
+        workflow_id: impl Into<String>,
+        workflow_name: impl Into<String>,
+    ) -> Result<(), WorkflowError> {
+        self.start_with_mode(plan, workflow_id, workflow_name, RunMode::Simulation)
+    }
+
+    pub fn start_with_mode(
+        &self,
+        plan: WorkflowPlan,
+        workflow_id: impl Into<String>,
+        workflow_name: impl Into<String>,
+        mode: RunMode,
+    ) -> Result<(), WorkflowError> {
         let mut active = self.active.lock().expect("active lock poisoned");
         if let Some(run) = active.as_ref() {
             if !run.handle.is_finished() {
@@ -133,27 +166,50 @@ impl WorkflowController {
             let _ = old.handle.join();
         }
 
-        self.safety.begin_run();
-        if let Err(message) = self.safety.preflight(SafetyAction::Key) {
-            let mut status = self.status.lock().expect("status lock poisoned");
-            status.state = RunState::Failed;
-            status.message = Some(message.clone());
-            return Err(WorkflowError::Safety(message));
-        }
-
-        let guard = self
-            .lease
-            .acquire(Owner::Workflow)
-            .map_err(|e| WorkflowError::LeaseConflict(e.to_string()))?;
-
-        let total = plan.len();
-        let control = Control::new(Progress {
-            total,
-            ..Progress::default()
-        });
-        control.set_safety(self.safety.clone());
         let workflow_id = workflow_id.into();
         let workflow_name = workflow_name.into();
+        let simulation = mode == RunMode::Simulation;
+        // A refused start is still a result for this workflow. Replace the previous
+        // run's progress, so status never shows another document's nodes or steps.
+        let refused = |message: String| WorkflowStatus {
+            state: RunState::Failed,
+            workflow_id: Some(workflow_id.clone()),
+            workflow_name: Some(workflow_name.clone()),
+            progress: Progress::default(),
+            paused: false,
+            message: Some(message),
+            mode,
+        };
+        let guard = if simulation {
+            None
+        } else {
+            self.safety.begin_run();
+            if let Err(message) = self.safety.preflight(SafetyAction::Key) {
+                *self.status.lock().expect("status lock poisoned") = refused(message.clone());
+                return Err(WorkflowError::Safety(message));
+            }
+            match self.lease.acquire(Owner::Workflow) {
+                Ok(guard) => Some(guard),
+                Err(error) => {
+                    let message = error.to_string();
+                    *self.status.lock().expect("status lock poisoned") = refused(message.clone());
+                    return Err(WorkflowError::LeaseConflict(message));
+                }
+            }
+        };
+
+        let total = plan.len();
+        let progress = Progress {
+            total,
+            ..Progress::default()
+        };
+        let control = if simulation {
+            Control::simulated(progress)
+        } else {
+            let control = Control::new(progress);
+            control.set_safety(self.safety.clone());
+            control
+        };
         {
             let mut status = self.status.lock().expect("status lock poisoned");
             *status = WorkflowStatus {
@@ -163,24 +219,33 @@ impl WorkflowController {
                 progress: control.progress(),
                 paused: false,
                 message: None,
+                mode,
             };
         }
 
         let status = Arc::clone(&self.status);
         let worker_control = control.clone();
-        let factory_result = (self.factory)();
+        let factory_result = if simulation {
+            None
+        } else {
+            Some((self.factory)())
+        };
         let handle = thread::Builder::new()
             .name("workflow-runner".into())
             .spawn(move || {
                 let _guard = guard;
-                let outcome = match factory_result {
-                    Ok(mut input) => run_plan(input.as_mut(), &plan, &worker_control),
-                    Err(message) => {
-                        worker_control.finish();
-                        Outcome::Failed {
-                            completed: 0,
-                            node_id: String::new(),
-                            message,
+                let outcome = if simulation {
+                    run_simulated(&plan, &worker_control)
+                } else {
+                    match factory_result.expect("a real run always creates an input device") {
+                        Ok(mut input) => run_plan(input.as_mut(), &plan, &worker_control),
+                        Err(message) => {
+                            worker_control.finish();
+                            Outcome::Failed {
+                                completed: 0,
+                                node_id: String::new(),
+                                message,
+                            }
                         }
                     }
                 };
@@ -196,6 +261,7 @@ impl WorkflowController {
                         },
                         paused: false,
                         message: None,
+                        mode,
                     },
                     Outcome::Stopped { completed } => WorkflowStatus {
                         state: RunState::Stopped,
@@ -207,6 +273,7 @@ impl WorkflowController {
                         },
                         paused: false,
                         message: None,
+                        mode,
                     },
                     Outcome::Failed {
                         completed, message, ..
@@ -220,6 +287,7 @@ impl WorkflowController {
                         },
                         paused: false,
                         message: Some(message),
+                        mode,
                     },
                 };
                 *status.lock().expect("status lock poisoned") = next;
@@ -422,7 +490,10 @@ mod tests {
             err.to_string().contains("the Auto Clicker is already"),
             "{err}"
         );
-        assert_eq!(c.status().state, RunState::Idle);
+        let status = c.status();
+        assert_eq!(status.state, RunState::Failed);
+        assert_eq!(status.progress.completed, 0);
+        assert!(status.message.is_some());
     }
 
     #[test]
@@ -505,5 +576,70 @@ mod tests {
         c.start(quick_plan(), "w-1", "Daily").unwrap();
         wait_for(&c, |s| s.state == RunState::Failed);
         assert_eq!(lease.current(), None);
+    }
+
+    #[test]
+    fn a_simulation_never_acquires_the_input_lease_or_a_device() {
+        let lease = InputLease::new();
+        let guard = lease.acquire(Owner::AutoClicker).unwrap();
+        let factory: MacroInputFactory = Box::new(|| Err("must not be called".into()));
+        let c = WorkflowController::new(factory, lease.clone());
+        c.start_simulation(quick_plan(), "w-1", "Dry run").unwrap();
+        let status = wait_for(&c, |s| s.state == RunState::Completed);
+        assert_eq!(status.state, RunState::Completed, "{status:?}");
+        assert_eq!(status.mode, RunMode::Simulation);
+        assert_eq!(status.progress.completed, 2);
+        assert_eq!(lease.current(), Some(Owner::AutoClicker));
+        drop(guard);
+    }
+
+    #[test]
+    fn a_simulation_does_not_block_a_later_real_run() {
+        let lease = InputLease::new();
+        let c = WorkflowController::new(factory(), lease.clone());
+        c.start_simulation(quick_plan(), "w-1", "Dry run").unwrap();
+        let simulated = wait_for(&c, |s| s.state == RunState::Completed);
+        assert_eq!(simulated.mode, RunMode::Simulation);
+        assert_eq!(lease.current(), None);
+
+        c.start(quick_plan(), "w-1", "Real run").unwrap();
+        let real = wait_for(&c, |s| s.state == RunState::Completed);
+        assert_eq!(real.state, RunState::Completed, "{real:?}");
+        assert_eq!(real.mode, RunMode::Real);
+    }
+
+    #[test]
+    fn a_refused_start_replaces_the_previous_run_status() {
+        let lease = InputLease::new();
+        let c = WorkflowController::new(factory(), lease.clone());
+        c.start_simulation(quick_plan(), "w-previous", "Previous run")
+            .unwrap();
+        let previous = wait_for(&c, |s| s.state == RunState::Completed);
+        assert_eq!(previous.progress.completed, 2);
+
+        let guard = lease.acquire(Owner::AutoClicker).unwrap();
+        let error = c
+            .start(quick_plan(), "w-refused", "Refused run")
+            .unwrap_err();
+        assert!(matches!(error, WorkflowError::LeaseConflict(_)));
+        let status = c.status();
+        assert_eq!(status.state, RunState::Failed);
+        assert_eq!(status.workflow_id.as_deref(), Some("w-refused"));
+        assert_eq!(status.workflow_name.as_deref(), Some("Refused run"));
+        assert_eq!(status.progress.completed, 0);
+        assert_eq!(status.progress.step, 0);
+        assert!(status.progress.trace.is_empty());
+        drop(guard);
+    }
+
+    #[test]
+    fn a_real_run_holds_the_single_active_slot_against_simulation() {
+        let c = WorkflowController::new(factory(), InputLease::new());
+        c.start(hold_plan(), "w-1", "Hold").unwrap();
+        let error = c
+            .start_simulation(quick_plan(), "w-1", "Dry run")
+            .unwrap_err();
+        assert_eq!(error, WorkflowError::AlreadyRunning);
+        c.shutdown(Duration::from_secs(1));
     }
 }

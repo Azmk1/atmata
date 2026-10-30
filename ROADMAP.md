@@ -91,6 +91,17 @@ Acceptance evidence for Phase 3A.2 is recorded in [.uda-test/README.md](.uda-tes
 
 Known limits after 3A.2: target lock is Windows-only and session-only, it requires the target to be foreground and never raises it, and a focus change between the final check and the OS call remains an unavoidable race. The barrier waits at most 1.2 s and cannot release a user's physical keys.
 
+## Phase 3B.2 (implemented and Windows desktop-tested)
+
+- Four local templates (Simple click loop, Keyboard sequence, Conditional action, Counter-based repetition) that create new, editable schema-2 workflows with bounded defaults
+- Bounded Undo/Redo for additions, deletions, moves, connections and inspector edits, with document-scoped history
+- A Workflow Issues panel backed by the authoritative Rust check: severity, node, plain-English explanation, suggested fix and jump-to-node
+- Fit view, Center selected, contextual required fields, warnings and clearer node/branch labels
+- Dry Run/Simulation: the same Rust plan, conditions, loops, variables, joins and trace without any OS input or input lease
+- Explicit execution clock in Rust, with deterministic exact-boundary and nested-loop timeout tests while production keeps the one-hour limit
+- Trace improvements: relative time, event type, node title, loop iteration and branch; still bounded at 50 rows
+- Real-Windows acceptance: templates, undo/redo, validation, simulation/cancellation, real execution, safety regressions, restart persistence, three window sizes, 50/100-node measurements, and a 50-simulation plus 20-real-run resource soak
+
 ## Phase 3B.1 (implemented and Windows desktop-tested)
 
 - Schema 2 workflow files: up to 16 typed Number, Boolean and String variables with initial values, alongside the existing schema 1 format

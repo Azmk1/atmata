@@ -284,10 +284,15 @@ export type WorkflowRunState =
 
 export interface WorkflowTraceEntry {
   step: number;
-  nodeId: string;
+  /** Sanitized node name; never a configured key combination or coordinate. */
   title: string;
+  nodeId: string;
   action: string;
   event: string;
+  elapsedMs?: number;
+  loopId?: string | null;
+  loopIteration?: number | null;
+  branch?: string | null;
 }
 
 export interface WorkflowProgress {
@@ -295,6 +300,7 @@ export interface WorkflowProgress {
   total: number;
   completed: number;
   nodeId: string | null;
+  lastNodeId?: string | null;
   step?: number;
   maxSteps?: number;
   elapsedMs?: number;
@@ -313,10 +319,21 @@ export interface WorkflowStatus {
   progress: WorkflowProgress;
   paused: boolean;
   message: string | null;
+  /** Absent in older mocks and status snapshots; the real backend always sends it. */
+  mode?: "real" | "simulation";
 }
 
 /// A validation failure, with the node to highlight when it belongs to one.
 export interface WorkflowProblem {
   message: string;
   nodeId?: string;
+}
+
+/// One authoritative reason the workflow cannot run, plus a plain-English next step.
+export interface WorkflowIssue {
+  severity: "error" | "warning";
+  message: string;
+  nodeId?: string;
+  nodeTitle?: string;
+  suggestion: string;
 }

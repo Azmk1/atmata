@@ -27,7 +27,7 @@ use crate::macros::playback::{
 };
 use serde::Serialize;
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -44,9 +44,19 @@ const DELAY_SLICE: Duration = Duration::from_millis(10);
 pub struct TraceEntry {
     pub step: u64,
     pub node_id: String,
+    /// Sanitized node name. Unlabelled input nodes use a generic action name, so a
+    /// trace never exposes the keys or coordinates a workflow is configured to send.
     pub title: String,
     pub action: String,
     pub event: String,
+    /// Milliseconds since the run started. Uses simulated time in a dry run.
+    pub elapsed_ms: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub loop_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub loop_iteration: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
 }
 
 /// Live position and observability for a run.
@@ -60,6 +70,8 @@ pub struct Progress {
     /// Completed node executions, including loop repetitions.
     pub completed: usize,
     pub node_id: Option<String>,
+    /// The last node that completed successfully, if any.
+    pub last_node_id: Option<String>,
     /// Steps started so far, bounded by `max_steps`.
     pub step: u64,
     pub max_steps: u64,
@@ -73,6 +85,56 @@ pub struct Progress {
     pub trace: Vec<TraceEntry>,
 }
 
+/// Time source for one run. Production uses the wall clock; a dry run uses a
+/// simulated clock so delays advance instantly and timeout tests never sleep.
+#[derive(Debug)]
+pub struct ExecutionClock {
+    source: ClockSource,
+}
+
+#[derive(Debug)]
+enum ClockSource {
+    System(Instant),
+    Simulated(AtomicU64),
+}
+
+impl ExecutionClock {
+    pub fn system() -> Self {
+        Self {
+            source: ClockSource::System(Instant::now()),
+        }
+    }
+
+    pub fn simulated() -> Self {
+        Self {
+            source: ClockSource::Simulated(AtomicU64::new(0)),
+        }
+    }
+
+    pub fn is_simulated(&self) -> bool {
+        matches!(self.source, ClockSource::Simulated(_))
+    }
+
+    pub fn elapsed_ms(&self) -> u64 {
+        match &self.source {
+            ClockSource::System(started) => {
+                started.elapsed().as_millis().min(u64::MAX as u128) as u64
+            }
+            ClockSource::Simulated(elapsed) => elapsed.load(Ordering::Relaxed),
+        }
+    }
+
+    /// Advances simulated time. A wall clock is never changed by this call.
+    pub fn advance(&self, duration: Duration) {
+        if let ClockSource::Simulated(elapsed) = &self.source {
+            let step = duration.as_millis().min(u64::MAX as u128) as u64;
+            let _ = elapsed.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+                Some(current.saturating_add(step))
+            });
+        }
+    }
+}
+
 /// The run's pause plus a bounded execution trace. `live` freezes elapsed time once
 /// the worker returns, so a completed run does not keep counting.
 #[derive(Clone)]
@@ -82,21 +144,45 @@ pub struct Control {
     progress: Arc<Mutex<Progress>>,
     macro_control: Arc<Mutex<Option<PlaybackControl>>>,
     safety: Arc<Mutex<Option<crate::input::safety::InputSafety>>>,
-    started: Arc<Instant>,
+    clock: Arc<ExecutionClock>,
     live: Arc<AtomicBool>,
 }
 
 impl Control {
     pub fn new(progress: Progress) -> Self {
+        Self::with_clock(progress, Arc::new(ExecutionClock::system()))
+    }
+
+    /// A dry run: delays are simulated, no device is created, no safety preflight or
+    /// input lease is needed, and every action reports as simulated.
+    pub fn simulated(progress: Progress) -> Self {
+        Self::with_clock(progress, Arc::new(ExecutionClock::simulated()))
+    }
+
+    pub fn with_clock(progress: Progress, clock: Arc<ExecutionClock>) -> Self {
         Self {
             stop: Arc::new(AtomicBool::new(false)),
             paused: Arc::new(AtomicBool::new(false)),
             progress: Arc::new(Mutex::new(progress)),
             macro_control: Arc::new(Mutex::new(None)),
             safety: Arc::new(Mutex::new(None)),
-            started: Arc::new(Instant::now()),
+            clock,
             live: Arc::new(AtomicBool::new(true)),
         }
+    }
+
+    pub fn is_simulation(&self) -> bool {
+        self.clock.is_simulated()
+    }
+
+    /// Advances simulated time. Used by the executor for dry-run actions and by
+    /// deterministic timeout tests; a real run's wall clock ignores it.
+    pub fn advance_time(&self, duration: Duration) {
+        self.clock.advance(duration);
+    }
+
+    pub fn timed_out(&self) -> bool {
+        self.elapsed_ms() >= MAX_EXECUTION_MS
     }
 
     pub fn set_safety(&self, safety: crate::input::safety::InputSafety) {
@@ -169,7 +255,7 @@ impl Control {
     }
 
     pub fn elapsed_ms(&self) -> u64 {
-        self.started.elapsed().as_millis().min(u64::MAX as u128) as u64
+        self.clock.elapsed_ms()
     }
 
     fn publish(&self, mut progress: Progress) {
@@ -232,6 +318,13 @@ fn wait_while_paused(control: &Control) -> bool {
 
 /// Waits `duration`, pausing the countdown while paused. Returns false when stopped.
 fn delay(duration: Duration, control: &Control) -> bool {
+    if control.is_simulation() {
+        if !wait_while_paused(control) {
+            return false;
+        }
+        control.advance_time(duration);
+        return !control.stop_requested() && control.check_safety().is_ok();
+    }
     let mut remaining = duration;
     while remaining > Duration::ZERO {
         if !wait_while_paused(control) {
@@ -348,13 +441,17 @@ fn action_name(action: &PlannedAction) -> &'static str {
     }
 }
 
-fn trace(progress: &mut Progress, node: &PlannedNode, event: impl Into<String>) {
+fn trace(progress: &mut Progress, node: &PlannedNode, control: &Control, event: impl Into<String>) {
     progress.trace.push(TraceEntry {
         step: progress.step,
         node_id: node.node_id.clone(),
-        title: node.title.clone(),
+        title: node.trace_title.clone(),
         action: action_name(&node.action).into(),
         event: event.into(),
+        elapsed_ms: control.elapsed_ms(),
+        loop_id: progress.loop_id.clone(),
+        loop_iteration: progress.loop_iteration,
+        branch: progress.branch.clone(),
     });
     if progress.trace.len() > MAX_TRACE_ENTRIES {
         let excess = progress.trace.len() - MAX_TRACE_ENTRIES;
@@ -446,6 +543,10 @@ fn fail(
             .unwrap_or_else(|| "Workflow".into()),
         action: "error".into(),
         event: "failed".into(),
+        elapsed_ms: control.elapsed_ms(),
+        loop_id: progress.loop_id.clone(),
+        loop_iteration: progress.loop_iteration,
+        branch: progress.branch.clone(),
     });
     if progress.trace.len() > MAX_TRACE_ENTRIES {
         let excess = progress.trace.len() - MAX_TRACE_ENTRIES;
@@ -477,9 +578,13 @@ fn stop_outcome(
     progress.trace.push(TraceEntry {
         step: progress.step,
         node_id: node.node_id.clone(),
-        title: node.title.clone(),
+        title: node.trace_title.clone(),
         action: action_name(&node.action).into(),
         event: "stopped".into(),
+        elapsed_ms: control.elapsed_ms(),
+        loop_id: progress.loop_id.clone(),
+        loop_iteration: progress.loop_iteration,
+        branch: progress.branch.clone(),
     });
     if progress.trace.len() > MAX_TRACE_ENTRIES {
         let excess = progress.trace.len() - MAX_TRACE_ENTRIES;
@@ -495,7 +600,11 @@ struct LoopFrame {
 }
 
 /// Runs the program to completion, stop or failure. Never leaves synthetic input held.
-fn run_cursor(input: &mut dyn MacroInput, plan: &WorkflowPlan, control: &Control) -> Outcome {
+fn run_cursor(
+    mut input: Option<&mut dyn MacroInput>,
+    plan: &WorkflowPlan,
+    control: &Control,
+) -> Outcome {
     let mut variables: BTreeMap<String, VariableValue> = plan
         .variables
         .iter()
@@ -528,10 +637,11 @@ fn run_cursor(input: &mut dyn MacroInput, plan: &WorkflowPlan, control: &Control
                 false_branch: None,
                 body: None,
                 exit: None,
+                trace_title: "Workflow".into(),
             });
             return stop_outcome(control, completed, &node, &mut progress);
         }
-        if control.elapsed_ms() > MAX_EXECUTION_MS {
+        if control.timed_out() {
             return fail(
                 control,
                 completed,
@@ -568,7 +678,7 @@ fn run_cursor(input: &mut dyn MacroInput, plan: &WorkflowPlan, control: &Control
         progress.variables = variables.clone();
         progress.loop_id = frames.last().map(|frame| frame.loop_id.clone());
         progress.loop_iteration = frames.last().map(|frame| frame.iteration);
-        trace(&mut progress, node, "started");
+        trace(&mut progress, node, control, "started");
         control.publish(progress.clone());
 
         let transition: Option<Transition> = match &node.action {
@@ -584,45 +694,72 @@ fn run_cursor(input: &mut dyn MacroInput, plan: &WorkflowPlan, control: &Control
                 y,
                 count,
                 interval,
-            } => match click(input, *button, *x, *y, *count, *interval, control) {
-                Ok(true) => node.next.clone(),
-                Ok(false) => return stop_outcome(control, completed, node, &mut progress),
-                Err(message) => {
-                    return fail(
-                        control,
-                        completed,
-                        node.node_id.clone(),
-                        format!("{} failed: {message}", node.title),
-                        &mut progress,
-                    )
+            } => {
+                if control.is_simulation() {
+                    node.next.clone()
+                } else {
+                    let device = input
+                        .as_deref_mut()
+                        .expect("a real run always has an input device");
+                    match click(device, *button, *x, *y, *count, *interval, control) {
+                        Ok(true) => node.next.clone(),
+                        Ok(false) => return stop_outcome(control, completed, node, &mut progress),
+                        Err(message) => {
+                            return fail(
+                                control,
+                                completed,
+                                node.node_id.clone(),
+                                format!("{} failed: {message}", node.title),
+                                &mut progress,
+                            )
+                        }
+                    }
                 }
-            },
-            PlannedAction::KeyPress { plan } => match key_press(input, plan, control) {
-                Ok(true) => node.next.clone(),
-                Ok(false) => return stop_outcome(control, completed, node, &mut progress),
-                Err(message) => {
-                    return fail(
-                        control,
-                        completed,
-                        node.node_id.clone(),
-                        format!("{} failed: {message}", node.title),
-                        &mut progress,
-                    )
+            }
+            PlannedAction::KeyPress { plan } => {
+                if control.is_simulation() {
+                    node.next.clone()
+                } else {
+                    let device = input
+                        .as_deref_mut()
+                        .expect("a real run always has an input device");
+                    match key_press(device, plan, control) {
+                        Ok(true) => node.next.clone(),
+                        Ok(false) => return stop_outcome(control, completed, node, &mut progress),
+                        Err(message) => {
+                            return fail(
+                                control,
+                                completed,
+                                node.node_id.clone(),
+                                format!("{} failed: {message}", node.title),
+                                &mut progress,
+                            )
+                        }
+                    }
                 }
-            },
-            PlannedAction::RunMacro { name, plan } => match run_macro(input, plan, name, control) {
-                Ok(true) => node.next.clone(),
-                Ok(false) => return stop_outcome(control, completed, node, &mut progress),
-                Err(message) => {
-                    return fail(
-                        control,
-                        completed,
-                        node.node_id.clone(),
-                        format!("{} failed: {message}", node.title),
-                        &mut progress,
-                    )
+            }
+            PlannedAction::RunMacro { name, plan } => {
+                if control.is_simulation() {
+                    node.next.clone()
+                } else {
+                    let device = input
+                        .as_deref_mut()
+                        .expect("a real run always has an input device");
+                    match run_macro(device, plan, name, control) {
+                        Ok(true) => node.next.clone(),
+                        Ok(false) => return stop_outcome(control, completed, node, &mut progress),
+                        Err(message) => {
+                            return fail(
+                                control,
+                                completed,
+                                node.node_id.clone(),
+                                format!("{} failed: {message}", node.title),
+                                &mut progress,
+                            )
+                        }
+                    }
                 }
-            },
+            }
             PlannedAction::SetVariable { name, value } => {
                 let Some(existing) = variables.get(name) else {
                     return fail(
@@ -696,6 +833,7 @@ fn run_cursor(input: &mut dyn MacroInput, plan: &WorkflowPlan, control: &Control
                 trace(
                     &mut progress,
                     node,
+                    control,
                     if selected {
                         "branch true"
                     } else {
@@ -780,7 +918,7 @@ fn run_cursor(input: &mut dyn MacroInput, plan: &WorkflowPlan, control: &Control
                     progress.loop_iteration = Some(frames[frame_index].iteration);
                     progress.branch = Some("body".into());
                     progress.branch_source = Some(node.node_id.clone());
-                    trace(&mut progress, node, "loop body");
+                    trace(&mut progress, node, control, "loop body");
                     node.body.clone()
                 } else {
                     frames.pop();
@@ -788,16 +926,35 @@ fn run_cursor(input: &mut dyn MacroInput, plan: &WorkflowPlan, control: &Control
                     progress.loop_iteration = frames.last().map(|frame| frame.iteration);
                     progress.branch = Some("exit".into());
                     progress.branch_source = Some(node.node_id.clone());
-                    trace(&mut progress, node, "loop exit");
+                    trace(&mut progress, node, control, "loop exit");
                     node.exit.clone()
                 }
             }
         };
 
+        // Simulated actions take a tiny, documented amount of simulated time so a
+        // dry run's elapsed value is not always zero. Delay nodes advance by their
+        // real duration instead, which is what exercises the one-hour bound.
+        if control.is_simulation() && !matches!(node.action, PlannedAction::Delay { .. }) {
+            control.advance_time(Duration::from_millis(1));
+        }
+        if control.timed_out() {
+            return fail(
+                control,
+                completed,
+                node.node_id.clone(),
+                format!(
+                    "Workflow exceeded the {} ms execution time limit.",
+                    MAX_EXECUTION_MS
+                ),
+                &mut progress,
+            );
+        }
         completed += 1;
         progress.completed = completed;
+        progress.last_node_id = Some(node.node_id.clone());
         progress.variables = variables.clone();
-        trace(&mut progress, node, "completed");
+        trace(&mut progress, node, control, "completed");
         control.publish(progress.clone());
         came_from_body = transition
             .as_ref()
@@ -810,7 +967,17 @@ fn run_cursor(input: &mut dyn MacroInput, plan: &WorkflowPlan, control: &Control
 
 /// Runs the plan to completion, stop or failure. Never leaves synthetic input held.
 pub fn run_plan(input: &mut dyn MacroInput, plan: &WorkflowPlan, control: &Control) -> Outcome {
-    let outcome = run_cursor(input, plan, control);
+    let outcome = run_cursor(Some(input), plan, control);
+    control.finish();
+    outcome
+}
+
+/// Dry run: the same cursor program, conditions, loops, variables, trace and bounds,
+/// but no device, no OS input, no macro playback and no real waits. Delays advance a
+/// simulated clock, so the one-hour limit is still enforced.
+pub fn run_simulated(plan: &WorkflowPlan, control: &Control) -> Outcome {
+    debug_assert!(control.is_simulation());
+    let outcome = run_cursor(None, plan, control);
     control.finish();
     outcome
 }
@@ -937,6 +1104,7 @@ mod tests {
         PlannedNode {
             node_id: id.into(),
             title: id.into(),
+            trace_title: id.into(),
             action,
             next: None,
             true_branch: None,
@@ -1528,5 +1696,219 @@ mod tests {
         assert_eq!(outcome, Outcome::Stopped { completed: 0 });
         check(requested_at.elapsed());
         assert!(started.elapsed() < Duration::from_millis(1_000));
+    }
+
+    #[test]
+    fn a_dry_run_follows_a_condition_and_a_counted_loop_without_a_device() {
+        let mut branch = node("n-if", condition("counter"));
+        branch.true_branch = Some(transition("n-loop", Port::Next));
+        let mut set = node(
+            "n-set",
+            PlannedAction::SetVariable {
+                name: "counter".into(),
+                value: VariableValue::Number(1.0),
+            },
+        );
+        set.next = Some(transition("n-if", Port::Next));
+        let mut loop_node = node(
+            "n-loop",
+            PlannedAction::Loop {
+                mode: LoopMode::Count { count: 3 },
+            },
+        );
+        loop_node.body = Some(transition("n-inc", Port::Next));
+        let mut inc = node(
+            "n-inc",
+            PlannedAction::IncrementVariable {
+                name: "counter".into(),
+                by: 1.0,
+            },
+        );
+        inc.next = Some(transition("n-key", Port::Next));
+        let mut key = node("n-key", key_step("n-key", "E", 1, 0).action);
+        key.next = Some(transition("n-loop", Port::Body));
+        let plan = graph(
+            vec![set, branch, loop_node, inc, key],
+            "n-set",
+            vec![number_variable("counter", 0.0)],
+        );
+        let control = Control::simulated(Progress::default());
+        let outcome = run_simulated(&plan, &control);
+        assert_eq!(outcome, Outcome::Completed { completed: 12 });
+        let progress = control.progress();
+        assert_eq!(
+            progress.variables.get("counter"),
+            Some(&VariableValue::Number(4.0))
+        );
+        assert!(progress
+            .trace
+            .iter()
+            .any(|entry| entry.action == "keyPress"));
+        assert_eq!(progress.branch.as_deref(), Some("exit"));
+        assert!(progress.elapsed_ms > 0);
+    }
+
+    #[test]
+    fn a_dry_run_never_records_or_plays_a_macro() {
+        let action = PlannedAction::RunMacro {
+            name: "Saved routine".into(),
+            plan: PlaybackPlan {
+                steps: vec![],
+                delays: vec![],
+                repeat_count: 1,
+                speed: 1.0,
+                start_delay_ms: 0,
+            },
+        };
+        let plan = graph(vec![node("n-macro", action)], "n-macro", vec![]);
+        let control = Control::simulated(Progress::default());
+        assert_eq!(
+            run_simulated(&plan, &control),
+            Outcome::Completed { completed: 1 }
+        );
+        assert!(control
+            .progress()
+            .trace
+            .iter()
+            .any(|entry| entry.action == "runMacro" && entry.event == "completed"));
+    }
+
+    #[test]
+    fn a_dry_run_can_be_stopped() {
+        let control = Control::simulated(Progress::default());
+        control.request_stop();
+        let plan = plan(vec![delay_step("n-wait", 1_000)]);
+        assert_eq!(
+            run_simulated(&plan, &control),
+            Outcome::Stopped { completed: 0 }
+        );
+    }
+
+    #[test]
+    fn the_timeout_boundary_is_exact_and_simulated() {
+        let below = Control::simulated(Progress::default());
+        below.advance_time(Duration::from_millis(MAX_EXECUTION_MS - 1));
+        assert_eq!(
+            run_simulated(&plan(vec![delay_step("n-wait", 0)]), &below),
+            Outcome::Completed { completed: 1 }
+        );
+
+        let at = Control::simulated(Progress::default());
+        at.advance_time(Duration::from_millis(MAX_EXECUTION_MS));
+        match run_simulated(&plan(vec![delay_step("n-wait", 0)]), &at) {
+            Outcome::Failed { message, .. } => assert!(message.contains("time limit"), "{message}"),
+            other => panic!("expected the exact one-hour boundary to fail, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_dry_run_counts_nested_macro_executions_without_playing_them() {
+        let mut loop_node = node(
+            "n-loop",
+            PlannedAction::Loop {
+                mode: LoopMode::Count { count: 3 },
+            },
+        );
+        loop_node.body = Some(transition("n-macro", Port::Next));
+        let mut macro_node = node(
+            "n-macro",
+            PlannedAction::RunMacro {
+                name: "Saved routine".into(),
+                plan: PlaybackPlan {
+                    steps: vec![],
+                    delays: vec![],
+                    repeat_count: 1,
+                    speed: 1.0,
+                    start_delay_ms: 0,
+                },
+            },
+        );
+        macro_node.next = Some(transition("n-loop", Port::Body));
+        let plan = graph(vec![loop_node, macro_node], "n-loop", vec![]);
+        let control = Control::simulated(Progress::default());
+        assert_eq!(
+            run_simulated(&plan, &control),
+            Outcome::Completed { completed: 7 }
+        );
+        assert_eq!(
+            control
+                .progress()
+                .trace
+                .iter()
+                .filter(|entry| entry.action == "runMacro" && entry.event == "completed")
+                .count(),
+            3
+        );
+    }
+
+    #[test]
+    fn the_step_budget_still_stops_a_dry_run() {
+        let mut outer = node(
+            "n-outer",
+            PlannedAction::Loop {
+                mode: LoopMode::Count { count: 1000 },
+            },
+        );
+        outer.body = Some(transition("n-inner", Port::Next));
+        let mut inner = node(
+            "n-inner",
+            PlannedAction::Loop {
+                mode: LoopMode::Count { count: 1000 },
+            },
+        );
+        inner.body = Some(transition("n-wait", Port::Next));
+        inner.exit = Some(transition("n-outer", Port::Body));
+        let mut wait = node(
+            "n-wait",
+            PlannedAction::Delay {
+                duration: Duration::ZERO,
+            },
+        );
+        wait.next = Some(transition("n-inner", Port::Body));
+        let plan = graph(vec![outer, inner, wait], "n-outer", vec![]);
+        let control = Control::simulated(Progress::default());
+        match run_simulated(&plan, &control) {
+            Outcome::Failed { message, .. } => {
+                assert!(message.contains("step execution limit"), "{message}")
+            }
+            other => panic!("expected the step limit to fail, got {other:?}"),
+        }
+        assert_eq!(control.progress().trace.len(), MAX_TRACE_ENTRIES);
+        assert_eq!(control.progress().step, MAX_EXECUTION_STEPS);
+    }
+
+    #[test]
+    fn a_nested_loop_cannot_evade_the_simulated_timeout() {
+        let mut outer = node(
+            "n-outer",
+            PlannedAction::Loop {
+                mode: LoopMode::Count { count: 7 },
+            },
+        );
+        outer.body = Some(transition("n-inner", Port::Next));
+        let mut inner = node(
+            "n-inner",
+            PlannedAction::Loop {
+                mode: LoopMode::Count { count: 1 },
+            },
+        );
+        inner.body = Some(transition("n-wait", Port::Next));
+        inner.exit = Some(transition("n-outer", Port::Body));
+        let mut wait = node(
+            "n-wait",
+            PlannedAction::Delay {
+                duration: Duration::from_millis(MAX_EXECUTION_MS / 6 + 1),
+            },
+        );
+        wait.next = Some(transition("n-inner", Port::Body));
+        let plan = graph(vec![outer, inner, wait], "n-outer", vec![]);
+        let control = Control::simulated(Progress::default());
+        match run_simulated(&plan, &control) {
+            Outcome::Failed { message, .. } => {
+                assert!(message.contains("execution time limit"), "{message}")
+            }
+            other => panic!("expected a timeout inside nested loops, got {other:?}"),
+        }
+        assert!(control.elapsed_ms() >= MAX_EXECUTION_MS);
     }
 }

@@ -47,14 +47,14 @@ export const MAX_NODE_ID_CHARS = 64;
 
 export const NODE_LABELS: Record<WorkflowNodeType, string> = {
   start: "Start",
-  mouseClick: "Mouse Click",
-  keyPress: "Key Press",
-  delay: "Delay",
-  runMacro: "Run Macro",
-  setVariable: "Set Variable",
-  incrementVariable: "Increment Variable",
-  condition: "Condition",
-  loop: "Loop",
+  mouseClick: "Click",
+  keyPress: "Press keys",
+  delay: "Wait",
+  runMacro: "Run saved macro",
+  setVariable: "Store a value",
+  incrementVariable: "Add to a number",
+  condition: "If this is true",
+  loop: "Repeat",
   end: "End",
 };
 
@@ -164,29 +164,29 @@ export function describeNode(kind: WorkflowNodeKind): string {
     case "end":
       return "End";
     case "mouseClick":
-      return `${BUTTON_LABELS[kind.button]} click${
-        kind.count > 1 ? ` ×${kind.count}` : ""
+      return `Click ${BUTTON_LABELS[kind.button].toLowerCase()}${
+        kind.count > 1 ? ` ${kind.count} times` : ""
       } at ${kind.x}, ${kind.y}`;
     case "keyPress":
-      return `Press ${kind.combo}${kind.count > 1 ? ` ×${kind.count}` : ""}`;
+      return `Press ${kind.combo}${kind.count > 1 ? ` ${kind.count} times` : ""}`;
     case "delay":
       return `Wait ${kind.durationMs} ms`;
     case "runMacro":
-      return `Run macro${
+      return `Run a saved macro${
         kind.repeatCount > 1 || kind.speed !== 1
-          ? ` ×${kind.repeatCount} at ${kind.speed}×`
+          ? ` ${kind.repeatCount} times at ${kind.speed}×`
           : ""
       }`;
     case "setVariable":
-      return `Set ${kind.name || "variable"} = ${formatValue(kind.value)}`;
+      return `Store ${formatValue(kind.value)} in ${kind.name || "a variable"}`;
     case "incrementVariable":
-      return `Increment ${kind.name || "variable"} by ${kind.by}`;
+      return `Add ${kind.by} to ${kind.name || "a number"}`;
     case "condition":
       return `If ${describeCondition(kind.condition)}`;
     case "loop":
       return kind.mode.type === "count"
-        ? `Loop ${kind.mode.count}×`
-        : `While ${describeCondition(kind.mode.condition)}`;
+        ? `Repeat ${kind.mode.count} ${kind.mode.count === 1 ? "time" : "times"}`
+        : `Repeat while ${describeCondition(kind.mode.condition)}`;
   }
 }
 
@@ -757,6 +757,8 @@ function operandType(
   vars: ReadonlyMap<string, WorkflowVariable>,
 ): WorkflowVariableType | WorkflowProblem {
   if (operand.source === "variable") {
+    if (operand.name.trim() === "")
+      return configProblem(node, "choose a variable for this comparison.");
     const variable = vars.get(operand.name);
     if (!variable)
       return configProblem(
@@ -893,6 +895,8 @@ function validateNodeConfig(
         return at(`set a speed from ${MIN_SPEED}× to ${MAX_SPEED}×.`);
       return null;
     case "setVariable": {
+      if (node.name.trim() === "")
+        return at("choose a variable to store the value in.");
       const variable = vars.get(node.name);
       if (!variable) return at(`the variable "${node.name}" is not declared.`);
       const valueProblem = checkValue(node.value);
@@ -904,6 +908,8 @@ function validateNodeConfig(
       return null;
     }
     case "incrementVariable": {
+      if (node.name.trim() === "")
+        return at("choose a Number variable to add to.");
       const variable = vars.get(node.name);
       if (!variable) return at(`the variable "${node.name}" is not declared.`);
       if (variable.kind !== "number")

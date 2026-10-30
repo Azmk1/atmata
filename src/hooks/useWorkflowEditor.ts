@@ -1,5 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../lib/api";
+import {
+  templateDocument,
+  type WorkflowTemplate,
+} from "../lib/workflowTemplates";
 import {
   asWorkflowProblem,
   defaultKind,
@@ -16,6 +20,7 @@ import type {
   MacroSummary,
   WorkflowDocument,
   WorkflowEdge,
+  WorkflowIssue,
   WorkflowNodeKind,
   WorkflowNodeType,
   WorkflowPort,
@@ -24,6 +29,7 @@ import type {
   WorkflowSummary,
   WorkflowVariable,
   WorkflowVariableType,
+  WorkflowViewport,
 } from "../lib/types";
 
 export interface WorkflowMeta {
@@ -31,6 +37,23 @@ export interface WorkflowMeta {
   createdAt: string;
   modifiedAt: string;
 }
+
+interface EditorSnapshot {
+  name: string;
+  nodes: EditorNode[];
+  edges: WorkflowEdge[];
+  variables: WorkflowVariable[];
+  selected: string | null;
+}
+
+interface HistoryState {
+  past: EditorSnapshot[];
+  future: EditorSnapshot[];
+}
+
+/// Enough to undo a long editing session without letting a drag or a held key
+/// grow memory without bound. Runtime state is never part of a snapshot.
+const HISTORY_LIMIT = 100;
 
 /// What the canvas and the dirty check both use. Rounding the positions keeps a
 /// sub-pixel drag from marking an untouched workflow as unsaved.
@@ -70,19 +93,30 @@ export function useWorkflowEditor() {
   const [library, setLibrary] = useState<WorkflowSummary[]>([]);
   const [macros, setMacros] = useState<MacroSummary[]>([]);
   const [meta, setMeta] = useState<WorkflowMeta | null>(null);
-  const [name, setName] = useState("Untitled workflow");
+  const [name, setNameState] = useState("Untitled workflow");
   const [nodes, setNodes] = useState<EditorNode[]>([]);
   const [edges, setEdges] = useState<WorkflowEdge[]>([]);
   const [variables, setVariables] = useState<WorkflowVariable[]>([]);
+  const [viewport, setViewportState] = useState<WorkflowViewport | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const [error, setError] = useState<WorkflowProblem | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [wake, setWake] = useState(0);
+  const [history, setHistory] = useState<HistoryState>({
+    past: [],
+    future: [],
+  });
+  const [issues, setIssues] = useState<WorkflowIssue[] | null>(null);
+  const [issuesChecking, setIssuesChecking] = useState(false);
+  const [issuesError, setIssuesError] = useState<string | null>(null);
+  const checkSequence = useRef(0);
+  const moveGroup = useRef<string | null>(null);
 
   const status = useWorkflowStatus(wake);
   const running = status.state === "running" || status.state === "stopping";
+  const simulating = status.mode === "simulation";
   const dirty =
     meta !== null && saved !== snapshot(name, nodes, edges, variables);
   const problemNodeId = error?.nodeId ?? null;
@@ -112,6 +146,65 @@ export function useWorkflowEditor() {
 
   const macroIds = new Set(macros.map((m) => m.id));
 
+  const currentSnapshot = (): EditorSnapshot => ({
+    name,
+    nodes,
+    edges,
+    variables,
+    selected,
+  });
+
+  const recordHistory = () => {
+    const entry = currentSnapshot();
+    setHistory((previous) => ({
+      past: [...previous.past, entry].slice(-HISTORY_LIMIT),
+      future: [],
+    }));
+  };
+
+  const restoreSnapshot = (entry: EditorSnapshot) => {
+    setNameState(entry.name);
+    setNodes(entry.nodes);
+    setEdges(entry.edges);
+    setVariables(entry.variables);
+    setSelected(
+      entry.selected !== null &&
+        entry.nodes.some((node) => node.id === entry.selected)
+        ? entry.selected
+        : null,
+    );
+    setError(null);
+  };
+
+  const undo = () => {
+    if (running || busy || history.past.length === 0) return;
+    const previous = history.past[history.past.length - 1];
+    const current = currentSnapshot();
+    restoreSnapshot(previous);
+    setHistory({
+      past: history.past.slice(0, -1),
+      future: [current, ...history.future].slice(0, HISTORY_LIMIT),
+    });
+  };
+
+  const redo = () => {
+    if (running || busy || history.future.length === 0) return;
+    const next = history.future[0];
+    const current = currentSnapshot();
+    restoreSnapshot(next);
+    setHistory({
+      past: [...history.past, current].slice(-HISTORY_LIMIT),
+      future: history.future.slice(1),
+    });
+  };
+
+  const updateName = (next: string) => {
+    if (next === name) return;
+    recordHistory();
+    setNameState(next);
+    setError(null);
+  };
+
   const applyDocument = (doc: WorkflowDocument) => {
     const nextNodes = toEditorNodes(doc);
     setMeta({
@@ -119,19 +212,91 @@ export function useWorkflowEditor() {
       createdAt: doc.createdAt,
       modifiedAt: doc.modifiedAt,
     });
-    setName(doc.name);
+    setNameState(doc.name);
     setNodes(nextNodes);
     setEdges(doc.edges);
     setVariables(doc.variables ?? []);
+    setViewportState(doc.viewport ?? null);
     setSelected(null);
     setSaved(snapshot(doc.name, nextNodes, doc.edges, doc.variables ?? []));
+    setHistory({ past: [], future: [] });
+    moveGroup.current = null;
+    setIssues(null);
+    setIssuesError(null);
     setError(null);
   };
 
   const buildDocument = (): WorkflowDocument | null => {
     if (!meta) return null;
-    return toWorkflowDocument(meta, name, nodes, edges, undefined, variables);
+    return toWorkflowDocument(
+      meta,
+      name,
+      nodes,
+      edges,
+      viewport ?? undefined,
+      variables,
+    );
   };
+
+  // Ctrl/Cmd+Z and Ctrl/Cmd+Shift+Z (or Ctrl+Y) edit the graph, not text fields.
+  // Native undo stays available while the user is typing in an input.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey)) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("input, textarea, select, [contenteditable='true']"))
+        return;
+      const key = event.key.toLowerCase();
+      if (key === "z") {
+        event.preventDefault();
+        if (event.shiftKey) redo();
+        else undo();
+      } else if (key === "y") {
+        event.preventDefault();
+        redo();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  });
+
+  // Advisory issue check. It is debounced so dragging a node or typing a number
+  // does not rebuild and revalidate the whole graph on every frame/keystroke.
+  useEffect(() => {
+    if (!meta || running || busy) {
+      setIssues(null);
+      setIssuesChecking(false);
+      return;
+    }
+    const sequence = ++checkSequence.current;
+    setIssuesChecking(true);
+    setIssuesError(null);
+    const timer = window.setTimeout(() => {
+      const doc = toWorkflowDocument(
+        meta,
+        name,
+        nodes,
+        edges,
+        undefined,
+        variables,
+      );
+      void api
+        .workflowCheck(doc)
+        .then((issue) => {
+          if (sequence !== checkSequence.current) return;
+          setIssues(issue ? [issue] : []);
+        })
+        .catch((e) => {
+          if (sequence !== checkSequence.current) return;
+          setIssues(null);
+          setIssuesError(asWorkflowProblem(e).message);
+        })
+        .finally(() => {
+          if (sequence === checkSequence.current) setIssuesChecking(false);
+        });
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [meta, name, nodes, edges, variables, running, busy]);
 
   /** Asks before throwing away unsaved editor changes. */
   const confirmReplace = (what: string): boolean => {
@@ -148,6 +313,9 @@ export function useWorkflowEditor() {
     try {
       const doc = await api.workflowNew("Untitled workflow");
       applyDocument(doc);
+      // `workflow_new` only mints a document in memory. Until Save writes it, the
+      // editor must not claim it is saved.
+      setSaved(null);
       setNotice("New workflow. Add nodes, connect them, then save.");
     } catch (e) {
       setError(asWorkflowProblem(e));
@@ -206,7 +374,7 @@ export function useWorkflowEditor() {
       await api.workflowRename(id, nextName);
       if (meta?.id === id) {
         const trimmed = nextName.trim();
-        setName(trimmed);
+        setNameState(trimmed);
         setSaved(snapshot(trimmed, nodes, edges, variables));
         setMeta((previous) =>
           previous
@@ -289,8 +457,34 @@ export function useWorkflowEditor() {
     }
   };
 
+  const createFromTemplate = async (
+    template: WorkflowTemplate,
+  ): Promise<boolean> => {
+    if (!confirmReplace(`Create "${template.name}"`)) return false;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      // Get a fresh id first, then save the template document. The default nodes
+      // from `workflowNew` are discarded, and an existing workflow is never touched.
+      const base = await api.workflowNew(template.name);
+      const doc = templateDocument(template, base.id, base.createdAt);
+      await api.workflowSave(doc);
+      applyDocument(doc);
+      setNotice(`Created "${template.name}" from a template. Nothing has run.`);
+      await refreshLibrary();
+      return true;
+    } catch (e) {
+      setError(asWorkflowProblem(e));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const addNode = (type: WorkflowNodeType) => {
     if (type === "start" || type === "end") return;
+    recordHistory();
     const id = newNodeId(new Set(nodes.map((n) => n.id)));
     setNodes((previous) => [
       ...previous,
@@ -306,6 +500,18 @@ export function useWorkflowEditor() {
   };
 
   const removeNode = (id: string) => {
+    const attached = edges.filter(
+      (edge) => edge.source === id || edge.target === id,
+    ).length;
+    if (
+      attached > 0 &&
+      !window.confirm(
+        `Delete this node and its ${attached} connection${attached === 1 ? "" : "s"}?`,
+      )
+    ) {
+      return;
+    }
+    recordHistory();
     setNodes((previous) => previous.filter((node) => node.id !== id));
     setEdges((previous) =>
       previous.filter((edge) => edge.source !== id && edge.target !== id),
@@ -314,18 +520,35 @@ export function useWorkflowEditor() {
   };
 
   const updateNodeKind = (id: string, kind: WorkflowNodeKind) => {
+    recordHistory();
     setNodes((previous) =>
       previous.map((node) => (node.id === id ? { ...node, kind } : node)),
     );
   };
 
   const updateNodeLabel = (id: string, label: string) => {
+    recordHistory();
     setNodes((previous) =>
       previous.map((node) => (node.id === id ? { ...node, label } : node)),
     );
   };
 
+  const beginNodeMove = (id: string) => {
+    if (moveGroup.current === id) return;
+    recordHistory();
+    moveGroup.current = id;
+  };
+
+  const endNodeMove = () => {
+    moveGroup.current = null;
+  };
+
   const moveNode = (id: string, position: WorkflowPosition) => {
+    // A drag produces a position update on every frame. Record only the start of
+    // the drag, not one history entry per pixel. A programmatic move still gets one.
+    if (moveGroup.current !== id) {
+      beginNodeMove(id);
+    }
     setNodes((previous) =>
       previous.map((node) => (node.id === id ? { ...node, position } : node)),
     );
@@ -337,7 +560,10 @@ export function useWorkflowEditor() {
     sourcePort: WorkflowPort = "next",
     targetPort: WorkflowPort = "next",
   ) => {
-    if (source === target) return;
+    if (source === target) {
+      setError({ message: "A node cannot connect to itself." });
+      return;
+    }
     // One connection per named output port; the backend enforces the same rule.
     if (
       edges.some(
@@ -345,8 +571,13 @@ export function useWorkflowEditor() {
           edge.source === source && (edge.sourcePort ?? "next") === sourcePort,
       )
     ) {
+      setError({
+        message:
+          "That output already has a connection. Remove the existing connection before drawing another.",
+      });
       return;
     }
+    recordHistory();
     setEdges((previous) => [
       ...previous,
       {
@@ -367,6 +598,7 @@ export function useWorkflowEditor() {
   };
 
   const updateVariables = (next: WorkflowVariable[]) => {
+    recordHistory();
     setVariables(next);
     setError(null);
   };
@@ -411,16 +643,18 @@ export function useWorkflowEditor() {
   };
 
   const removeEdge = (id: string) => {
+    recordHistory();
     setEdges((previous) => previous.filter((edge) => edge.id !== id));
   };
 
-  const run = async (): Promise<boolean> => {
+  const startRun = async (mode: "real" | "simulation"): Promise<boolean> => {
     const doc = buildDocument();
     if (!doc) {
       setError({ message: "Create a workflow before running it." });
       return false;
     }
     // Full validation, including every Run Macro node, before any input is sent.
+    // The backend validates again; this is only the editor's early feedback.
     const problem = validateWorkflow(doc, macroIds);
     if (problem) {
       setError(problem);
@@ -430,7 +664,8 @@ export function useWorkflowEditor() {
     setNotice(null);
     setBusy(true);
     try {
-      await api.workflowRun(doc);
+      if (mode === "simulation") await api.workflowSimulate(doc);
+      else await api.workflowRun(doc);
       setWake((n) => n + 1);
       return true;
     } catch (e) {
@@ -439,6 +674,13 @@ export function useWorkflowEditor() {
     } finally {
       setBusy(false);
     }
+  };
+
+  const run = () => startRun("real");
+  const simulate = () => startRun("simulation");
+
+  const updateViewport = (next: WorkflowViewport) => {
+    setViewportState(next);
   };
 
   const stop = () => {
@@ -461,10 +703,12 @@ export function useWorkflowEditor() {
     macros,
     meta,
     name,
-    setName,
+    setName: updateName,
     nodes,
     edges,
     variables,
+    viewport,
+    setViewport: updateViewport,
     selected,
     select: setSelected,
     selectedNode: nodes.find((node) => node.id === selected) ?? null,
@@ -479,7 +723,16 @@ export function useWorkflowEditor() {
     busy,
     status,
     running,
+    simulating,
+    issues,
+    issuesChecking,
+    issuesError,
+    canUndo: history.past.length > 0,
+    canRedo: history.future.length > 0,
+    undo,
+    redo,
     createNew,
+    createFromTemplate,
     open,
     save,
     rename,
@@ -495,9 +748,12 @@ export function useWorkflowEditor() {
     updateNodeKind,
     updateNodeLabel,
     moveNode,
+    beginNodeMove,
+    endNodeMove,
     connect,
     removeEdge,
     run,
+    simulate,
     stop,
     pause,
     resume,

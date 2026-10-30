@@ -661,6 +661,163 @@ Evidence JSON and logs are in `.uda-test/evidence/3b1-*.json`; the reusable driv
   releases at the next check, as observed.
 - The target lock remains session-only and Windows-only.
 
+## Phase 3B.2: templates, simulation and reliability (accepted on Windows)
+
+Acceptance ran against the release executable rebuilt after the fixes below, on Windows 11 (build
+26100), 1920×1080 at 125%, with the controlled `UDA Key Target (test)` and the session-only target
+lock. The target log was cleared before every input measurement. Setup for each input case was the
+existing DPI-aware `Preflight.ps1` (identity, geometry, point ownership and foreground), never a
+foreign window.
+
+### Templates, undo/redo and validation
+
+| Scenario                                   | Real-Windows result                                                                                                                                                                                                                                                          |
+| ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Four templates created through the gallery | Simple click loop 5 nodes/5 edges, Keyboard sequence 5/4, Conditional action 5/5 with `flag:boolean`, Counter-based repetition 6/6 with `counter:number`; all `workflow_check` results empty; saved clean                                                                    |
+| Template reopen                            | Every workflow reopened with the same id, node/edge counts and variables; they survived a full app restart                                                                                                                                                                   |
+| Complex undo/redo                          | Added a Delay, connected both ends, dragged it and changed 500→250 ms. Five undos reversed duration, position, both edges and the node; five redos restored all of them. Saved and reopened after restart with the same 3 nodes, 2 edges, duration 250 ms and moved position |
+| New workflow state                         | A blank New is marked **Unsaved changes** until Save; `workflow_new` only mints the document in memory (previously it incorrectly said **Saved**)                                                                                                                            |
+| Missing False branch                       | Issue panel: `A Condition needs one True and one False connection (True 1, False 0).` / `Connect both the True and False outputs to a node or to End.` / **Select this node** focused and selected the Condition                                                             |
+| Unset variable field                       | `Node "Set  = 0": the variable "" is not declared.` became `choose a variable to store the value in.`; the inspector warning was `Choose an existing variable.`                                                                                                              |
+| Invalid Run                                | Run was refused before any input; target log stayed empty                                                                                                                                                                                                                    |
+
+### Simulation
+
+The simulation fixture was 8 nodes / 9 edges: a counted Loop of 3 containing Run Macro (`WF mixed
+input`), a numeric Condition and a shared Delay join, then End. It was opened through the library and
+started with **Simulate**.
+
+| Check        | Result                                                                                                                                                                 |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Branches     | Condition trace reported `branch true` on all three iterations; no False path                                                                                          |
+| Variables    | Final runtime `counter = 3`; live value displayed                                                                                                                      |
+| Loops        | Loop frames reported iterations 1, 2 and 3; `branch: "exit"` at completion                                                                                             |
+| Run Macro    | Three simulated start/completed pairs; the playback engine was not called                                                                                              |
+| Input        | Target log did not change: zero synthetic mouse or key events                                                                                                          |
+| Trace        | 41 rows for the run; `mode: simulation`, UI banner **Simulation — no input sent**                                                                                      |
+| Cancellation | Stop request 43 ms after start, state `stopped` at 64 ms (**21 ms** cancellation); step froze at 1144 and was unchanged 400 ms later; trace stayed at its 50-row bound |
+| Transition   | The same workflow then ran for real: completed in 976 ms, 17 steps, `counter = 3`                                                                                      |
+
+### Real execution and hotkeys
+
+The real run delivered exactly three saved-macro executions to the target: three `MOUSE` lines at
+target client `(81,12)`, then three `Q` DOWN/UP pairs in order, with no extra event and no modifiers.
+The workflow completed; all OS key state read `up` afterwards. This is the same fixture that had
+just been simulated, so no stale simulation state leaked into the real run.
+
+- `Ctrl+Shift+F9` started Conditional action while Ctrl and Shift were physically held for 700 ms.
+  E DOWN arrived at `04:24:15.710`, after both modifiers came up (`.653`/`.687`), with no modifiers.
+  State completed, `branch: "true"`, exactly one E DOWN/UP pair and no Q.
+- `Ctrl+Shift+F10` stopped a hotkey-started long run; state became `stopped`, the step count froze and
+  no keys remained down. The hotkey selection was restored afterwards.
+
+### Safety regressions
+
+| Scenario                                 | Measured result                                                                                                                                                                                                        |
+| ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Emergency Stop during a held E in a loop | E DOWN `04:14:04.522`; emergency chord began at `.610`; E UP at `.615` (**5 ms** after the chord, 93 ms after DOWN); state `stopped`; OS key state clear                                                               |
+| Focus loss during a held E               | E DOWN `04:11:32.588`; the second controlled target took focus at `04:11:34.068`; E UP arrived there at `.072` (**4 ms**); run failed with the target-lock message and no further action                               |
+| Lease conflict                           | While the workflow held input, `clicker_start` was refused: `the Workflow Runner is already running a workflow. Stop it before starting the Auto Clicker.` Clicker stayed idle; Stop completed in 18 ms and released E |
+| Locked target disappears                 | The run failed before input with `The locked target window is no longer available. Select another window or turn off target lock.`; no key or click was sent                                                           |
+
+### Deterministic timeout
+
+Rust tests use `ExecutionClock::simulated` instead of sleeping:
+
+- 1 hour − 1 ms completed; exactly 1 hour failed with the time-limit message.
+- A nested loop whose delays cross the limit also failed on the time check.
+- A nested loop with zero delays failed on the 100 000-step budget with a 50-row trace.
+- Production still uses `MAX_EXECUTION_MS` = one hour; no runtime setting changes it.
+
+### Persistence, migration and imports
+
+- After a full close/relaunch: 37 saved workflows, all four templates, the undo/redo fixture and the
+  selected hotkey workflow were present. The undo fixture reloaded as 3 nodes, 2 edges, Delay 250 ms
+  and its saved viewport; the hotkey selection still resolved to the same id.
+- The schema-1 `Accept persistence` workflow opened (5 nodes / 4 edges), passed `workflow_check` and
+  the on-disk file stayed `schemaVersion: 1`; it was not rewritten just by opening.
+- Export produced 1105 bytes; import created a new id (`w-1793334234282-2`) with the same 3 nodes and
+  2 edges, while the original stayed at 3 nodes / 250 ms. A malformed import was rejected with
+  `This is not a valid workflow file: EOF while parsing a value at line 1 column 19` and the library
+  count did not change.
+
+### Layout and graph size
+
+| Window   | Client   | Result                                                                                                                                                                                             |
+| -------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1120×740 | 1106×703 | No horizontal overflow; toolbar, canvas, variables and issues reachable                                                                                                                            |
+| 1280×720 | 1266×683 | Same stacked layout; all controls reachable                                                                                                                                                        |
+| 900×600  | 886×563  | No horizontal overflow; 6-node template required scrolling, but **Fit view** scaled to 0.334 and placed all six nodes inside the 567 px canvas; inspector and loop controls reachable by scrolling |
+
+Screenshots are `screenshots/3b2-1120x740.png`, `3b2-1280x720.png`, `3b2-900x600-fit.png` and
+`3b2-100-nodes-1280x720.png` (untracked).
+
+| Graph                 | Open to 50/100-node render | Authoritative check |
+| --------------------- | -------------------------- | ------------------- |
+| 52 nodes / 51 edges   | 48 ms                      | 2.5 ms              |
+| 102 nodes / 101 edges | 52 ms                      | 2.6 ms              |
+
+The issue panel showed **Checked** about 400 ms after opening, dominated by its 350 ms debounce. No
+horizontal overflow at either size. These are single-run observations, not a performance claim.
+
+### Resource soak
+
+Fifty simulations followed by twenty real, input-free runs of a 10-iteration Loop with a 1 ms Delay:
+all 70 completed; simulation wall time ≤4 ms, real wall time ≤26 ms. The lease probe (a real
+Auto Clicker start) was accepted after the burst.
+
+| Measure        | Before   | After burst | After 2.5 s idle |
+| -------------- | -------- | ----------- | ---------------- |
+| Threads        | 20       | 20          | 20               |
+| Handles        | 308      | 310         | 310              |
+| Private memory | 6.21 MB  | 6.20 MB     | 6.23 MB          |
+| Working set    | 27.54 MB | 27.73 MB    | 27.76 MB         |
+
+Deltas after idle: 0 threads, +2 handles, +0.02 MB private, +0.22 MB working set. Growth is small but
+not zero. The target log gained one focus line and no synthetic input.
+
+### Defects found and fixed
+
+1. A run result was global, so switching to a newly created workflow still showed the previous
+   workflow's `Simulation complete` banner, completion state and live variables. Runtime display is
+   now scoped to the matching workflow id.
+2. `workflow_new` only creates an in-memory document, but the editor showed **Saved**. A blank new
+   workflow is now an unsaved draft until Save.
+3. A refused start (target lock or lease) left the previous run's progress and workflow name in
+   `workflow_status`. The controller now resets the status to the attempted workflow, empty progress
+   and the refusal message; a regression test covers it.
+4. An unset variable field produced `the variable "" is not declared.` Frontend and backend now say
+   `choose a variable…` and point at the same node. Regression tests cover both sides.
+
+### Automated suite
+
+After the fixes, `cargo test` reported **278 passed** (plus 5 real-input smoke tests ignored by
+default), and `npm test` reported **146 passed** in 12 files. `cargo fmt --check`, `cargo clippy
+--all-targets -- -D warnings`, `npm run typecheck`, `npm run lint`, `npm run format:check`, `npm run
+build` and `npx tauri build --no-bundle` all exited 0. The simulation and timeout tests use fake
+devices and the simulated clock.
+
+### Evidence and reusable drivers
+
+- `scripts/3b2-template-create.js`, `3b2-template-reopen.js`, `3b2-template-simulate.js`
+- `scripts/3b2-undo.js`, `3b2-create-size-fixtures.js`, `3b2-size-perf.js`
+- `scripts/3b2-create-sim-fixture.js`, `3b2-simulate-fixture.js`, `3b2-cancel-sim.js`
+- `scripts/3b2-create-long-sim.js`, `3b2-real-run.js`, `3b2-lease-conflict.js`, `3b2-soak.js`
+- `3b2-soak.ps1`; evidence JSON/out files are in `.uda-test/evidence/3b2-*` and `3b2-final-*`
+
+### Limits of this acceptance
+
+- One Windows 11 machine at 125% scaling. macOS, Linux, other DPI settings and elevated targets were
+  not exercised.
+- The real one-hour execution timeout was not reached; the exact boundary and nested-loop path are
+  covered deterministically with the simulated clock.
+- Dry run proves graph control, variables and trace semantics, not how an external application would
+  react, and its delays are simulated rather than wall-clock waits.
+- The 900×600 editor is usable but requires scrolling to the canvas and inspector; it was not
+  redesigned into a different layout.
+- Undo history is bounded at 100 snapshots and is not persisted across an app restart.
+- The target lock remains session-only and Windows-only.
+
 ## Still manual
 
 - Nothing in the Phase 2A list requires a human at the keyboard, but the following remain

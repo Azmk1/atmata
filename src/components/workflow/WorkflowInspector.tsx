@@ -3,6 +3,7 @@ import type {
   MacroSummary,
   WorkflowComparison,
   WorkflowCondition,
+  WorkflowEdge,
   WorkflowNodeKind,
   WorkflowNodeType,
   WorkflowOperand,
@@ -36,6 +37,7 @@ interface Props {
   node: EditorNode | null;
   macros: MacroSummary[];
   variables: WorkflowVariable[];
+  edges: WorkflowEdge[];
   problem: WorkflowProblem | null;
   disabled: boolean;
   onChange: (kind: WorkflowNodeKind) => void;
@@ -49,6 +51,7 @@ export function WorkflowInspector({
   node,
   macros,
   variables,
+  edges,
   problem,
   disabled,
   onChange,
@@ -75,6 +78,49 @@ export function WorkflowInspector({
   const numberVariables = variables.filter(
     (variable) => variable.kind === "number",
   );
+  const outgoing = edges.filter((edge) => edge.source === node.id);
+  const incoming = edges.filter((edge) => edge.target === node.id);
+  const warnings: string[] = [];
+  if (kind.type === "condition") {
+    if (!outgoing.some((edge) => (edge.sourcePort ?? "next") === "true"))
+      warnings.push("The True output is not connected yet.");
+    if (!outgoing.some((edge) => (edge.sourcePort ?? "next") === "false"))
+      warnings.push("The False output is not connected yet.");
+  }
+  if (kind.type === "loop") {
+    if (!outgoing.some((edge) => (edge.sourcePort ?? "next") === "body"))
+      warnings.push("The Body output is not connected yet.");
+    if (!outgoing.some((edge) => (edge.sourcePort ?? "next") === "exit"))
+      warnings.push("The Exit output is not connected yet.");
+    if (!incoming.some((edge) => (edge.targetPort ?? "next") === "body"))
+      warnings.push("No body path returns to this Loop yet.");
+    if (
+      kind.mode.type === "count" &&
+      (!Number.isInteger(kind.mode.count) ||
+        kind.mode.count < 0 ||
+        kind.mode.count > MAX_LOOP_COUNT)
+    )
+      warnings.push(`Repeat count must be from 0 to ${MAX_LOOP_COUNT}.`);
+  }
+  if (kind.type === "runMacro") {
+    if (kind.macroId === "") warnings.push("Choose a saved macro.");
+    else if (!macros.some((macro) => macro.id === kind.macroId))
+      warnings.push("This macro is no longer saved.");
+  }
+  if (kind.type === "setVariable") {
+    const variable = variables.find((entry) => entry.name === kind.name);
+    if (!variable) warnings.push("Choose an existing variable.");
+    else if (variable.kind !== kind.value.type)
+      warnings.push(`This value must be a ${variable.kind}.`);
+  }
+  if (kind.type === "incrementVariable") {
+    const variable = variables.find((entry) => entry.name === kind.name);
+    if (!variable) warnings.push("Choose an existing Number variable.");
+    else if (variable.kind !== "number")
+      warnings.push("Only Number variables can be incremented.");
+  }
+  if (kind.type === "keyPress" && kind.combo.trim() === "")
+    warnings.push("Choose a key or combination.");
 
   return (
     <section
@@ -109,6 +155,16 @@ export function WorkflowInspector({
         >
           {problem.message}
         </p>
+      )}
+      {!problem && warnings.length > 0 && (
+        <ul
+          data-testid="wf-node-warnings"
+          className="flex flex-col gap-1 rounded-md border border-warn/40 bg-warn/10 p-2 text-xs text-warn"
+        >
+          {warnings.map((warning) => (
+            <li key={warning}>{warning}</li>
+          ))}
+        </ul>
       )}
 
       <label className="flex flex-col gap-1 text-sm">
@@ -150,7 +206,7 @@ export function WorkflowInspector({
           </label>
           <div className="grid grid-cols-2 gap-2">
             <NumberField
-              label="X (physical px)"
+              label="X (physical screen pixels)"
               testId="wf-field-x"
               value={kind.x}
               min={-MAX_COORDINATE}
@@ -159,7 +215,7 @@ export function WorkflowInspector({
               onChange={(x) => onChange({ ...kind, x })}
             />
             <NumberField
-              label="Y (physical px)"
+              label="Y (physical screen pixels)"
               testId="wf-field-y"
               value={kind.y}
               min={-MAX_COORDINATE}
@@ -179,7 +235,7 @@ export function WorkflowInspector({
               onChange={(count) => onChange({ ...kind, count })}
             />
             <NumberField
-              label="Interval (ms)"
+              label="Interval (milliseconds)"
               testId="wf-field-interval"
               value={kind.intervalMs}
               min={0}
@@ -198,7 +254,9 @@ export function WorkflowInspector({
       {kind.type === "keyPress" && (
         <>
           <label className="flex flex-col gap-1 text-sm">
-            <span className="font-medium">Key or combination</span>
+            <span className="font-medium">
+              Key or combination <RequiredMark />
+            </span>
             <input
               value={kind.combo}
               disabled={disabled}
@@ -214,7 +272,7 @@ export function WorkflowInspector({
           </label>
           <div className="grid grid-cols-2 gap-2">
             <NumberField
-              label="Hold (ms)"
+              label="Hold (milliseconds)"
               testId="wf-field-hold"
               value={kind.holdMs}
               min={0}
@@ -233,7 +291,7 @@ export function WorkflowInspector({
             />
           </div>
           <NumberField
-            label="Interval (ms)"
+            label="Interval (milliseconds)"
             testId="wf-field-interval"
             value={kind.intervalMs}
             min={0}
@@ -246,7 +304,7 @@ export function WorkflowInspector({
 
       {kind.type === "delay" && (
         <NumberField
-          label="Wait (ms)"
+          label="Wait (milliseconds)"
           testId="wf-field-duration"
           value={kind.durationMs}
           min={0}
@@ -260,7 +318,9 @@ export function WorkflowInspector({
       {kind.type === "runMacro" && (
         <>
           <label className="flex flex-col gap-1 text-sm">
-            <span className="font-medium">Saved macro</span>
+            <span className="font-medium">
+              Saved macro <RequiredMark />
+            </span>
             <select
               value={kind.macroId}
               disabled={disabled}
@@ -408,7 +468,9 @@ export function WorkflowInspector({
       {kind.type === "loop" && (
         <>
           <label className="flex flex-col gap-1 text-sm">
-            <span className="font-medium">Loop mode</span>
+            <span className="font-medium">
+              Repeat mode <RequiredMark />
+            </span>
             <select
               value={kind.mode.type}
               disabled={disabled}
@@ -427,13 +489,13 @@ export function WorkflowInspector({
               data-testid="wf-field-loop-mode"
               className="focus-ring rounded-md border border-primary/30 bg-bg px-3 py-2 text-sm disabled:opacity-50"
             >
-              <option value="count">Fixed count</option>
-              <option value="while">While condition</option>
+              <option value="count">Repeat a set number of times</option>
+              <option value="while">Repeat while a condition is true</option>
             </select>
           </label>
           {kind.mode.type === "count" ? (
             <NumberField
-              label="Iterations (0 skips the body)"
+              label="Repeat how many times (0 skips the body)"
               testId="wf-field-loop-count"
               value={kind.mode.count}
               min={0}
@@ -494,7 +556,9 @@ function VariableSelect({
 }) {
   return (
     <label className="flex flex-col gap-1 text-sm">
-      <span className="font-medium">{label}</span>
+      <span className="font-medium">
+        {label} <RequiredMark />
+      </span>
       <select
         value={value}
         disabled={disabled}
@@ -537,7 +601,9 @@ function ValueEditor({
 }) {
   return (
     <div className="flex flex-col gap-1 text-sm">
-      <span className="font-medium">{label}</span>
+      <span className="font-medium">
+        {label} <RequiredMark />
+      </span>
       <div className="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-2">
         <select
           value={value.type}
@@ -794,6 +860,14 @@ function ConditionEditor({
   );
 }
 
+function RequiredMark() {
+  return (
+    <span className="text-danger" aria-hidden="true">
+      *
+    </span>
+  );
+}
+
 function NumberField({
   label,
   testId,
@@ -815,7 +889,9 @@ function NumberField({
 }) {
   return (
     <label className="flex flex-col gap-1 text-sm">
-      <span className="font-medium">{label}</span>
+      <span className="font-medium">
+        {label} <RequiredMark />
+      </span>
       <input
         type="number"
         aria-label={label}

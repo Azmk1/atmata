@@ -128,6 +128,9 @@ pub struct Transition {
 pub struct PlannedNode {
     pub node_id: String,
     pub title: String,
+    /// Safe name for the execution trace: the user's label, or a generic action
+    /// name. It never contains key combinations or fixed click coordinates.
+    pub trace_title: String,
     pub action: PlannedAction,
     pub next: Option<Transition>,
     pub true_branch: Option<Transition>,
@@ -163,7 +166,8 @@ impl WorkflowPlan {
                 step.node_id.clone(),
                 PlannedNode {
                     node_id: step.node_id,
-                    title: step.title,
+                    title: step.title.clone(),
+                    trace_title: step.title,
                     action: step.action,
                     next,
                     true_branch: None,
@@ -204,6 +208,113 @@ pub fn validate_structure(doc: &WorkflowDocument) -> Result<(), WorkflowProblem>
     check_graph(doc)?;
     check_variable_configs(doc)?;
     check_node_configs(doc)
+}
+
+/// One blocking issue for the Workflow Issues panel. Validation remains single-source:
+/// the message is exactly the error the runner would stop on, and the suggestion only
+/// explains it. A valid document returns `None`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowIssue {
+    /// Currently every blocking issue is an error; the field leaves room for advisory
+    /// warnings without changing the panel's shape.
+    pub severity: String,
+    pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub node_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub node_title: Option<String>,
+    pub suggestion: String,
+}
+
+/// Returns the authoritative first reason this workflow cannot run. The same
+/// `build_plan` call is used by Run, so the editor cannot show a different rule set.
+pub fn check(doc: &WorkflowDocument, macros: &dyn MacroLookup) -> Option<WorkflowIssue> {
+    match build_plan(doc, macros) {
+        Ok(_) => None,
+        Err(problem) => {
+            let node = problem
+                .node_id
+                .as_deref()
+                .and_then(|id| doc.node(id))
+                .map(|node| node.title());
+            Some(WorkflowIssue {
+                severity: "error".into(),
+                suggestion: suggestion_for(&problem.message).into(),
+                message: problem.message,
+                node_id: problem.node_id,
+                node_title: node,
+            })
+        }
+    }
+}
+
+/// Plain-English next step for the current blocking error. It never changes the
+/// validation rule; it only tells the user where to start.
+fn suggestion_for(message: &str) -> &'static str {
+    let lower = message.to_ascii_lowercase();
+    if lower.contains("schema version") || lower.contains("save the workflow to upgrade") {
+        return "Save the workflow to upgrade it to schema 2, then try again.";
+    }
+    if lower.contains("needs exactly one next connection")
+        || lower.contains("only has a next output")
+        || lower.contains("cannot have an outgoing connection")
+    {
+        return "Drag from a named output dot to the next node's input dot.";
+    }
+    if lower.contains("condition") && lower.contains("true") && lower.contains("false") {
+        return "Connect both the True and False outputs to a node or to End.";
+    }
+    if lower.contains("loop") {
+        return "Connect the Loop's Body and Exit outputs, and return every body path to the Loop's Body input.";
+    }
+    if lower.contains("not declared") {
+        return "Add the variable in the Variables panel, or choose one that exists.";
+    }
+    if lower.contains("type") && (lower.contains("compare") || lower.contains("mismatch")) {
+        return "Choose values of the same type for both sides of the comparison.";
+    }
+    if lower.contains("macro") {
+        return "Choose a saved macro, or record it again before running.";
+    }
+    if lower.contains("not connected") || lower.contains("not reachable") {
+        return "Connect this node to the Start path, or delete it.";
+    }
+    if lower.contains("cycle") || lower.contains("back-edge") {
+        return "Use a Loop for repetition; only a Loop's Body back-edge may go backwards.";
+    }
+    if lower.contains("name") {
+        return "Give the workflow a short name above the canvas.";
+    }
+    if lower.contains("step execution limit") || lower.contains("iteration limit") {
+        return "Reduce the loop count or add a condition that eventually becomes false.";
+    }
+    "Select the highlighted node and fix its setting, then check again."
+}
+
+/// Generic, safe trace name for an unlabelled node. Input values never appear here.
+fn trace_title(node: &WorkflowNode) -> String {
+    if let Some(label) = node
+        .label
+        .as_ref()
+        .map(|label| label.trim())
+        .filter(|label| !label.is_empty())
+    {
+        return label.to_string();
+    }
+    match &node.kind {
+        NodeKind::Start => "Start",
+        NodeKind::End => "End",
+        NodeKind::MouseClick { .. } => "Mouse click",
+        NodeKind::KeyPress { .. } => "Key press",
+        NodeKind::Delay { .. } => "Delay",
+        NodeKind::RunMacro { .. } => "Run macro",
+        NodeKind::SetVariable { .. } => "Store a value",
+        NodeKind::IncrementVariable { .. } => "Add to a number",
+        NodeKind::Condition { .. } => "If this is true",
+        NodeKind::Loop { .. } => "Repeat",
+    }
+    .into()
 }
 
 /// Header, limits, ids, labels, variables, positions and the canvas view.
@@ -858,6 +969,9 @@ fn check_variable_configs(doc: &WorkflowDocument) -> Result<(), WorkflowProblem>
     for node in &doc.nodes {
         match &node.kind {
             NodeKind::SetVariable { name, value } => {
+                if name.trim().is_empty() {
+                    return Err(bad_config(node, "choose a variable to store the value in."));
+                }
                 let variable = vars.get(name.as_str()).ok_or_else(|| {
                     bad_config(node, format!("the variable \"{name}\" is not declared."))
                 })?;
@@ -874,6 +988,9 @@ fn check_variable_configs(doc: &WorkflowDocument) -> Result<(), WorkflowProblem>
                 }
             }
             NodeKind::IncrementVariable { name, by } => {
+                if name.trim().is_empty() {
+                    return Err(bad_config(node, "choose a Number variable to add to."));
+                }
                 let variable = vars.get(name.as_str()).ok_or_else(|| {
                     bad_config(node, format!("the variable \"{name}\" is not declared."))
                 })?;
@@ -977,6 +1094,9 @@ fn operand_type(
     vars: &HashMap<&str, &VariableDef>,
 ) -> Result<VariableType, WorkflowProblem> {
     match operand {
+        Operand::Variable { name } if name.trim().is_empty() => {
+            Err(bad_config(node, "choose a variable for this comparison."))
+        }
         Operand::Variable { name } => vars
             .get(name.as_str())
             .map(|v| v.kind)
@@ -1219,6 +1339,7 @@ pub fn build_plan(
             PlannedNode {
                 node_id: node.id.clone(),
                 title: node.title(),
+                trace_title: trace_title(node),
                 action,
                 next: take(Port::Next),
                 true_branch: take(Port::True),
@@ -1568,6 +1689,20 @@ mod tests {
     }
 
     #[test]
+    fn rejects_an_empty_variable_reference_with_plain_english() {
+        let d = linear(vec![WorkflowNode::new(
+            "n-set",
+            NodeKind::SetVariable {
+                name: "".into(),
+                value: VariableValue::Number(0.0),
+            },
+        )]);
+        let error = validate_structure(&d).unwrap_err();
+        assert!(error.message.contains("choose a variable"), "{error}");
+        assert_eq!(error.node_id.as_deref(), Some("n-set"));
+    }
+
+    #[test]
     fn rejects_type_mismatched_comparisons() {
         let (start, end) = endpoints();
         let mut d = doc(
@@ -1799,5 +1934,57 @@ mod tests {
         let key = &plan.nodes["n-key"];
         assert_eq!(key.next.as_ref().unwrap().target, "n-loop");
         assert_eq!(key.next.as_ref().unwrap().target_port, Port::Body);
+    }
+
+    #[test]
+    fn trace_titles_never_include_configured_keys_or_coordinates() {
+        let key = WorkflowNode::new(
+            "n-key",
+            NodeKind::KeyPress {
+                combo: "Ctrl+Shift+E".into(),
+                hold_ms: 10,
+                count: 1,
+                interval_ms: 0,
+            },
+        );
+        let mut click = WorkflowNode::new(
+            "n-click",
+            NodeKind::MouseClick {
+                button: MouseButton::Left,
+                x: 1234,
+                y: 987,
+                count: 1,
+                interval_ms: 0,
+            },
+        );
+        click.label = Some("Open the menu".into());
+        let plan = build_plan(&linear(vec![key, click]), &FakeMacros::empty()).unwrap();
+        assert_eq!(plan.nodes["n-key"].trace_title, "Key press");
+        assert!(!plan.nodes["n-key"].trace_title.contains('E'));
+        assert_eq!(plan.nodes["n-click"].trace_title, "Open the menu");
+        assert!(!plan.nodes["n-click"].trace_title.contains("1234"));
+    }
+
+    #[test]
+    fn the_issue_panel_uses_the_authoritative_error_and_a_suggestion() {
+        let d = WorkflowDocument::new("Draft", "w-issue");
+        let issue = check(&d, &FakeMacros::empty()).expect("unconnected draft has an issue");
+        assert_eq!(issue.severity, "error");
+        assert!(
+            issue.message.contains("exactly one Next connection"),
+            "{issue:?}"
+        );
+        assert_eq!(issue.node_id.as_deref(), Some("start-1"));
+        assert_eq!(issue.node_title.as_deref(), Some("Start"));
+        assert!(issue.suggestion.contains("output dot"), "{issue:?}");
+    }
+
+    #[test]
+    fn a_valid_workflow_has_no_issue() {
+        let d = linear(vec![WorkflowNode::new(
+            "n-wait",
+            NodeKind::Delay { duration_ms: 10 },
+        )]);
+        assert!(check(&d, &FakeMacros::empty()).is_none());
     }
 }

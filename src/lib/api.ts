@@ -12,6 +12,7 @@ import type {
   SafetyStatus,
   WindowTarget,
   WorkflowDocument,
+  WorkflowIssue,
   WorkflowStatus,
   WorkflowSummary,
 } from "./types";
@@ -105,8 +106,13 @@ export const api = {
     invoke<WorkflowDocument>("workflow_import", { json }),
   workflowValidate: (document: WorkflowDocument) =>
     invoke<void>("workflow_validate", { document }),
+  /// Authoritative first issue from the same planner Run uses. Null means runnable.
+  workflowCheck: (document: WorkflowDocument) =>
+    invoke<WorkflowIssue | null>("workflow_check", { document }),
   workflowRun: (document: WorkflowDocument) =>
     invoke<void>("workflow_run", { document }),
+  workflowSimulate: (document: WorkflowDocument) =>
+    invoke<void>("workflow_simulate", { document }),
   workflowStop: () => invoke<void>("workflow_stop"),
   workflowPause: () => invoke<boolean>("workflow_pause"),
   workflowResume: () => invoke<boolean>("workflow_resume"),

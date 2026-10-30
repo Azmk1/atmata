@@ -2,7 +2,7 @@
 
 A free, open-source, lightweight desktop automation utility for Windows, macOS and Linux. Built with Tauri 2 (Rust backend) and React + TypeScript. No Electron, no account, no telemetry, no cloud, no AI features.
 
-## Status: Phase 3B.1 (Windows desktop-tested)
+## Status: Phase 3B.2 (Windows desktop-tested)
 
 | Area                    | State                                                                                                                     | Verified on Windows |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------- | ------------------- |
@@ -17,10 +17,13 @@ A free, open-source, lightweight desktop automation utility for Windows, macOS a
 | Macro Recorder          | Record real mouse and keyboard input, edit the timeline, save locally, replay with speed, repeats and pause/resume        | Desktop-tested      |
 | Macro library           | Save, open, rename, duplicate, delete, export and import versioned macro JSON files                                       | Desktop-tested      |
 | Windows installer       | NSIS per-user installer and standalone release executable, unsigned; install, upgrade, uninstall checked                  | Desktop-tested      |
-| Visual workflow builder | Drag-and-drop canvas, palette, inspector, validation, local library, import/export                                        | Desktop-tested      |
+| Visual workflow builder | Drag-and-drop canvas, palette, inspector, local library, import/export, Fit view, Center selected and bounded Undo/Redo   | Desktop-tested      |
+| Workflow templates      | Four local templates create new, editable schema-2 workflows; nothing runs or overwrites an existing workflow             | Desktop-tested      |
 | Workflow variables      | Number, Boolean and String variables with initial values, Set/Increment nodes and type-checked comparisons                | Desktop-tested      |
 | Workflow branches/loops | Condition nodes with True/False ports; counted and while loops with a structured body; bounded nesting and iterations     | Desktop-tested      |
 | Workflow execution      | Linear and graph runs of clicks, key presses, delays and saved macros; live values, current branch/loop and bounded trace | Desktop-tested      |
+| Workflow simulation     | Dry run of the real graph engine: conditions, loops, variables and trace, with no OS input and no input lease             | Desktop-tested      |
+| Workflow issues         | Authoritative pre-run checks with severity, node name, explanation, suggested fix and jump-to-node                        | Desktop-tested      |
 | My Automations          | Placeholder: "Coming in a future phase"                                                                                   | —                   |
 
 Terminology used in this repository:
@@ -29,7 +32,7 @@ Terminology used in this repository:
 - **Desktop-tested** — exercised against the real desktop application with real OS input, on Windows 11.
 - **Unverified** — implemented but not exercised on hardware.
 
-Phase 3B.1 adds schema-2 workflows: typed variables, Condition nodes and bounded Loop nodes. Its real-desktop acceptance run is recorded in [.uda-test/README.md](.uda-test/README.md), including exact target-side click and key counts, held-key release measurements, restart persistence, schema-1 compatibility, the invalid-graph rejection messages and the 50-run resource soak.
+Phase 3B.1 added schema-2 workflows: typed variables, Condition nodes and bounded Loop nodes. Phase 3B.2 adds four local templates, bounded Undo/Redo, a Workflow Issues panel, Fit view/Center selected, and a dry-run mode that uses the same Rust graph engine without sending input. Real-Windows acceptance is recorded in [.uda-test/README.md](.uda-test/README.md), including exact target-side input counts, simulation cancellation, deterministic timeout tests, 50/100-node measurements, restart persistence and a 50-simulation plus 20-real-run resource soak.
 
 See [ROADMAP.md](ROADMAP.md) for what comes next, [ARCHITECTURE.md](ARCHITECTURE.md) for the code layout, [PLATFORM_SUPPORT.md](PLATFORM_SUPPORT.md) for per-OS behaviour, and [SECURITY.md](SECURITY.md) for what the app does and does not touch.
 
@@ -114,15 +117,17 @@ Pause takes effect between events. Stop and the emergency-stop shortcut release 
 
 ## Using the Workflow Builder
 
-1. Open **Workflows** and press **New**. You get a Start and an End; drag from Start’s right-hand dot to the first node, and from the last node into End.
+1. Open **Workflows** and press **New** for a blank Start and End, or **Templates** for a small gallery: Simple click loop, Keyboard sequence, Conditional action and Counter-based repetition. A template is local data, gets a fresh workflow id and is saved immediately; nothing runs and no existing workflow is overwritten.
 2. Declare variables in the **Variables** panel when a workflow needs to remember values: Number, Boolean or String, each with an initial value. Up to 16 per workflow.
-3. Add nodes with the palette above the canvas: **Mouse Click**, **Key Press**, **Delay**, **Run Macro**, **Set Variable**, **Increment Variable**, **Condition** and **Loop**. Select a node to edit it in the inspector.
-4. Connect named ports, not anonymous dots: an ordinary node has **Next**, a **Condition** has **True** and **False**, and a **Loop** has **Body** and **Exit**. Every path through the body must return to the Loop’s **Body** input; **Exit** continues after it.
+3. Add nodes with the palette above the canvas: **Click**, **Press keys**, **Wait**, **Run saved macro**, **Store a value**, **Add to a number**, **If this is true** and **Repeat**. Select a node to edit it in the inspector. Required fields are marked, and the controls explain their units, defaults and any contextual warning.
+4. Connect named ports, not anonymous dots: an ordinary node has **Next**, a **Condition** has **True** and **False**, and a **Loop** has **Body** and **Exit**. Every path through the body must return to the Loop’s **Body** input; **Exit** continues after it. **Fit view** frames the whole graph and **Center selected** brings the selected node back.
 5. Set fixed physical coordinates for clicks, or a key/combination with a hold and repeat count. Conditions compare typed values, and loops run a fixed count or while a condition stays true. A Run Macro node uses a macro from your saved library.
-6. Press **Save** at any point: an unfinished workflow is kept as a draft. **Run** only starts when the whole graph is valid.
-7. While a run is active the current node is highlighted; the panel shows progress, live variable values, the last branch or loop, and a bounded execution trace. **Pause** takes effect at the next node boundary (or between a macro node’s own events); **Stop** and the emergency-stop shortcut release every key and button the run pressed.
+6. Use **Undo**/**Redo** (or Ctrl+Z, Ctrl+Shift+Z / Ctrl+Y outside text fields) for node additions, deletions, moves, connections, disconnections and inspector edits. History is bounded to 100 steps and is cleared when another workflow is opened; runtime state is never part of it.
+7. The **Workflow issues** panel checks the current graph, including unsaved edits, before Run or Simulate. Each row gives a severity, the node, a plain-English explanation, a suggested fix and **Select this node**. The Rust validator remains authoritative; the panel cannot make an invalid graph runnable.
+8. Press **Save** at any point: an unfinished workflow is kept as a draft. **Simulate** follows the same conditions, loops, variables and trace without sending any mouse or keyboard input; **Run** executes for real and only starts when the whole graph is valid.
+9. While a run is active the current node is highlighted; the panel shows progress, live variable values, the last branch or loop, and a bounded execution trace. **Pause** takes effect at the next node boundary (or between a macro node’s own events); **Stop** and the emergency-stop shortcut release every key and button the run pressed.
 
-A running workflow owns input for its whole duration, so the Auto Clicker, Key Presser, Macro Recorder and macro playback are refused until it stops. Without target lock, fixed coordinates hit whatever is at that screen point if a window moves; turn on Input safety to make that a refusal instead.
+A running workflow owns input for its whole duration, so the Auto Clicker, Key Presser, Macro Recorder and macro playback are refused until it stops. Simulation does not take that lease and never sends input. Without target lock, fixed coordinates hit whatever is at that screen point if a window moves; turn on Input safety to make that a refusal instead.
 
 ## Using global shortcuts
 
@@ -254,6 +259,9 @@ Limits of that evidence: one machine, one display scale, no code signing, and ma
 - A macro records one canonical key per event. Left and right variants of a modifier collapse to the same name, keys outside the supported list are not recorded, and characters produced by a different keyboard layout are replayed as the named key, not the character.
 - Macro playback timing is best-effort like every other automation: waits wake every 5 ms, and an OS input call already in flight cannot be interrupted.
 - **Export** hands the file to the webview's download handling, so it lands in the system download folder. The app does not prompt for a location, and it never overwrites a saved macro: exports are copies.
+- Simulation is a dry run, not an emulator of other applications. Delays advance a simulated clock, so a long wait takes almost no wall time; keyboard, mouse and Run Macro nodes report started/completed without calling the OS or the playback engine. It therefore proves graph logic, not real timing or external reactions.
+- The production execution limit is one hour. The exact boundary, cancellation and nested-loop timeout are tested with the simulated clock; a real one-hour run was not performed.
+- The trace keeps the last 50 events; a long loop does not grow the UI without bound. Undo history is capped at 100 editor snapshots.
 - Workflows are deterministic data: there are no triggers, scripts, expressions, sub-workflows or image recognition. Conditions compare typed values, and loops are bounded by a fixed count or a while condition.
 - Variables live for one run, start from their declared initial values, and are not persisted between runs or shared across workflows.
 - A Loop has exactly one Body entry, one Body back-edge and one Exit. Every path in the body must return to the Loop; a branch that leaves the body is rejected. Nested loops are limited to 8 levels.

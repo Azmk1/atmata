@@ -13,6 +13,7 @@ import {
   validateWorkflow,
 } from "./workflow";
 import type { WorkflowDocument, WorkflowNode } from "./types";
+import { templateDocument, WORKFLOW_TEMPLATES } from "./workflowTemplates";
 
 const noMacros = new Set<string>();
 
@@ -62,7 +63,7 @@ describe("workflow descriptions", () => {
         count: 1,
         intervalMs: 0,
       }),
-    ).toBe("Right click at 400, 300");
+    ).toBe("Click right at 400, 300");
     expect(
       describeNode({
         type: "mouseClick",
@@ -72,7 +73,7 @@ describe("workflow descriptions", () => {
         count: 3,
         intervalMs: 0,
       }),
-    ).toBe("Left click ×3 at 1, 2");
+    ).toBe("Click left 3 times at 1, 2");
     expect(
       describeNode({
         type: "keyPress",
@@ -92,7 +93,7 @@ describe("workflow descriptions", () => {
         repeatCount: 1,
         speed: 1,
       }),
-    ).toBe("Run macro");
+    ).toBe("Run a saved macro");
   });
 
   it("prefers the user label over the generated description", () => {
@@ -344,6 +345,58 @@ describe("workflow documents", () => {
   });
 });
 
+describe("workflow templates", () => {
+  it("ships four valid schema-2 templates with unique node ids", () => {
+    expect(WORKFLOW_TEMPLATES).toHaveLength(4);
+    for (const template of WORKFLOW_TEMPLATES) {
+      const doc = templateDocument(
+        template,
+        "w-new-template",
+        "2026-10-29T00:00:00Z",
+      );
+      expect(doc.schemaVersion).toBe(2);
+      expect(new Set(doc.nodes.map((node) => node.id)).size).toBe(
+        doc.nodes.length,
+      );
+      expect(validateWorkflow(doc, noMacros)).toBeNull();
+      expect(doc.nodes.some((node) => node.type === "start")).toBe(true);
+      expect(doc.nodes.filter((node) => node.type === "end")).toHaveLength(1);
+    }
+  });
+
+  it("builds fresh typed variables and bounded loop defaults", () => {
+    const click = WORKFLOW_TEMPLATES.find(
+      (entry) => entry.id === "click-loop",
+    )!;
+    const clickDoc = templateDocument(click, "w-click", "2026-10-29T00:00:00Z");
+    expect(clickDoc.nodes.find((node) => node.type === "loop")).toMatchObject({
+      mode: { type: "count", count: 5 },
+    });
+
+    const counter = WORKFLOW_TEMPLATES.find(
+      (entry) => entry.id === "counter-repetition",
+    )!;
+    const counterDoc = templateDocument(
+      counter,
+      "w-counter",
+      "2026-10-29T00:00:00Z",
+    );
+    expect(counterDoc.variables).toEqual([
+      {
+        name: "counter",
+        kind: "number",
+        initial: { type: "number", value: 0 },
+      },
+    ]);
+    expect(
+      counterDoc.nodes.some((node) => node.type === "incrementVariable"),
+    ).toBe(true);
+    expect(counterDoc.edges.some((edge) => edge.targetPort === "body")).toBe(
+      true,
+    );
+  });
+});
+
 describe("workflow v2 programs", () => {
   function program(): WorkflowDocument {
     return {
@@ -449,6 +502,15 @@ describe("workflow v2 programs", () => {
     const set = doc.nodes.find((node) => node.id === "n-set");
     if (set?.type === "setVariable") set.name = "missing";
     expect(validateWorkflow(doc, noMacros)?.message).toContain("not declared");
+  });
+
+  it("asks for a variable instead of quoting an empty name", () => {
+    const doc = program();
+    const set = doc.nodes.find((node) => node.id === "n-set");
+    if (set?.type === "setVariable") set.name = "";
+    expect(validateWorkflow(doc, noMacros)?.message).toContain(
+      "choose a variable",
+    );
   });
 
   it("rejects a type-mismatched condition", () => {

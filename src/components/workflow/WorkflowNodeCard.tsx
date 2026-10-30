@@ -39,6 +39,14 @@ const ICONS: Record<WorkflowNodeType, typeof Circle> = {
   end: Square,
 };
 
+const PORT_NAME: Record<WorkflowPort, string> = {
+  next: "Next",
+  true: "True",
+  false: "False",
+  body: "Body",
+  exit: "Exit",
+};
+
 function PortLabel({
   port,
   side,
@@ -48,9 +56,17 @@ function PortLabel({
   side: "left" | "right";
   top: string;
 }) {
+  const color =
+    port === "true"
+      ? "text-success"
+      : port === "false"
+        ? "text-danger"
+        : port === "body"
+          ? "text-arcane"
+          : "text-muted";
   return (
     <span
-      className={`pointer-events-none absolute z-10 rounded bg-bg/90 px-1 text-[0.55rem] uppercase tracking-wide text-muted ${
+      className={`pointer-events-none absolute z-10 rounded bg-bg/95 px-1 py-0.5 text-[0.6rem] font-medium tracking-wide shadow-sm ${color} ${
         side === "left"
           ? "-left-1 -translate-x-full"
           : "-right-1 translate-x-full"
@@ -58,7 +74,7 @@ function PortLabel({
       style={{ top }}
       aria-hidden="true"
     >
-      {port}
+      {PORT_NAME[port]}
     </span>
   );
 }
@@ -76,19 +92,25 @@ export function WorkflowNodeCard({ data }: NodeProps<WorkflowFlowNode>) {
     : data.problem
       ? "border-danger/80 shadow-[0_0_12px_var(--color-danger)]"
       : data.selected
-        ? "border-primary/80"
-        : isCondition
-          ? "border-warn/50"
-          : isLoop
-            ? "border-arcane/50"
-            : "border-primary/30";
+        ? "border-primary ring-2 ring-primary/35"
+        : isStart
+          ? "border-success/55"
+          : isEnd
+            ? "border-danger/45"
+            : isCondition
+              ? "border-warn/55 bg-warn/5"
+              : isLoop
+                ? "border-arcane/55 bg-arcane/5"
+                : "border-primary/30";
 
   return (
     <div
       className={`relative w-52 rounded-xl border bg-surface/95 px-3 py-2 text-text backdrop-blur ${border}`}
       data-testid={`wf-node-${data.type}`}
+      data-selected={data.selected || undefined}
       data-active={data.active || undefined}
       data-branch={data.branch ?? undefined}
+      aria-label={`${data.title}. ${data.detail}`}
     >
       {!isStart && (
         <>

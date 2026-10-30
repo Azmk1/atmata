@@ -2,23 +2,24 @@
 
 Status legend: **Tested** = exercised on real hardware with real OS input; **Compiles** = built locally or in CI but not exercised; **Unverified** = not built or run.
 
-| Capability                                                | Windows 10/11                                  | macOS                              | Linux X11       | Linux Wayland                                              |
-| --------------------------------------------------------- | ---------------------------------------------- | ---------------------------------- | --------------- | ---------------------------------------------------------- |
-| App builds and launches                                   | Tested (debug and release)                     | Unverified                         | Unverified      | Unverified                                                 |
-| Installer: install, Start Menu, upgrade, uninstall        | Tested (NSIS, per user, unsigned)              | No installer in this phase         | No installer    | No installer                                               |
-| Mouse click (left/right/middle, fixed + cursor)           | Tested (real clicks recorded by a test window) | Unverified                         | Unverified      | Not supported                                              |
-| Keyboard press (key and modifier combinations)            | Tested (real key events recorded)              | Unverified                         | Unverified      | Not supported                                              |
-| Key release on stop / emergency stop / app exit           | Tested (OS key state checked afterwards)       | Unverified                         | Unverified      | Not supported                                              |
-| Global hotkeys (emergency stop, toggles, record/playback) | Tested (while another window had focus)        | Unverified                         | Unverified      | Not supported (global shortcuts are compositor-controlled) |
-| Hotkey-release barrier (wait for chord keys to come up)   | Tested (target-side key log)                   | Unverified (no physical-key probe) | Unverified      | Unverified                                                 |
-| Optional target-window lock                               | Tested (identity, foreground, point ownership) | Not implemented in this phase      | Not implemented | Not implemented                                            |
-| Settings persistence and migration                        | Tested (survives restart; file round-trip)     | Unverified                         | Unverified      | Unverified                                                 |
-| Macro recording (mouse + keyboard)                        | Tested (low-level hooks; see limitations)      | Not implemented in this phase      | Not implemented | Not implemented                                            |
-| Macro editing, storage, import/export                     | Tested                                         | Unverified (platform-neutral code) | Unverified      | Unverified                                                 |
-| Macro playback (mouse + keyboard, pause/stop)             | Tested (real input recorded by a test window)  | Unverified                         | Unverified      | Not supported                                              |
-| Workflow builder (canvas, library, import/export)         | Tested                                         | Unverified (platform-neutral code) | Unverified      | Unverified                                                 |
-| Workflow execution (clicks, keys, delays, macros)         | Tested (linear and graph, real input)          | Unverified                         | Unverified      | Not supported                                              |
-| Workflow variables, conditions and loops                  | Tested (real Windows input)                    | Unverified (platform-neutral code) | Unverified      | Unverified (input nodes need X11 support)                  |
+| Capability                                                | Windows 10/11                                   | macOS                              | Linux X11       | Linux Wayland                                              |
+| --------------------------------------------------------- | ----------------------------------------------- | ---------------------------------- | --------------- | ---------------------------------------------------------- |
+| App builds and launches                                   | Tested (debug and release)                      | Unverified                         | Unverified      | Unverified                                                 |
+| Installer: install, Start Menu, upgrade, uninstall        | Tested (NSIS, per user, unsigned)               | No installer in this phase         | No installer    | No installer                                               |
+| Mouse click (left/right/middle, fixed + cursor)           | Tested (real clicks recorded by a test window)  | Unverified                         | Unverified      | Not supported                                              |
+| Keyboard press (key and modifier combinations)            | Tested (real key events recorded)               | Unverified                         | Unverified      | Not supported                                              |
+| Key release on stop / emergency stop / app exit           | Tested (OS key state checked afterwards)        | Unverified                         | Unverified      | Not supported                                              |
+| Global hotkeys (emergency stop, toggles, record/playback) | Tested (while another window had focus)         | Unverified                         | Unverified      | Not supported (global shortcuts are compositor-controlled) |
+| Hotkey-release barrier (wait for chord keys to come up)   | Tested (target-side key log)                    | Unverified (no physical-key probe) | Unverified      | Unverified                                                 |
+| Optional target-window lock                               | Tested (identity, foreground, point ownership)  | Not implemented in this phase      | Not implemented | Not implemented                                            |
+| Settings persistence and migration                        | Tested (survives restart; file round-trip)      | Unverified                         | Unverified      | Unverified                                                 |
+| Macro recording (mouse + keyboard)                        | Tested (low-level hooks; see limitations)       | Not implemented in this phase      | Not implemented | Not implemented                                            |
+| Macro editing, storage, import/export                     | Tested                                          | Unverified (platform-neutral code) | Unverified      | Unverified                                                 |
+| Macro playback (mouse + keyboard, pause/stop)             | Tested (real input recorded by a test window)   | Unverified                         | Unverified      | Not supported                                              |
+| Workflow builder (canvas, library, templates, undo/redo)  | Tested                                          | Unverified (platform-neutral code) | Unverified      | Unverified                                                 |
+| Workflow execution (clicks, keys, delays, macros)         | Tested (linear and graph, real input)           | Unverified                         | Unverified      | Not supported                                              |
+| Workflow variables, conditions and loops                  | Tested (real Windows input)                     | Unverified (platform-neutral code) | Unverified      | Unverified (input nodes need X11 support)                  |
+| Workflow dry run / simulation                             | Tested (no target-side input; same Rust engine) | Unverified (platform-neutral code) | Unverified      | Unverified (no input is sent)                              |
 
 ## Windows
 
@@ -39,6 +40,7 @@ Status legend: **Tested** = exercised on real hardware with real OS input; **Com
 - Mouse-move events are sampled: a move is kept when it travels at least 3 physical pixels or after 30 ms without one. Holds and clicks are always recorded.
 - A key auto-repeat is recorded as one press, not as repeated presses.
 - **Workflows** run on one worker thread and compose the same input paths. Click coordinates are physical; keyboard and mouse input go to the focused window, and Key Press nodes are subject to UIPI like every other key press. Variables, conditions and loop control are platform-neutral data handled by the same engine on every OS; only the click and key nodes reach platform code. A Run Macro node inherits the workflow's target policy, so a nested macro cannot bypass the lock. Pause is honoured at node boundaries; a Key Press hold finishes before pausing. Delay nodes are scheduled in 10 ms slices and recheck the target, so timing is best-effort rather than real-time. Running a workflow holds the input lease, which refuses the other tools (and vice versa).
+- **Dry run** uses the same plan and cursor interpreter but never creates an input device, takes the lease, or runs the target preflight. Mouse/key nodes and Run Macro are simulated; Delay advances a simulated clock. It is a graph-logic check, not a test of another application's reactions. The production execution limit remains one hour; deterministic tests use the simulated clock instead of sleeping. Only the Windows build was exercised.
 
 ## macOS
 

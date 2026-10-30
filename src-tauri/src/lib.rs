@@ -482,6 +482,16 @@ fn workflow_validate(
     plan_for(&state, &document).map(|_| ())
 }
 
+/// The authoritative issue shown in the Workflow Issues panel. It calls the same
+/// plan builder as Run, so the panel can never approve something Run rejects.
+#[tauri::command]
+fn workflow_check(
+    state: State<'_, AppState>,
+    document: WorkflowDocument,
+) -> Option<workflows::validate::WorkflowIssue> {
+    workflows::validate::check(&document, &state.macros)
+}
+
 #[tauri::command]
 fn workflow_run(
     state: State<'_, AppState>,
@@ -491,6 +501,20 @@ fn workflow_run(
     state
         .workflow_runner
         .start(plan, document.id, document.name)
+        .map_err(|e| WorkflowProblem::new(e.to_string()))
+}
+
+/// Dry run: validates exactly like Run, then executes the same plan without a
+/// device, OS input, macro playback, input lease or target-lock preflight.
+#[tauri::command]
+fn workflow_simulate(
+    state: State<'_, AppState>,
+    document: WorkflowDocument,
+) -> Result<(), WorkflowProblem> {
+    let plan = plan_for(&state, &document)?;
+    state
+        .workflow_runner
+        .start_simulation(plan, document.id, document.name)
         .map_err(|e| WorkflowProblem::new(e.to_string()))
 }
 
@@ -1041,7 +1065,9 @@ pub fn run() {
             workflow_export,
             workflow_import,
             workflow_validate,
+            workflow_check,
             workflow_run,
+            workflow_simulate,
             workflow_stop,
             workflow_pause,
             workflow_resume,

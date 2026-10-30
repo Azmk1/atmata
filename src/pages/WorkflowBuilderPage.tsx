@@ -10,16 +10,23 @@ import {
   Pause,
   Play,
   Plus,
+  Redo2,
   Repeat,
   Save,
+  Sparkles,
   Square,
+  Undo2,
   Variable,
 } from "lucide-react";
 import { useWorkflowEditor } from "../hooks/useWorkflowEditor";
 import { WorkflowCanvas } from "../components/workflow/WorkflowCanvas";
 import { WorkflowInspector } from "../components/workflow/WorkflowInspector";
+import { WorkflowIssuesPanel } from "../components/workflow/WorkflowIssuesPanel";
 import { WorkflowLibraryPanel } from "../components/workflow/WorkflowLibraryPanel";
+import { WorkflowTemplateGallery } from "../components/workflow/WorkflowTemplateGallery";
+import { WorkflowTrace } from "../components/workflow/WorkflowTrace";
 import { WorkflowVariablesPanel } from "../components/workflow/WorkflowVariablesPanel";
+import { WORKFLOW_TEMPLATES } from "../lib/workflowTemplates";
 import {
   formatValue,
   MAX_SPEED,
@@ -46,14 +53,48 @@ const PALETTE: { type: WorkflowNodeType; icon: typeof Circle }[] = [
   { type: "loop", icon: Repeat },
 ];
 
+/// Shown when the runner's last result belongs to another document. Runtime state is
+/// global to the app, but a newly opened workflow must not look like it already ran in
+/// simulation mode or completed.
+const IDLE_STATUS: WorkflowStatus = {
+  state: "idle",
+  workflowId: null,
+  workflowName: null,
+  progress: { index: 0, total: 0, completed: 0, nodeId: null },
+  paused: false,
+  message: null,
+  mode: "real",
+};
+
+const PALETTE_HELP: Record<WorkflowNodeType, string> = {
+  start: "Where the workflow begins.",
+  mouseClick: "Click a fixed screen position, once or repeatedly.",
+  keyPress: "Press a key or combination, with an optional hold and repeat.",
+  delay: "Wait before the next node.",
+  runMacro: "Replay a saved macro inside this workflow.",
+  setVariable: "Store a Number, Boolean or String value.",
+  incrementVariable: "Add a number to a Number variable.",
+  condition: "Send True and False down different named outputs.",
+  loop: "Repeat a body of nodes, then continue through Exit.",
+  end: "Where the workflow finishes.",
+};
+
 /// The visual workflow builder. Every action goes through `useWorkflowEditor`, which
 /// mirrors the backend's rules; the backend stays authoritative and re-validates
 /// before anything runs.
 export function WorkflowBuilderPage({ settings }: { settings?: AppSettings }) {
   const editor = useWorkflowEditor();
   const [showHelp, setShowHelp] = useState(false);
+  const [showTemplates, setShowTemplates] = useState(false);
 
-  const status = editor.status;
+  const statusSource = editor.status;
+  // A run belongs to the workflow that started it. Hide the last result when the
+  // editor now holds a different document, including a fresh unsaved one.
+  const showStatus =
+    editor.meta === null ||
+    statusSource.workflowId === null ||
+    statusSource.workflowId === editor.meta.id;
+  const status = showStatus ? statusSource : IDLE_STATUS;
   const activeNodeId =
     status.state === "running" || status.state === "stopping"
       ? status.progress.nodeId
@@ -74,6 +115,9 @@ export function WorkflowBuilderPage({ settings }: { settings?: AppSettings }) {
       ? { source: status.progress.branchSource, port: branchPort }
       : null;
   const liveVariables = status.progress.variables ?? {};
+  const lastNodeId = status.progress.lastNodeId ?? null;
+  const lastNode = editor.nodes.find((node) => node.id === lastNodeId) ?? null;
+  const simulation = status.mode === "simulation";
 
   return (
     <div className="mx-auto flex max-w-[1400px] flex-col gap-3 min-[1400px]:gap-5">
@@ -122,6 +166,20 @@ export function WorkflowBuilderPage({ settings }: { settings?: AppSettings }) {
           {editor.notice}
         </p>
       )}
+      {simulation && (
+        <p
+          data-testid="wf-simulation"
+          className="flex items-start gap-2 rounded-lg border border-arcane/50 bg-arcane/10 p-3 text-sm text-arcane"
+        >
+          <Sparkles size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
+          <span>
+            <strong>Simulation — no input sent.</strong> Conditions, loops,
+            variables and the trace use the real engine. Delays advance a
+            simulated clock; keyboard, mouse and saved-macro actions are not
+            injected.
+          </span>
+        </p>
+      )}
 
       <section
         className="system-panel flex flex-wrap items-center justify-between gap-3 p-3 min-[1400px]:gap-4 min-[1400px]:p-4"
@@ -134,6 +192,7 @@ export function WorkflowBuilderPage({ settings }: { settings?: AppSettings }) {
             role="status"
             data-testid="wf-status"
             data-state={status.state}
+            data-mode={status.mode ?? "real"}
           >
             <span
               className={`inline-block h-2.5 w-2.5 rounded-full ${
@@ -190,6 +249,16 @@ export function WorkflowBuilderPage({ settings }: { settings?: AppSettings }) {
             </p>
           </div>
           <div>
+            <p className="hud-label">Last completed</p>
+            <p
+              className="hud-value max-w-[13rem] truncate text-sm font-medium"
+              data-testid="wf-last-node"
+              title={lastNode ? nodeTitleFromEditor(lastNode) : undefined}
+            >
+              {lastNode ? nodeTitleFromEditor(lastNode) : "—"}
+            </p>
+          </div>
+          <div>
             <p className="hud-label">Loop / branch</p>
             <p
               className="hud-value text-sm font-medium"
@@ -221,6 +290,16 @@ export function WorkflowBuilderPage({ settings }: { settings?: AppSettings }) {
             className="focus-ring inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-bg hover:bg-primary/85 disabled:cursor-not-allowed disabled:opacity-40"
           >
             <Play size={15} aria-hidden="true" /> Run
+          </button>
+          <button
+            type="button"
+            onClick={() => void editor.simulate()}
+            disabled={editor.running || editor.busy || editor.meta === null}
+            data-testid="wf-simulate"
+            title="Run the real graph logic without sending any input"
+            className="focus-ring inline-flex items-center gap-2 rounded-lg border border-arcane/60 px-4 py-2 text-sm font-medium text-arcane hover:bg-arcane/10 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <Sparkles size={15} aria-hidden="true" /> Simulate
           </button>
           <button
             type="button"
@@ -277,18 +356,7 @@ export function WorkflowBuilderPage({ settings }: { settings?: AppSettings }) {
           </div>
         )}
         {status.progress.trace && status.progress.trace.length > 0 && (
-          <details className="w-full border-t border-primary/15 pt-2 text-xs">
-            <summary className="cursor-pointer text-muted hover:text-text">
-              Execution trace ({status.progress.trace.length})
-            </summary>
-            <ol className="mt-1 max-h-32 overflow-auto font-mono text-[0.65rem] text-muted">
-              {status.progress.trace.map((entry, index) => (
-                <li key={`${entry.step}-${entry.nodeId}-${index}`}>
-                  {entry.step} · {entry.action} · {entry.event}
-                </li>
-              ))}
-            </ol>
-          </details>
+          <WorkflowTrace entries={status.progress.trace} />
         )}
       </section>
 
@@ -336,6 +404,36 @@ export function WorkflowBuilderPage({ settings }: { settings?: AppSettings }) {
                 className="focus-ring inline-flex items-center gap-2 rounded-lg border border-primary/40 px-3 py-2 text-sm hover:bg-primary/10 disabled:opacity-40"
               >
                 <FilePlus size={15} aria-hidden="true" /> New
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowTemplates((open) => !open)}
+                disabled={editor.busy}
+                aria-expanded={showTemplates}
+                data-testid="wf-templates"
+                className="focus-ring inline-flex items-center gap-2 rounded-lg border border-arcane/40 px-3 py-2 text-sm text-arcane hover:bg-arcane/10 disabled:opacity-40"
+              >
+                <Sparkles size={15} aria-hidden="true" /> Templates
+              </button>
+              <button
+                type="button"
+                onClick={editor.undo}
+                disabled={!editable || !editor.canUndo}
+                data-testid="wf-undo"
+                title="Undo (Ctrl+Z)"
+                className="focus-ring inline-flex items-center gap-1.5 rounded-lg border border-primary/30 px-3 py-2 text-sm hover:bg-primary/10 disabled:opacity-40"
+              >
+                <Undo2 size={14} aria-hidden="true" /> Undo
+              </button>
+              <button
+                type="button"
+                onClick={editor.redo}
+                disabled={!editable || !editor.canRedo}
+                data-testid="wf-redo"
+                title="Redo (Ctrl+Shift+Z)"
+                className="focus-ring inline-flex items-center gap-1.5 rounded-lg border border-primary/30 px-3 py-2 text-sm hover:bg-primary/10 disabled:opacity-40"
+              >
+                <Redo2 size={14} aria-hidden="true" /> Redo
               </button>
               <button
                 type="button"
@@ -399,6 +497,7 @@ export function WorkflowBuilderPage({ settings }: { settings?: AppSettings }) {
                     type="button"
                     onClick={() => editor.addNode(type)}
                     disabled={!editable}
+                    title={PALETTE_HELP[type]}
                     data-testid={`wf-add-${type}`}
                     className="focus-ring inline-flex items-center gap-1.5 rounded-lg border border-primary/30 px-2.5 py-1.5 text-xs hover:bg-primary/10 disabled:opacity-40"
                   >
@@ -413,12 +512,50 @@ export function WorkflowBuilderPage({ settings }: { settings?: AppSettings }) {
             )}
           </section>
 
+          {showTemplates && (
+            <WorkflowTemplateGallery
+              disabled={editor.busy || editor.running}
+              onClose={() => setShowTemplates(false)}
+              onUse={(id) => {
+                const template = WORKFLOW_TEMPLATES.find(
+                  (entry) => entry.id === id,
+                );
+                if (!template) return;
+                void editor.createFromTemplate(template).then((ok) => {
+                  if (ok) setShowTemplates(false);
+                });
+              }}
+            />
+          )}
+
           {editor.meta === null ? (
             <div
-              className="flex h-[420px] items-center justify-center rounded-xl border border-primary/20 bg-bg/40 text-sm text-muted"
+              className="flex h-[420px] flex-col items-center justify-center gap-3 rounded-xl border border-primary/20 bg-bg/40 p-6 text-center text-sm text-muted"
               data-testid="wf-canvas-empty"
             >
-              Nothing to draw yet.
+              <p className="font-medium text-text">No workflow open</p>
+              <p className="max-w-md text-sm text-muted">
+                Start from a safe template, or create a blank workflow with a
+                Start and an End. Nothing runs automatically.
+              </p>
+              <div className="flex flex-wrap justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowTemplates(true)}
+                  data-testid="wf-empty-templates"
+                  className="focus-ring inline-flex items-center gap-2 rounded-lg border border-arcane/50 px-3 py-2 text-sm text-arcane hover:bg-arcane/10"
+                >
+                  <Sparkles size={14} aria-hidden="true" /> Browse templates
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void editor.createNew()}
+                  data-testid="wf-empty-new"
+                  className="focus-ring inline-flex items-center gap-2 rounded-lg border border-primary/40 px-3 py-2 text-sm hover:bg-primary/10"
+                >
+                  <FilePlus size={14} aria-hidden="true" /> Blank workflow
+                </button>
+              </div>
             </div>
           ) : (
             // A new document needs a fresh flow surface: React Flow keeps the previous
@@ -432,9 +569,13 @@ export function WorkflowBuilderPage({ settings }: { settings?: AppSettings }) {
               activeBranch={activeBranch}
               activeLoopIteration={status.progress.loopIteration ?? null}
               problemNodeId={editor.problemNodeId}
+              initialViewport={editor.viewport}
               disabled={!editable}
               onSelect={editor.select}
               onMove={editor.moveNode}
+              onNodeDragStart={editor.beginNodeMove}
+              onNodeDragStop={editor.endNodeMove}
+              onViewportChange={editor.setViewport}
               onConnect={editor.connect}
               onDeleteNode={editor.removeNode}
               onDeleteEdge={editor.removeEdge}
@@ -443,6 +584,12 @@ export function WorkflowBuilderPage({ settings }: { settings?: AppSettings }) {
         </div>
 
         <div className="order-3 flex min-w-0 flex-col gap-3">
+          <WorkflowIssuesPanel
+            issues={editor.issues}
+            checking={editor.issuesChecking}
+            error={editor.issuesError}
+            onSelectNode={editor.select}
+          />
           <WorkflowVariablesPanel
             variables={editor.variables}
             disabled={!editable}
@@ -454,6 +601,7 @@ export function WorkflowBuilderPage({ settings }: { settings?: AppSettings }) {
             node={editor.selectedNode}
             macros={editor.macros}
             variables={editor.variables}
+            edges={editor.edges}
             problem={
               editor.error && editor.problemNodeId === editor.selected
                 ? editor.error
@@ -484,7 +632,7 @@ export function WorkflowBuilderPage({ settings }: { settings?: AppSettings }) {
           Key Presser, Macro Recorder and macro playback are refused until it
           finishes. Stop releases every key and mouse button the run pressed.
           The workflow emergency stop is the same global shortcut used by the
-          other tools.
+          other tools. Simulation never acquires the lease and sends no input.
         </p>
       </section>
     </div>
@@ -492,14 +640,18 @@ export function WorkflowBuilderPage({ settings }: { settings?: AppSettings }) {
 }
 
 function runLabel(status: WorkflowStatus): string {
-  if (status.state === "running") return status.paused ? "Paused" : "Running";
+  const simulation = status.mode === "simulation";
+  if (status.state === "running") {
+    if (status.paused) return simulation ? "Simulation paused" : "Paused";
+    return simulation ? "Simulating" : "Running";
+  }
   switch (status.state) {
     case "stopping":
       return "Stopping…";
     case "completed":
-      return "Completed";
+      return simulation ? "Simulation complete" : "Completed";
     case "stopped":
-      return "Stopped";
+      return simulation ? "Simulation stopped" : "Stopped";
     case "failed":
       return "Failed";
     default:
