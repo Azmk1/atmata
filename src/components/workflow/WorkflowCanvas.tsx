@@ -147,11 +147,11 @@ export function WorkflowCanvas({
               : `${PORT_LABELS[sourcePort]}${
                   targetPort === "body" ? " → body" : ""
                 }`,
-          labelStyle: { fill: "#9adbe8", fontSize: 10 },
-          labelBgStyle: { fill: "#0a1418", fillOpacity: 0.85 },
+          labelStyle: { fill: "#8fded6", fontSize: 10 },
+          labelBgStyle: { fill: "#071014", fillOpacity: 0.9 },
           style: active
-            ? { stroke: "#7cf7ff", strokeWidth: 3 }
-            : { stroke: "#3aa8bb", strokeWidth: 1.5 },
+            ? { stroke: "#5cf2e2", strokeWidth: 3 }
+            : { stroke: "#2f8f8b", strokeWidth: 1.5 },
         };
       }),
     [edges, activeBranch],
@@ -180,7 +180,7 @@ export function WorkflowCanvas({
 
   return (
     <div
-      className="relative h-[520px] w-full overflow-hidden rounded-xl border border-primary/20 bg-bg/60 lg:h-[600px]"
+      className="relative h-[520px] w-full overflow-hidden rounded border border-primary/20 bg-bg/60 lg:h-[600px]"
       data-testid="wf-canvas"
     >
       <div className="absolute right-2 top-2 z-10 flex gap-1.5">
@@ -188,7 +188,7 @@ export function WorkflowCanvas({
           type="button"
           onClick={fitView}
           data-testid="wf-fit-view"
-          className="focus-ring rounded-md border border-primary/30 bg-bg/90 px-2 py-1 text-xs text-text hover:bg-primary/15"
+          className="hud-button hud-button--ghost hud-button--sm border border-primary/25 bg-bg/90"
         >
           Fit view
         </button>
@@ -197,7 +197,7 @@ export function WorkflowCanvas({
           onClick={centerSelected}
           disabled={selectedId === null}
           data-testid="wf-center-selected"
-          className="focus-ring rounded-md border border-primary/30 bg-bg/90 px-2 py-1 text-xs text-text hover:bg-primary/15 disabled:opacity-40"
+          className="hud-button hud-button--ghost hud-button--sm border border-primary/25 bg-bg/90"
         >
           Center selected
         </button>
@@ -247,7 +247,7 @@ export function WorkflowCanvas({
           deleted.forEach((edge) => onDeleteEdge(edge.id))
         }
       >
-        <Background color="#1c3944" gap={26} size={1} />
+        <Background color="#173c3a" gap={26} size={1} />
         <Controls showInteractive={false} position="bottom-left" />
       </ReactFlow>
     </div>

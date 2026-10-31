@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
-import { Play, Square, AlertTriangle, Crosshair } from "lucide-react";
+import { Play, Square, Crosshair } from "lucide-react";
 import { api, errorMessage } from "../lib/api";
 import { DEFAULT_CLICKER } from "../lib/defaults";
 import { validateClickerConfig, MIN_INTERVAL_MS } from "../lib/validation";
 import { statusLabel } from "../lib/status";
 import { useClickerStatus } from "../hooks/useClickerStatus";
 import { ShortcutHints } from "../components/ShortcutHints";
+import { Callout, PageHeader, PanelHeader } from "../components/hud";
 import type { AppSettings, ClickerConfig, MouseButton } from "../lib/types";
 
 interface Props {
@@ -78,88 +79,84 @@ export function AutoClickerPage({ settings, onSettingsChange }: Props) {
 
   return (
     <div className="mx-auto flex max-w-4xl flex-col gap-6">
-      <header>
-        <p className="hud-label text-arcane">Auto Clicker · System input</p>
-        <h2 className="mt-1 text-2xl font-semibold tracking-wide">
-          Repeat mouse clicks
-        </h2>
-        <p className="mt-1 text-sm text-muted">
-          Sends normal mouse input to whatever window is focused. Press the
-          emergency stop shortcut at any time to halt.
-        </p>
-        <div className="mt-3">
+      <PageHeader
+        eyebrow="Auto Clicker · System input"
+        title="Repeat mouse clicks"
+        description="Sends normal mouse input to whatever window is focused. Press the emergency stop shortcut at any time to halt."
+        meta={
           <ShortcutHints
             settings={settings}
             start="startAutoClickerShortcut"
             stop="stopAutoClickerShortcut"
             toggle="toggleAutoClickerShortcut"
           />
-        </div>
-      </header>
+        }
+      />
 
       <section
-        className="system-panel flex flex-wrap items-center justify-between gap-4 p-5"
+        className="system-panel flex flex-col gap-4 p-5"
         aria-label="Execution"
       >
-        <div>
-          <p className="hud-label">State</p>
-          <p
-            className="hud-value text-lg font-semibold"
-            role="status"
-            data-testid="clicker-state"
-            data-state={status.state}
-          >
-            {statusLabel(status)}
-          </p>
+        <PanelHeader
+          label="Execution"
+          chip="CLK"
+          aside={
+            <div className="flex gap-6 text-sm">
+              <Counter label="Successful" value={stats?.successfulClicks} />
+              <Counter label="Failed" value={stats?.failedClicks} />
+            </div>
+          }
+        />
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <p className="hud-label">State</p>
+            <p
+              className="hud-value text-lg font-semibold"
+              role="status"
+              data-testid="clicker-state"
+              data-state={status.state}
+            >
+              {statusLabel(status)}
+            </p>
+          </div>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={start}
+              data-testid="clicker-start"
+              disabled={running || busy || validation !== null}
+              className="hud-button hud-button--primary"
+            >
+              <Play size={16} aria-hidden="true" /> Start
+            </button>
+            <button
+              type="button"
+              onClick={stop}
+              data-testid="clicker-stop"
+              disabled={!running}
+              className="hud-button hud-button--danger"
+            >
+              <Square size={16} aria-hidden="true" /> Stop
+            </button>
+          </div>
         </div>
-        <div className="flex gap-6 text-sm">
-          <Counter label="Successful" value={stats?.successfulClicks} />
-          <Counter label="Failed" value={stats?.failedClicks} />
-        </div>
-        <div className="flex gap-3">
-          <button
-            type="button"
-            onClick={start}
-            data-testid="clicker-start"
-            disabled={running || busy || validation !== null}
-            className="focus-ring inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-bg transition-colors hover:bg-primary/85 disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            <Play size={16} aria-hidden="true" /> Start
-          </button>
-          <button
-            type="button"
-            onClick={stop}
-            data-testid="clicker-stop"
-            disabled={!running}
-            className="focus-ring inline-flex items-center gap-2 rounded-lg border border-danger/60 px-4 py-2 text-sm font-medium text-danger transition-colors hover:bg-danger/10 disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            <Square size={16} aria-hidden="true" /> Stop
-          </button>
-        </div>
-        <p className="w-full text-xs text-muted">
+        <p className="text-xs text-muted">
           Successful counts clicks the operating system accepted; it does not
           confirm the target application reacted.
         </p>
       </section>
 
       {(formError || message) && (
-        <div
-          role="alert"
-          className="flex items-start gap-2 rounded-lg border border-danger/50 bg-danger/10 p-3 text-sm text-danger"
-        >
-          <AlertTriangle
-            size={16}
-            className="mt-0.5 shrink-0"
-            aria-hidden="true"
-          />
-          <span>{formError ?? message}</span>
-        </div>
+        <Callout tone="danger">{formError ?? message}</Callout>
       )}
 
       <section
         className="system-panel grid gap-5 p-5 md:grid-cols-2"
         aria-label="Configuration"
       >
+        <div className="md:col-span-2">
+          <PanelHeader label="Configuration" chip="CFG" />
+        </div>
         <Field label="Mouse button" hint="Which button to click.">
           <select
             value={config.button}
@@ -167,7 +164,7 @@ export function AutoClickerPage({ settings, onSettingsChange }: Props) {
             data-testid="clicker-button"
             disabled={running}
             onChange={(e) => set("button", e.target.value as MouseButton)}
-            className="focus-ring w-full rounded-md border border-primary/30 bg-bg px-3 py-2 text-sm"
+            className="hud-input"
           >
             <option value="left">Left</option>
             <option value="right">Right</option>
@@ -200,7 +197,7 @@ export function AutoClickerPage({ settings, onSettingsChange }: Props) {
               onChange={(e) =>
                 set("repeatMode", e.target.value as ClickerConfig["repeatMode"])
               }
-              className="focus-ring rounded-md border border-primary/30 bg-bg px-3 py-2 text-sm"
+              className="hud-input w-auto"
               aria-label="Repeat mode"
               data-testid="clicker-repeat-mode"
             >
@@ -248,7 +245,7 @@ export function AutoClickerPage({ settings, onSettingsChange }: Props) {
                   e.target.value as ClickerConfig["positionMode"],
                 )
               }
-              className="focus-ring rounded-md border border-primary/30 bg-bg px-3 py-2 text-sm"
+              className="hud-input w-auto"
               aria-label="Position mode"
               data-testid="clicker-position-mode"
             >
@@ -289,7 +286,7 @@ export function AutoClickerPage({ settings, onSettingsChange }: Props) {
           type="button"
           onClick={save}
           disabled={running || validation !== null}
-          className="focus-ring rounded-lg border border-arcane/50 px-4 py-2 text-sm text-arcane transition-colors hover:bg-arcane/10 disabled:cursor-not-allowed disabled:opacity-40"
+          className="hud-button hud-button--outline"
         >
           Save settings
         </button>
@@ -297,7 +294,7 @@ export function AutoClickerPage({ settings, onSettingsChange }: Props) {
           type="button"
           onClick={reset}
           disabled={running}
-          className="focus-ring rounded-lg px-4 py-2 text-sm text-muted hover:text-text disabled:opacity-40"
+          className="hud-button hud-button--ghost"
         >
           Reset to defaults
         </button>
@@ -340,9 +337,9 @@ function Field({
 }) {
   return (
     <div className="flex flex-col gap-2">
-      <span className="text-sm font-medium">{label}</span>
+      <span className="hud-field-label">{label}</span>
       {children}
-      <span className="text-xs text-muted">{hint}</span>
+      <span className="hud-hint">{hint}</span>
     </div>
   );
 }
@@ -374,7 +371,7 @@ function NumberInput({
       onChange={(e) =>
         onChange(e.target.value === "" ? Number.NaN : Number(e.target.value))
       }
-      className="focus-ring w-32 rounded-md border border-primary/30 bg-bg px-3 py-2 text-sm tabular-nums disabled:opacity-50"
+      className="hud-input hud-input--number"
     />
   );
 }

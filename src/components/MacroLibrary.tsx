@@ -3,6 +3,7 @@ import { Copy, Download, Pencil, Trash2, Upload } from "lucide-react";
 import { api, errorMessage } from "../lib/api";
 import { formatDuration } from "../lib/macro";
 import type { MacroSummary } from "../lib/types";
+import { Callout, PanelHeader } from "./hud";
 
 interface Props {
   summaries: MacroSummary[];
@@ -98,10 +99,14 @@ export function MacroLibrary({
       className="system-panel flex flex-col gap-4 p-5"
       aria-label="Macro library"
     >
-      <div className="flex items-center justify-between">
-        <h3 className="font-semibold">Saved macros</h3>
-        <span className="text-xs text-muted">{summaries.length} saved</span>
-      </div>
+      <PanelHeader
+        label="Saved macros"
+        headingId="macro-library-heading"
+        chip="LIB"
+        aside={
+          <span className="text-xs text-muted">{summaries.length} saved</span>
+        }
+      />
 
       {summaries.length === 0 ? (
         <p className="text-sm text-muted">
@@ -112,7 +117,7 @@ export function MacroLibrary({
           {summaries.map((summary) => (
             <li
               key={summary.id}
-              className={`flex flex-wrap items-center gap-2 rounded-md border px-3 py-2 text-sm ${
+              className={`flex flex-wrap items-center gap-2 rounded border px-3 py-2 text-sm ${
                 summary.id === activeId
                   ? "border-arcane/50 bg-arcane/5"
                   : "border-transparent hover:bg-primary/5"
@@ -125,19 +130,19 @@ export function MacroLibrary({
                     aria-label={`New name for ${summary.name}`}
                     value={renameValue}
                     onChange={(e) => setRenameValue(e.target.value)}
-                    className="focus-ring min-w-0 flex-1 rounded border border-primary/30 bg-bg px-2 py-1 text-sm"
+                    className="hud-input min-w-0 flex-1 px-2 py-1 text-sm"
                   />
                   <button
                     type="button"
                     onClick={() => void saveRename(summary.id)}
-                    className="focus-ring rounded px-2 py-1 text-sm text-success hover:bg-success/10"
+                    className="hud-button hud-button--success hud-button--sm"
                   >
                     Save
                   </button>
                   <button
                     type="button"
                     onClick={() => setRenaming(null)}
-                    className="focus-ring rounded px-2 py-1 text-sm text-muted hover:text-text"
+                    className="hud-button hud-button--ghost hud-button--sm"
                   >
                     Cancel
                   </button>
@@ -229,7 +234,7 @@ export function MacroLibrary({
             onClick={() => void importText(json)}
             disabled={json.trim() === ""}
             data-testid="macro-import-paste"
-            className="focus-ring inline-flex items-center gap-2 rounded-lg border border-arcane/50 px-3 py-1.5 text-sm text-arcane hover:bg-arcane/10 disabled:opacity-40"
+            className="hud-button hud-button--outline hud-button--sm"
           >
             <Upload size={14} aria-hidden="true" /> Import pasted JSON
           </button>
@@ -241,24 +246,17 @@ export function MacroLibrary({
           onChange={(e) => setJson(e.target.value)}
           placeholder='{"schemaVersion":1,"id":"…","name":"…","events":[…] }'
           rows={3}
-          className="focus-ring w-full rounded-md border border-primary/30 bg-bg px-3 py-2 font-mono text-xs"
+          className="hud-input font-mono text-xs"
         />
         {problem && (
-          <p
-            role="alert"
-            className="text-sm text-danger"
-            data-testid="macro-library-error"
-          >
+          <Callout tone="danger" testId="macro-library-error">
             {problem}
-          </p>
+          </Callout>
         )}
         {message && (
-          <p
-            className="text-sm text-success"
-            data-testid="macro-library-notice"
-          >
+          <Callout tone="success" testId="macro-library-notice">
             {message}
-          </p>
+          </Callout>
         )}
       </div>
     </section>

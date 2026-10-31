@@ -10,6 +10,7 @@ import {
   AlertTriangle,
 } from "lucide-react";
 import { Sidebar, type NavItem } from "./components/Sidebar";
+import { AppHeader } from "./components/AppHeader";
 import { DashboardPage } from "./pages/DashboardPage";
 import { AutoClickerPage } from "./pages/AutoClickerPage";
 import { SettingsPage } from "./pages/SettingsPage";
@@ -104,40 +105,43 @@ export default function App() {
   const pageLabel = NAV.find((item) => item.id === page)?.label ?? "Dashboard";
 
   return (
-    <div className="system-backdrop flex h-full text-text">
+    <div className="system-backdrop flex h-full flex-col text-text">
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-50 focus:rounded-md focus:bg-primary focus:px-4 focus:py-2 focus:text-bg"
       >
         Skip to main content
       </a>
-      <Sidebar items={NAV} active={page} onSelect={setPage} />
-      <main
-        ref={mainRef}
-        id="main-content"
-        tabIndex={-1}
-        className="flex-1 overflow-y-auto p-8"
-      >
-        {/* Only the page name is announced; marking the whole scroll area live made
+      <AppHeader />
+      <div className="flex min-h-0 flex-1">
+        <Sidebar items={NAV} active={page} onSelect={setPage} />
+        <main
+          ref={mainRef}
+          id="main-content"
+          tabIndex={-1}
+          className="min-w-0 flex-1 overflow-y-auto px-8 py-7"
+        >
+          {/* Only the page name is announced; marking the whole scroll area live made
             screen readers read every control again on each update. */}
-        <p className="sr-only" aria-live="polite" aria-atomic="true">
-          {pageLabel}
-        </p>
-        {page !== "settings" && hotkeyError && (
-          <div
-            role="alert"
-            className="mx-auto mb-6 flex max-w-4xl items-start gap-2 rounded-lg border border-warn/50 bg-warn/10 p-3 text-sm text-warn"
-          >
-            <AlertTriangle
-              size={16}
-              className="mt-0.5 shrink-0"
-              aria-hidden="true"
-            />
-            <span>{hotkeyError}</span>
-          </div>
-        )}
-        {renderPage()}
-      </main>
+          <p className="sr-only" aria-live="polite" aria-atomic="true">
+            {pageLabel}
+          </p>
+          {page !== "settings" && hotkeyError && (
+            <div
+              role="alert"
+              className="mx-auto mb-6 flex max-w-4xl items-start gap-2 rounded-lg border border-warn/50 bg-warn/10 p-3 text-sm text-warn"
+            >
+              <AlertTriangle
+                size={16}
+                className="mt-0.5 shrink-0"
+                aria-hidden="true"
+              />
+              <span>{hotkeyError}</span>
+            </div>
+          )}
+          {renderPage()}
+        </main>
+      </div>
     </div>
   );
 }

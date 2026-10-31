@@ -4,6 +4,7 @@ import {
   Circle,
   Workflow,
   ArrowRight,
+  History,
 } from "lucide-react";
 import type { PageId } from "../App";
 import {
@@ -18,6 +19,7 @@ import {
 } from "../hooks/useClickerStatus";
 import { statusLabel } from "../lib/status";
 import { api } from "../lib/api";
+import { EmptyState } from "../components/hud";
 
 interface Props {
   onOpen: (page: PageId) => void;
@@ -47,7 +49,7 @@ export function DashboardPage({ onOpen }: Props) {
   };
 
   return (
-    <div className="mx-auto flex max-w-4xl flex-col gap-6">
+    <div className="mx-auto flex max-w-5xl flex-col gap-6">
       {" "}
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
@@ -64,21 +66,29 @@ export function DashboardPage({ onOpen }: Props) {
         </div>
         <div className="flex items-center gap-3">
           <span
-            className={`hud-label rounded-full border px-3 py-1 ${
+            className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 font-mono text-[0.62rem] uppercase tracking-[0.18em] ${
               anyActive
-                ? "border-success/60 text-success"
-                : "border-arcane/50 text-arcane"
+                ? "border-success/60 bg-success/10 text-success"
+                : "border-primary/40 bg-primary/5 text-arcane"
             }`}
             data-testid="dashboard-active"
           >
-            {anyActive ? "● Active" : "● Ready"}
+            <span
+              aria-hidden="true"
+              className={`h-1.5 w-1.5 rounded-full ${
+                anyActive
+                  ? "bg-success shadow-[0_0_6px_var(--color-success)]"
+                  : "bg-arcane shadow-[0_0_6px_var(--color-arcane)]"
+              }`}
+            />
+            {anyActive ? "Active" : "Ready"}
           </span>
           {anyActive && (
             <button
               type="button"
               onClick={stopAll}
               data-testid="dashboard-emergency-stop"
-              className="focus-ring rounded-lg border border-danger/60 px-3 py-1 text-sm font-medium text-danger hover:bg-danger/10"
+              className="hud-button hud-button--danger hud-button--sm"
             >
               Stop all
             </button>
@@ -88,7 +98,10 @@ export function DashboardPage({ onOpen }: Props) {
       <section className="system-panel grid gap-4 p-5 md:grid-cols-[1fr_auto] md:items-center">
         {" "}
         <div>
-          <h3 className="hud-label">Auto Clicker status</h3>
+          <div className="flex items-center gap-2">
+            <h3 className="hud-label">Auto Clicker status</h3>
+            <span className="hud-chip inline-flex items-center">CLK</span>
+          </div>
           <p
             className="mt-1 flex items-center gap-2 text-lg font-semibold"
             role="status"
@@ -107,7 +120,7 @@ export function DashboardPage({ onOpen }: Props) {
         <button
           type="button"
           onClick={() => onOpen("autoClicker")}
-          className="focus-ring inline-flex items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-bg transition-colors hover:bg-primary/85"
+          className="hud-button hud-button--primary"
         >
           Open Auto Clicker <ArrowRight size={16} aria-hidden="true" />
         </button>
@@ -147,7 +160,10 @@ export function DashboardPage({ onOpen }: Props) {
         aria-label="Macro status"
       >
         <div>
-          <h3 className="hud-label">Macro recorder</h3>
+          <div className="flex items-center gap-2">
+            <h3 className="hud-label">Macro recorder</h3>
+            <span className="hud-chip inline-flex items-center">MAC</span>
+          </div>
           <p
             className="mt-1 text-lg font-semibold"
             data-testid="dashboard-recorder-state"
@@ -163,7 +179,10 @@ export function DashboardPage({ onOpen }: Props) {
           )}
         </div>
         <div>
-          <h3 className="hud-label">Macro playback</h3>
+          <div className="flex items-center gap-2">
+            <h3 className="hud-label">Macro playback</h3>
+            <span className="hud-chip inline-flex items-center">PLY</span>
+          </div>
           <p
             className="mt-1 text-lg font-semibold"
             data-testid="dashboard-playback-state"
@@ -186,7 +205,10 @@ export function DashboardPage({ onOpen }: Props) {
         aria-label="Workflow status"
       >
         <div>
-          <h3 className="hud-label">Workflow runner</h3>
+          <div className="flex items-center gap-2">
+            <h3 className="hud-label">Workflow runner</h3>
+            <span className="hud-chip inline-flex items-center">WFL</span>
+          </div>
           <p
             className="mt-1 text-lg font-semibold"
             data-testid="dashboard-workflow-state"
@@ -218,7 +240,7 @@ export function DashboardPage({ onOpen }: Props) {
               type="button"
               onClick={() => void api.workflowStop()}
               data-testid="dashboard-workflow-stop"
-              className="focus-ring rounded-lg border border-danger/60 px-3 py-1.5 text-sm text-danger hover:bg-danger/10"
+              className="hud-button hud-button--danger hud-button--sm"
             >
               Stop workflow
             </button>
@@ -226,18 +248,22 @@ export function DashboardPage({ onOpen }: Props) {
           <button
             type="button"
             onClick={() => onOpen("workflows")}
-            className="focus-ring rounded-lg border border-primary/40 px-3 py-1.5 text-sm hover:bg-primary/10"
+            className="hud-button hud-button--outline hud-button--sm"
           >
             Open builder
           </button>
         </div>
       </section>
       <section className="system-panel p-5">
-        <h3 className="hud-label">Recent activity</h3>
-        <p className="mt-2 text-sm text-muted">
-          No activity history is stored yet. Runs from this session appear on
-          the Auto Clicker page.
-        </p>
+        <div className="flex items-center gap-2">
+          <h3 className="hud-label">Recent activity</h3>
+          <span className="hud-chip inline-flex items-center">LOG</span>
+        </div>
+        <EmptyState
+          icon={History}
+          title="No activity recorded"
+          body="This build keeps no session history. Live counters stay on the Auto Clicker, Key Presser and Macro Recorder pages."
+        />
       </section>
     </div>
   );
@@ -314,13 +340,11 @@ function FeatureCard({
       <div className="flex items-center justify-between">
         <Icon size={20} className="text-arcane" aria-hidden="true" />
         {available ? (
-          <span className="rounded-full bg-success/15 px-2 py-0.5 text-xs text-success">
+          <span className="hud-chip inline-flex items-center text-success">
             Available
           </span>
         ) : (
-          <span className="rounded-full bg-muted/15 px-2 py-0.5 text-xs text-muted">
-            Coming soon
-          </span>
+          <span className="hud-chip inline-flex items-center">Coming soon</span>
         )}
       </div>
       <h3 className="font-semibold">{title}</h3>

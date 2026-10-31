@@ -20,27 +20,9 @@ export function Sidebar<T extends string>({
   return (
     <nav
       aria-label="Main"
-      className="flex w-60 shrink-0 flex-col border-r border-primary/25 bg-surface/60 p-4"
+      className="flex w-[228px] shrink-0 flex-col border-r border-primary/15 bg-surface/40 px-3 py-5"
     >
-      <div className="mb-6 flex items-center gap-3 px-2">
-        <span
-          aria-hidden="true"
-          className="inline-block h-7 w-7 rotate-0 bg-arcane/90 shadow-[0_0_14px_var(--color-arcane)]"
-          style={{
-            clipPath:
-              "polygon(50% 0%, 100% 25%, 100% 75%, 50% 100%, 0% 75%, 0% 25%)",
-          }}
-        />
-        <div>
-          <h1 className="text-sm font-semibold tracking-[0.12em] text-text">
-            AUTOMATION
-          </h1>
-          <p className="hud-label mt-0.5 text-[0.6rem] text-arcane">
-            Control Center
-          </p>
-        </div>
-      </div>
-      <div className="glow-line mb-4" />
+      <p className="hud-label px-3 pb-3 text-[0.55rem]">Modules</p>
       <ul className="flex flex-col gap-1">
         {items.map(({ id, label, icon: Icon }) => {
           const isActive = id === active;
@@ -51,19 +33,30 @@ export function Sidebar<T extends string>({
                 onClick={() => onSelect(id)}
                 aria-current={isActive ? "page" : undefined}
                 className={[
-                  "focus-ring flex w-full items-center gap-3 rounded-md px-3 py-2 text-left text-sm transition-colors",
+                  "focus-ring flex w-full items-center gap-3 border px-3 py-2.5 text-left text-[0.78rem] uppercase tracking-[0.09em] transition-colors",
                   isActive
-                    ? "bg-arcane/10 text-text shadow-[inset_2px_0_0_var(--color-arcane)]"
-                    : "text-muted hover:bg-primary/10 hover:text-text",
+                    ? "border-primary/25 bg-primary/10 text-text shadow-[inset_2px_0_0_var(--color-primary)]"
+                    : "border-transparent text-muted hover:border-primary/15 hover:bg-primary/5 hover:text-text",
                 ].join(" ")}
               >
-                <Icon size={16} aria-hidden="true" />
+                <Icon
+                  size={15}
+                  aria-hidden="true"
+                  className={isActive ? "text-arcane" : "text-muted"}
+                />
                 <span>{label}</span>
               </button>
             </li>
           );
         })}
       </ul>
+      <div className="mt-auto border-t border-primary/15 px-3 pt-4">
+        <p className="hud-label text-[0.55rem]">Engine</p>
+        <p className="hud-value mt-1.5 text-sm text-text">v0.1.0</p>
+        <p className="mt-1 text-[0.68rem] leading-relaxed text-muted">
+          Local only. No network, no telemetry, no account.
+        </p>
+      </div>
     </nav>
   );
 }

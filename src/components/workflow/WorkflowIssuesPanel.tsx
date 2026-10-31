@@ -1,5 +1,6 @@
 import { AlertTriangle, CheckCircle2, Info, LocateFixed } from "lucide-react";
 import type { WorkflowIssue } from "../../lib/types";
+import { Callout, PanelHeader } from "../hud";
 
 interface Props {
   issues: WorkflowIssue[] | null;
@@ -23,24 +24,22 @@ export function WorkflowIssuesPanel({
       aria-label="Workflow issues"
       data-testid="wf-issues"
     >
-      <div className="flex items-center justify-between gap-2">
-        <div>
-          <h3 className="font-semibold">Workflow issues</h3>
-          <p className="text-xs text-muted">Checked before Run or Simulate.</p>
-        </div>
-        <span className="text-xs text-muted" data-testid="wf-issues-state">
-          {checking ? "Checking…" : error ? "Check failed" : "Checked"}
-        </span>
-      </div>
+      <PanelHeader
+        label="Workflow issues"
+        headingId="wf-issues-heading"
+        chip="CHK"
+        aside={
+          <span className="text-xs text-muted" data-testid="wf-issues-state">
+            {checking ? "Checking…" : error ? "Check failed" : "Checked"}
+          </span>
+        }
+      />
+      <p className="text-xs text-muted">Checked before Run or Simulate.</p>
 
       {error && (
-        <p
-          role="alert"
-          className="rounded-md border border-danger/40 bg-danger/10 p-2 text-xs text-danger"
-          data-testid="wf-issues-error"
-        >
+        <Callout tone="danger" testId="wf-issues-error">
           {error}
-        </p>
+        </Callout>
       )}
 
       {!error && checking && issues === null && (
@@ -77,7 +76,7 @@ export function WorkflowIssuesPanel({
                 key={`${issue.nodeId ?? "workflow"}-${index}`}
                 data-testid="wf-issue"
                 data-severity={issue.severity}
-                className={`rounded-lg border p-2.5 text-xs ${
+                className={`rounded border p-2.5 text-xs ${
                   isError
                     ? "border-danger/40 bg-danger/10"
                     : "border-warn/40 bg-warn/10"
@@ -114,7 +113,7 @@ export function WorkflowIssuesPanel({
                         type="button"
                         onClick={() => onSelectNode(issue.nodeId!)}
                         data-testid={`wf-issue-focus-${issue.nodeId}`}
-                        className="focus-ring mt-2 inline-flex items-center gap-1 rounded border border-primary/35 px-2 py-1 text-[0.7rem] text-primary hover:bg-primary/10"
+                        className="hud-button hud-button--ghost hud-button--sm mt-2 border border-primary/35 text-primary"
                       >
                         <LocateFixed size={12} aria-hidden="true" />
                         Select this node

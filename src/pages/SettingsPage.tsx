@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
-import { AlertTriangle } from "lucide-react";
 import { api, isTauri } from "../lib/api";
 import { DEFAULT_SETTINGS } from "../lib/defaults";
 import { normalizeCombo } from "../lib/hotkeys";
 import { ShortcutInput } from "../components/ShortcutInput";
+import { Callout, PageHeader } from "../components/hud";
 import { InputSafetySettings } from "../components/InputSafetySettings";
 import type { AppSettings, MacroSummary, WorkflowSummary } from "../lib/types";
 
@@ -167,41 +167,30 @@ export function SettingsPage({ settings, onChange, loaded, loadError }: Props) {
 
   return (
     <div className="mx-auto flex max-w-3xl flex-col gap-6">
-      <header>
-        <p className="text-xs font-semibold uppercase tracking-[0.2em] text-arcane">
-          Settings
-        </p>
-        <h2 className="mt-1 text-2xl font-semibold">Preferences</h2>
-        <p className="mt-1 text-sm text-muted">Stored only on this computer.</p>
-      </header>
+      <PageHeader
+        eyebrow="Settings · Local configuration"
+        title="Preferences"
+        description="Stored only on this computer. Nothing here is sent anywhere."
+      />
 
       {!loaded && <p className="text-sm text-muted">Loading settings…</p>}
       {loadError && (
-        <p role="alert" className="text-sm text-warn">
+        <Callout tone="warn">
           Settings could not be loaded; defaults are shown. {loadError}
-        </p>
+        </Callout>
       )}
-      {registrationError && (
-        <div
-          role="alert"
-          className="flex items-start gap-2 rounded-lg border border-warn/50 bg-warn/10 p-3 text-sm text-warn"
-        >
-          <AlertTriangle
-            size={16}
-            className="mt-0.5 shrink-0"
-            aria-hidden="true"
-          />
-          <span>{registrationError}</span>
-        </div>
-      )}
+      {registrationError && <Callout tone="warn">{registrationError}</Callout>}
 
       <section
         className="system-panel flex flex-col gap-5 p-5"
         aria-labelledby="shortcut-heading"
       >
         <div>
-          <h3 id="shortcut-heading" className="font-semibold">
-            Global hotkeys
+          <h3 id="shortcut-heading" className="hud-heading">
+            Global hotkeys{" "}
+            <span className="hud-chip ml-2 inline-flex items-center align-middle">
+              KEY
+            </span>
           </h3>
           <p className="mt-1 text-sm text-muted">
             These work anywhere on the system, even while this window is in the
@@ -371,7 +360,7 @@ export function SettingsPage({ settings, onChange, loaded, loadError }: Props) {
             type="button"
             onClick={save}
             disabled={!loaded || !dirty}
-            className="focus-ring rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-bg hover:bg-primary/85 disabled:cursor-not-allowed disabled:opacity-40"
+            className="hud-button hud-button--primary"
           >
             Save hotkeys
           </button>
@@ -379,17 +368,13 @@ export function SettingsPage({ settings, onChange, loaded, loadError }: Props) {
             type="button"
             onClick={restoreDefaults}
             disabled={!loaded}
-            className="focus-ring rounded-lg px-4 py-2 text-sm text-muted hover:text-text disabled:opacity-40"
+            className="hud-button hud-button--ghost"
           >
             Restore default hotkeys
           </button>
           {notice && <span className="text-sm text-success">{notice}</span>}
         </div>
-        {error && (
-          <p role="alert" className="text-sm text-danger">
-            {error}
-          </p>
-        )}
+        {error && <Callout tone="danger">{error}</Callout>}
         <p className="text-xs text-muted">
           A global shortcut only starts work after the shortcut's own modifier
           keys have been released, so the target never receives Ctrl or Alt with
@@ -404,8 +389,11 @@ export function SettingsPage({ settings, onChange, loaded, loadError }: Props) {
         className="system-panel flex flex-col gap-3 p-5"
         aria-labelledby="motion-heading"
       >
-        <h3 id="motion-heading" className="font-semibold">
-          Appearance
+        <h3 id="motion-heading" className="hud-heading">
+          Appearance{" "}
+          <span className="hud-chip ml-2 inline-flex items-center align-middle">
+            APP
+          </span>
         </h3>
         <label className="focus-ring flex cursor-pointer items-center gap-3 text-sm">
           <input
@@ -433,8 +421,8 @@ function HotkeyGroup({
   children: React.ReactNode;
 }) {
   return (
-    <fieldset className="flex flex-col gap-3 rounded-lg border border-primary/20 p-4">
-      <legend className="px-1 text-sm font-semibold text-arcane">
+    <fieldset className="hud-subpanel flex flex-col gap-3">
+      <legend className="px-1 text-xs font-semibold uppercase tracking-[0.14em] text-arcane">
         {title}
       </legend>
       {children}
@@ -460,13 +448,13 @@ function Selection({
   const known = options.some((option) => option.id === value);
   return (
     <label className="flex flex-col gap-2 text-sm">
-      <span className="font-medium">{label}</span>
+      <span className="hud-field-label">{label}</span>
       <select
         value={value ?? ""}
         disabled={disabled}
         aria-label={label}
         onChange={(e) => onChange(e.target.value || null)}
-        className="focus-ring w-full rounded-md border border-primary/30 bg-bg px-3 py-2 text-sm disabled:opacity-50"
+        className="hud-input"
       >
         <option value="">Not selected</option>
         {value && !known && (

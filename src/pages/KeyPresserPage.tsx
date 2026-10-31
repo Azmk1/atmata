@@ -1,11 +1,12 @@
 import { useState } from "react";
-import { Play, Square, AlertTriangle } from "lucide-react";
+import { Play, Square } from "lucide-react";
 import { api, errorMessage, toPressRequest } from "../lib/api";
 import { DEFAULT_PRESS } from "../lib/defaults";
 import { validatePressConfig, MIN_INTERVAL_MS } from "../lib/validation";
 import { statusLabel } from "../lib/status";
 import { useAutomationStatus } from "../hooks/useClickerStatus";
 import { ShortcutHints } from "../components/ShortcutHints";
+import { Callout, PageHeader, PanelHeader } from "../components/hud";
 import type { AppSettings, PressConfig } from "../lib/types";
 
 interface Props {
@@ -70,81 +71,84 @@ export function KeyPresserPage({ settings, onSettingsChange }: Props) {
 
   return (
     <div className="mx-auto flex max-w-4xl flex-col gap-6">
-      <header>
-        <p className="hud-label text-arcane">Key Presser · System input</p>
-        <h2 className="mt-1 text-2xl font-semibold tracking-wide">
-          Repeat key presses
-        </h2>
-        <p className="mt-1 text-sm text-muted">
-          Sends keys to whatever window is focused. Press the emergency stop
-          shortcut at any time to halt.
-        </p>
-        <div className="mt-3">
+      <PageHeader
+        eyebrow="Key Presser · System input"
+        title="Repeat key presses"
+        description="Sends keys to whatever window is focused. Press the emergency stop shortcut at any time to halt."
+        meta={
           <ShortcutHints
             settings={settings}
             start="startKeyPresserShortcut"
             stop="stopKeyPresserShortcut"
             toggle="toggleKeyPresserShortcut"
           />
-        </div>
-      </header>
+        }
+      />
 
       <section
-        className="system-panel flex flex-wrap items-center justify-between gap-4 p-5"
+        className="system-panel flex flex-col gap-4 p-5"
         aria-label="Execution"
       >
-        <div>
-          <p className="hud-label">State</p>
-          <p
-            className="hud-value text-lg font-semibold"
-            role="status"
-            data-testid="keypresser-state"
-            data-state={status.state}
-          >
-            {statusLabel(status)}
-          </p>
-        </div>
-        <div className="flex gap-6 text-sm">
+        <PanelHeader
+          label="Execution"
+          chip="KEY"
+          aside={
+            <div className="flex gap-6 text-sm">
+              <div>
+                <p className="hud-label">Successful</p>
+                <p
+                  className="hud-value text-lg font-semibold"
+                  data-testid="keypresser-successful"
+                >
+                  {stats?.successfulClicks ?? "—"}
+                </p>
+              </div>
+              <div>
+                <p className="hud-label">Failed</p>
+                <p
+                  className="hud-value text-lg font-semibold"
+                  data-testid="keypresser-failed"
+                >
+                  {stats?.failedClicks ?? "—"}
+                </p>
+              </div>
+            </div>
+          }
+        />
+        <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <p className="hud-label">Successful</p>
+            <p className="hud-label">State</p>
             <p
               className="hud-value text-lg font-semibold"
-              data-testid="keypresser-successful"
+              role="status"
+              data-testid="keypresser-state"
+              data-state={status.state}
             >
-              {stats?.successfulClicks ?? "—"}
+              {statusLabel(status)}
             </p>
           </div>
-          <div>
-            <p className="hud-label">Failed</p>
-            <p
-              className="hud-value text-lg font-semibold"
-              data-testid="keypresser-failed"
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={start}
+              data-testid="keypresser-start"
+              disabled={running || busy || validation !== null}
+              className="hud-button hud-button--primary"
             >
-              {stats?.failedClicks ?? "—"}
-            </p>
+              <Play size={16} aria-hidden="true" /> Start
+            </button>
+            <button
+              type="button"
+              onClick={stop}
+              data-testid="keypresser-stop"
+              disabled={!running}
+              className="hud-button hud-button--danger"
+            >
+              <Square size={16} aria-hidden="true" /> Stop
+            </button>
           </div>
         </div>
-        <div className="flex gap-3">
-          <button
-            type="button"
-            onClick={start}
-            data-testid="keypresser-start"
-            disabled={running || busy || validation !== null}
-            className="focus-ring inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-bg transition-colors hover:bg-primary/85 disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            <Play size={16} aria-hidden="true" /> Start
-          </button>
-          <button
-            type="button"
-            onClick={stop}
-            data-testid="keypresser-stop"
-            disabled={!running}
-            className="focus-ring inline-flex items-center gap-2 rounded-lg border border-danger/60 px-4 py-2 text-sm font-medium text-danger transition-colors hover:bg-danger/10 disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            <Square size={16} aria-hidden="true" /> Stop
-          </button>
-        </div>
-        <p className="w-full text-xs text-muted">
+        <p className="text-xs text-muted">
           Successful counts presses the operating system accepted; it does not
           confirm the target application reacted. A press interrupted by Stop is
           not counted.
@@ -152,23 +156,16 @@ export function KeyPresserPage({ settings, onSettingsChange }: Props) {
       </section>
 
       {(formError || message) && (
-        <div
-          role="alert"
-          className="flex items-start gap-2 rounded-lg border border-danger/50 bg-danger/10 p-3 text-sm text-danger"
-        >
-          <AlertTriangle
-            size={16}
-            className="mt-0.5 shrink-0"
-            aria-hidden="true"
-          />
-          <span>{formError ?? message}</span>
-        </div>
+        <Callout tone="danger">{formError ?? message}</Callout>
       )}
 
       <section
         className="system-panel grid gap-5 p-5 md:grid-cols-2"
         aria-label="Configuration"
       >
+        <div className="md:col-span-2">
+          <PanelHeader label="Configuration" chip="CFG" />
+        </div>
         <Field
           label="Key combination"
           hint="Type a key such as E, F5, Space, or Ctrl+S. It is not a global shortcut."
@@ -180,7 +177,7 @@ export function KeyPresserPage({ settings, onSettingsChange }: Props) {
             disabled={running}
             onChange={(e) => set("combo", e.target.value)}
             placeholder="E"
-            className="focus-ring w-full rounded-md border border-primary/30 bg-bg px-3 py-2 text-sm"
+            className="hud-input"
           />
         </Field>
 
@@ -236,7 +233,7 @@ export function KeyPresserPage({ settings, onSettingsChange }: Props) {
               onChange={(e) =>
                 set("continuous", e.target.value === "continuous")
               }
-              className="focus-ring rounded-md border border-primary/30 bg-bg px-3 py-2 text-sm"
+              className="hud-input w-auto"
             >
               <option value="count">Fixed count</option>
               <option value="continuous">Continuous</option>
@@ -265,7 +262,7 @@ export function KeyPresserPage({ settings, onSettingsChange }: Props) {
           type="button"
           onClick={save}
           disabled={running || validation !== null}
-          className="focus-ring rounded-lg border border-arcane/50 px-4 py-2 text-sm text-arcane transition-colors hover:bg-arcane/10 disabled:cursor-not-allowed disabled:opacity-40"
+          className="hud-button hud-button--outline"
         >
           Save settings
         </button>
@@ -273,7 +270,7 @@ export function KeyPresserPage({ settings, onSettingsChange }: Props) {
           type="button"
           onClick={reset}
           disabled={running}
-          className="focus-ring rounded-lg px-4 py-2 text-sm text-muted hover:text-text disabled:opacity-40"
+          className="hud-button hud-button--ghost"
         >
           Reset to defaults
         </button>
@@ -296,9 +293,9 @@ function Field({
 }) {
   return (
     <div className="flex flex-col gap-2">
-      <span className="text-sm font-medium">{label}</span>
+      <span className="hud-field-label">{label}</span>
       {children}
-      <span className="text-xs text-muted">{hint}</span>
+      <span className="hud-hint">{hint}</span>
     </div>
   );
 }
@@ -327,7 +324,7 @@ function NumberInput({
       onChange={(e) =>
         onChange(e.target.value === "" ? Number.NaN : Number(e.target.value))
       }
-      className="focus-ring w-32 rounded-md border border-primary/30 bg-bg px-3 py-2 text-sm tabular-nums disabled:opacity-50"
+      className="hud-input hud-input--number"
     />
   );
 }

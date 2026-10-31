@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
 import {
-  AlertTriangle,
   Circle,
   FilePlus,
   Pause,
@@ -19,6 +18,7 @@ import {
 import { MacroTimeline } from "../components/MacroTimeline";
 import { MacroLibrary } from "../components/MacroLibrary";
 import { ShortcutHints } from "../components/ShortcutHints";
+import { Callout, PageHeader, PanelHeader } from "../components/hud";
 import {
   MAX_REPEAT,
   MAX_SPEED,
@@ -265,49 +265,35 @@ export function MacroRecorderPage({ settings }: Props) {
 
   return (
     <div className="mx-auto flex max-w-6xl flex-col gap-6">
-      <header>
-        <p className="hud-label text-arcane">
-          Macro Recorder · Local data only
-        </p>
-        <h2 className="mt-1 text-2xl font-semibold tracking-wide">
-          Record, edit and replay
-        </h2>
-        <p className="mt-1 text-sm text-muted">
-          Records real mouse and keyboard input into a structured timeline.
-          Nothing leaves this computer, and nothing is saved until you save it.
-        </p>
-        <div className="mt-3 flex flex-col gap-2">
-          <ShortcutHints
-            settings={settings}
-            start="startPlaybackShortcut"
-            stop="stopPlaybackShortcut"
-            toggle="togglePlaybackShortcut"
-          />
-          <ShortcutHints settings={settings} toggle="toggleRecordingShortcut" />
-        </div>
-      </header>
+      <PageHeader
+        eyebrow="Macro Recorder · Local data only"
+        title="Record, edit and replay"
+        description="Records real mouse and keyboard input into a structured timeline. Nothing leaves this computer, and nothing is saved until you save it."
+        meta={
+          <div className="flex flex-col gap-2">
+            <ShortcutHints
+              settings={settings}
+              start="startPlaybackShortcut"
+              stop="stopPlaybackShortcut"
+              toggle="togglePlaybackShortcut"
+            />
+            <ShortcutHints
+              settings={settings}
+              toggle="toggleRecordingShortcut"
+            />
+          </div>
+        }
+      />
 
       {error && (
-        <div
-          role="alert"
-          data-testid="macro-error"
-          className="flex items-start gap-2 rounded-lg border border-danger/50 bg-danger/10 p-3 text-sm text-danger"
-        >
-          <AlertTriangle
-            size={16}
-            className="mt-0.5 shrink-0"
-            aria-hidden="true"
-          />
-          <span>{error}</span>
-        </div>
+        <Callout tone="danger" testId="macro-error">
+          {error}
+        </Callout>
       )}
       {notice && (
-        <p
-          data-testid="macro-notice"
-          className="rounded-lg border border-success/40 bg-success/10 p-3 text-sm text-success"
-        >
+        <Callout tone="success" testId="macro-notice">
           {notice}
-        </p>
+        </Callout>
       )}
 
       {/* ------------------------------------------------------------ recording */}
@@ -317,7 +303,7 @@ export function MacroRecorderPage({ settings }: Props) {
       >
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <p className="hud-label">Recorder</p>
+            <PanelHeader label="Recorder" chip="REC" />
             <p
               className="mt-1 flex items-center gap-2 text-lg font-semibold"
               role="status"
@@ -363,7 +349,7 @@ export function MacroRecorderPage({ settings }: Props) {
                   ? "Stop macro playback before recording"
                   : "Start recording input"
               }
-              className="focus-ring inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-bg hover:bg-primary/85 disabled:cursor-not-allowed disabled:opacity-40"
+              className="hud-button hud-button--primary"
             >
               <Circle size={14} aria-hidden="true" /> Record
             </button>
@@ -372,7 +358,7 @@ export function MacroRecorderPage({ settings }: Props) {
               onClick={stopRecording}
               disabled={!recording}
               data-testid="macro-stop-record"
-              className="focus-ring inline-flex items-center gap-2 rounded-lg border border-danger/60 px-4 py-2 text-sm font-medium text-danger hover:bg-danger/10 disabled:cursor-not-allowed disabled:opacity-40"
+              className="hud-button hud-button--danger"
             >
               <Square size={14} aria-hidden="true" /> Stop recording
             </button>
@@ -381,7 +367,7 @@ export function MacroRecorderPage({ settings }: Props) {
                 type="button"
                 onClick={claimRecording}
                 data-testid="macro-claim"
-                className="focus-ring inline-flex items-center gap-2 rounded-lg border border-success/60 px-4 py-2 text-sm font-medium text-success hover:bg-success/10"
+                className="hud-button hud-button--success"
               >
                 Review {recorder.events} events
               </button>
@@ -391,7 +377,7 @@ export function MacroRecorderPage({ settings }: Props) {
                 type="button"
                 onClick={discardRecording}
                 data-testid="macro-discard-recording"
-                className="focus-ring rounded-lg px-3 py-2 text-sm text-muted hover:text-text"
+                className="hud-button hud-button--ghost"
               >
                 Discard
               </button>
@@ -457,7 +443,7 @@ export function MacroRecorderPage({ settings }: Props) {
       >
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <p className="hud-label">Playback</p>
+            <PanelHeader label="Playback" chip="PLY" />
             <p
               className="mt-1 flex items-center gap-2 text-lg font-semibold"
               role="status"
@@ -509,7 +495,7 @@ export function MacroRecorderPage({ settings }: Props) {
               onClick={playDraft}
               disabled={!draft || !!problem || recording || playing || busy}
               data-testid="macro-play"
-              className="focus-ring inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-bg hover:bg-primary/85 disabled:cursor-not-allowed disabled:opacity-40"
+              className="hud-button hud-button--primary"
             >
               <Play size={16} aria-hidden="true" /> Play
             </button>
@@ -518,7 +504,7 @@ export function MacroRecorderPage({ settings }: Props) {
               onClick={pausePlayback}
               disabled={playback.state !== "running"}
               data-testid="macro-pause"
-              className="focus-ring inline-flex items-center gap-2 rounded-lg border border-arcane/50 px-4 py-2 text-sm text-arcane hover:bg-arcane/10 disabled:cursor-not-allowed disabled:opacity-40"
+              className="hud-button hud-button--outline"
             >
               <Pause size={16} aria-hidden="true" /> Pause
             </button>
@@ -527,7 +513,7 @@ export function MacroRecorderPage({ settings }: Props) {
               onClick={resumePlayback}
               disabled={playback.state !== "paused"}
               data-testid="macro-resume"
-              className="focus-ring inline-flex items-center gap-2 rounded-lg border border-success/50 px-4 py-2 text-sm text-success hover:bg-success/10 disabled:cursor-not-allowed disabled:opacity-40"
+              className="hud-button hud-button--success"
             >
               <Play size={16} aria-hidden="true" /> Resume
             </button>
@@ -536,7 +522,7 @@ export function MacroRecorderPage({ settings }: Props) {
               onClick={stopPlayback}
               disabled={!playing}
               data-testid="macro-stop-playback"
-              className="focus-ring inline-flex items-center gap-2 rounded-lg border border-danger/60 px-4 py-2 text-sm font-medium text-danger hover:bg-danger/10 disabled:cursor-not-allowed disabled:opacity-40"
+              className="hud-button hud-button--danger"
             >
               <Square size={16} aria-hidden="true" /> Stop
             </button>
@@ -552,6 +538,7 @@ export function MacroRecorderPage({ settings }: Props) {
           </p>
         )}
 
+        <PanelHeader label="Playback settings" chip="CFG" />
         <div className="grid gap-4 sm:grid-cols-3">
           <Field
             label="Speed"
@@ -605,6 +592,7 @@ export function MacroRecorderPage({ settings }: Props) {
         className="system-panel flex flex-col gap-4 p-5"
         aria-label="Macro editor"
       >
+        <PanelHeader label="Macro editor" chip="EDT" />
         <div className="flex flex-wrap items-end gap-3">
           <label className="flex min-w-56 flex-1 flex-col gap-1 text-sm">
             <span className="font-medium">Macro name</span>
@@ -617,7 +605,7 @@ export function MacroRecorderPage({ settings }: Props) {
                 draft && setDraft({ ...draft, name: e.target.value })
               }
               placeholder="Record or create a macro first"
-              className="focus-ring w-full rounded-md border border-primary/30 bg-bg px-3 py-2 text-sm disabled:opacity-50"
+              className="hud-input"
             />
           </label>
           <button
@@ -625,7 +613,7 @@ export function MacroRecorderPage({ settings }: Props) {
             onClick={saveDraft}
             disabled={!draft || !dirty || !!problem || busy || playing}
             data-testid="macro-save"
-            className="focus-ring inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-bg hover:bg-primary/85 disabled:cursor-not-allowed disabled:opacity-40"
+            className="hud-button hud-button--primary"
           >
             <Save size={16} aria-hidden="true" /> Save
           </button>
@@ -634,7 +622,7 @@ export function MacroRecorderPage({ settings }: Props) {
             onClick={newDraft}
             disabled={playing || recording}
             data-testid="macro-new"
-            className="focus-ring inline-flex items-center gap-2 rounded-lg border border-arcane/50 px-4 py-2 text-sm text-arcane hover:bg-arcane/10 disabled:opacity-40"
+            className="hud-button hud-button--outline"
           >
             <FilePlus size={16} aria-hidden="true" /> New
           </button>
@@ -643,7 +631,7 @@ export function MacroRecorderPage({ settings }: Props) {
             onClick={repair}
             disabled={!draft || !problem || playing}
             data-testid="macro-repair"
-            className="focus-ring inline-flex items-center gap-2 rounded-lg border border-warn/50 px-4 py-2 text-sm text-warn hover:bg-warn/10 disabled:cursor-not-allowed disabled:opacity-40"
+            className="hud-button hud-button--warn"
           >
             <Wrench size={16} aria-hidden="true" /> Repair sequence
           </button>
@@ -653,13 +641,16 @@ export function MacroRecorderPage({ settings }: Props) {
           <p
             role="note"
             data-testid="macro-validation"
-            className="rounded-lg border border-warn/40 bg-warn/10 p-3 text-sm text-warn"
+            className="hud-alert hud-alert--warn"
           >
             {problem} Playback is blocked until this is fixed.
           </p>
         )}
         {!draft && (
-          <p className="text-sm text-muted" data-testid="macro-empty-editor">
+          <p
+            className="hud-subpanel text-sm text-muted"
+            data-testid="macro-empty-editor"
+          >
             No macro in the editor. Record one, open a saved macro, or create a
             new one.
           </p>
@@ -693,7 +684,7 @@ export function MacroRecorderPage({ settings }: Props) {
         className="system-panel flex flex-col gap-2 p-5"
         aria-label="Privacy"
       >
-        <h3 className="font-semibold">Recording privacy</h3>
+        <PanelHeader label="Recording privacy" chip="PRV" />
         <p className="text-sm text-muted">
           While recording, every key and click is captured until you stop.
           Recordings are held in memory until you save them, are never sent
@@ -774,9 +765,9 @@ function Field({
 }) {
   return (
     <div className="flex flex-col gap-2">
-      <span className="text-sm font-medium">{label}</span>
+      <span className="hud-field-label">{label}</span>
       {children}
-      <span className="text-xs text-muted">{hint}</span>
+      <span className="hud-hint">{hint}</span>
     </div>
   );
 }
@@ -813,7 +804,7 @@ function NumberInput({
       onChange={(e) =>
         onChange(e.target.value === "" ? Number.NaN : Number(e.target.value))
       }
-      className="focus-ring w-32 rounded-md border border-primary/30 bg-bg px-3 py-2 text-sm tabular-nums disabled:opacity-50"
+      className="hud-input hud-input--number"
     />
   );
 }

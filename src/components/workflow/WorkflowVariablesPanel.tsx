@@ -9,6 +9,7 @@ import {
   MAX_VARIABLE_NAME_CHARS,
   MAX_VARIABLES,
 } from "../../lib/workflow";
+import { PanelHeader } from "../hud";
 
 interface Props {
   variables: WorkflowVariable[];
@@ -35,8 +36,8 @@ export function WorkflowVariablesPanel({
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <p className="hud-label">Variables</p>
-          <p className="text-xs text-muted">
+          <PanelHeader label="Variables" chip="VAR" />
+          <p className="mt-1 text-xs text-muted">
             Typed, workflow-local values. {variables.length}/{MAX_VARIABLES}.
           </p>
         </div>
@@ -49,7 +50,7 @@ export function WorkflowVariablesPanel({
                 onClick={() => onAdd(kind)}
                 disabled={disabled || variables.length >= MAX_VARIABLES}
                 data-testid={`wf-add-variable-${kind}`}
-                className="focus-ring inline-flex items-center gap-1 rounded-md border border-primary/30 px-2 py-1 text-xs hover:bg-primary/10 disabled:opacity-40"
+                className="hud-button hud-button--ghost hud-button--sm border border-primary/25"
               >
                 <Plus size={12} aria-hidden="true" />
                 {kind}
@@ -80,7 +81,7 @@ export function WorkflowVariablesPanel({
                   aria-label={`Variable ${index + 1} name`}
                   data-testid={`wf-variable-name-${index}`}
                   onChange={(e) => onUpdate(index, { name: e.target.value })}
-                  className="focus-ring min-w-0 rounded-md border border-primary/30 bg-bg px-2 py-1.5 text-xs"
+                  className="hud-input min-w-0 px-2 py-1.5 text-xs"
                 />
               </label>
               <label className="flex min-w-0 flex-col gap-1 text-xs">
@@ -131,7 +132,7 @@ function VariableInitial({
         onChange={(e) =>
           onChange({ type: "boolean", value: e.target.value === "true" })
         }
-        className="focus-ring min-w-0 rounded-md border border-primary/30 bg-bg px-2 py-1.5 text-xs"
+        className="hud-input min-w-0 px-2 py-1.5 text-xs"
       >
         <option value="false">false</option>
         <option value="true">true</option>
@@ -149,7 +150,7 @@ function VariableInitial({
         onChange={(e) =>
           onChange({ type: "number", value: Number(e.target.value) })
         }
-        className="focus-ring min-w-0 rounded-md border border-primary/30 bg-bg px-2 py-1.5 text-xs tabular-nums"
+        className="hud-input hud-input--number min-w-0 px-2 py-1.5 text-xs"
       />
     );
   }
@@ -161,7 +162,7 @@ function VariableInitial({
       aria-label="Initial string value"
       data-testid={testId}
       onChange={(e) => onChange({ type: "string", value: e.target.value })}
-      className="focus-ring min-w-0 rounded-md border border-primary/30 bg-bg px-2 py-1.5 text-xs"
+      className="hud-input min-w-0 px-2 py-1.5 text-xs"
     />
   );
 }

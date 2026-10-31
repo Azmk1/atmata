@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
-import { AlertTriangle, RefreshCw } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import { api, errorMessage, isTauri } from "../lib/api";
 import type { SafetyStatus, WindowTarget } from "../lib/types";
+import { Callout, PanelHeader } from "./hud";
 
 /// Session-only target-window lock. The selected window is identified by HWND plus its
 /// process and process creation time; the backend verifies that identity and foreground
@@ -86,11 +87,13 @@ export function InputSafetySettings() {
       className="system-panel flex flex-col gap-4 p-5"
       aria-labelledby="input-safety-heading"
     >
-      <div>
-        <h3 id="input-safety-heading" className="font-semibold">
-          Input safety
-        </h3>
-        <p className="mt-1 text-sm text-muted">
+      <div className="flex flex-col gap-1">
+        <PanelHeader
+          label="Input safety"
+          headingId="input-safety-heading"
+          chip="SFT"
+        />
+        <p className="text-sm text-muted">
           Lock automation to one window. While locked, each mouse or key action
           first checks that this window still exists, owns the foreground, and
           owns the click point. If any check fails the run stops and releases
@@ -123,7 +126,7 @@ export function InputSafetySettings() {
               setSelected(e.target.value);
               setError(null);
             }}
-            className="focus-ring w-full rounded-md border border-primary/30 bg-bg px-3 py-2 text-sm disabled:opacity-50"
+            className="hud-input"
           >
             <option value="">Choose a window…</option>
             {windows.map((w) => (
@@ -140,7 +143,7 @@ export function InputSafetySettings() {
             data-testid="input-safety-apply"
             disabled={busy || !selected}
             onClick={() => void lock(Number(selected))}
-            className="focus-ring rounded-lg border border-primary/40 px-4 py-2 text-sm font-medium hover:bg-primary/10 disabled:cursor-not-allowed disabled:opacity-40"
+            className="hud-button hud-button--outline"
           >
             Lock to selected window
           </button>
@@ -148,7 +151,7 @@ export function InputSafetySettings() {
             type="button"
             disabled={busy}
             onClick={() => void refresh()}
-            className="focus-ring flex items-center gap-2 rounded-lg px-3 py-2 text-sm text-muted hover:text-text"
+            className="hud-button hud-button--ghost hud-button--sm"
           >
             <RefreshCw size={14} aria-hidden="true" />
             Refresh window list
@@ -162,10 +165,7 @@ export function InputSafetySettings() {
       </div>
 
       {target && (
-        <div
-          data-testid="input-safety-target"
-          className="rounded-lg border border-primary/25 bg-bg/40 p-3 text-sm"
-        >
+        <div data-testid="input-safety-target" className="hud-subpanel text-sm">
           <p className="font-medium">{target.title || "(untitled)"}</p>
           <p className="mt-1 text-xs text-muted">
             {target.processName} · PID {target.pid} · HWND {target.hwnd}
@@ -184,27 +184,14 @@ export function InputSafetySettings() {
       )}
 
       {status?.error && (
-        <p
-          role="alert"
-          data-testid="input-safety-status-error"
-          className="flex items-start gap-2 text-sm text-warn"
-        >
-          <AlertTriangle
-            size={16}
-            className="mt-0.5 shrink-0"
-            aria-hidden="true"
-          />
-          <span>{status.error}</span>
-        </p>
+        <Callout tone="warn" testId="input-safety-status-error">
+          {status.error}
+        </Callout>
       )}
       {error && (
-        <p
-          role="alert"
-          data-testid="input-safety-error"
-          className="text-sm text-danger"
-        >
+        <Callout tone="danger" testId="input-safety-error">
           {error}
-        </p>
+        </Callout>
       )}
 
       <div className="text-xs text-muted">

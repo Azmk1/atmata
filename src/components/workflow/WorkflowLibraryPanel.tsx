@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { Copy, Download, Pencil, Trash2, Upload } from "lucide-react";
 import type { WorkflowSummary } from "../../lib/types";
 import { errorMessage } from "../../lib/api";
+import { Callout, PanelHeader } from "../hud";
 
 interface Props {
   summaries: WorkflowSummary[];
@@ -79,10 +80,14 @@ export function WorkflowLibraryPanel({
       aria-label="Workflow library"
       data-testid="wf-library"
     >
-      <div className="flex items-center justify-between">
-        <h3 className="font-semibold">Saved workflows</h3>
-        <span className="text-xs text-muted">{summaries.length} saved</span>
-      </div>
+      <PanelHeader
+        label="Saved workflows"
+        headingId="wf-library-heading"
+        chip="LIB"
+        aside={
+          <span className="text-xs text-muted">{summaries.length} saved</span>
+        }
+      />
 
       {summaries.length === 0 ? (
         <p className="text-sm text-muted">
@@ -94,7 +99,7 @@ export function WorkflowLibraryPanel({
             <li
               key={summary.id}
               data-testid={`wf-saved-${summary.name}`}
-              className={`flex flex-wrap items-center gap-1 rounded-md border px-2 py-1.5 text-sm ${
+              className={`flex flex-wrap items-center gap-1 rounded border px-2 py-1.5 text-sm ${
                 summary.id === activeId
                   ? "border-arcane/50 bg-arcane/5"
                   : "border-transparent hover:bg-primary/5"
@@ -107,7 +112,7 @@ export function WorkflowLibraryPanel({
                     value={renameValue}
                     onChange={(e) => setRenameValue(e.target.value)}
                     data-testid={`wf-rename-input-${summary.name}`}
-                    className="focus-ring min-w-0 flex-1 rounded border border-primary/30 bg-bg px-2 py-1 text-sm"
+                    className="hud-input min-w-0 flex-1 px-2 py-1 text-sm"
                   />
                   <button
                     type="button"
@@ -117,14 +122,14 @@ export function WorkflowLibraryPanel({
                         if (ok) setRenaming(null);
                       }, "Workflow renamed.")
                     }
-                    className="focus-ring rounded px-2 py-1 text-sm text-success hover:bg-success/10"
+                    className="hud-button hud-button--success hud-button--sm"
                   >
                     Save
                   </button>
                   <button
                     type="button"
                     onClick={() => setRenaming(null)}
-                    className="focus-ring rounded px-2 py-1 text-sm text-muted hover:text-text"
+                    className="hud-button hud-button--ghost hud-button--sm"
                   >
                     Cancel
                   </button>
@@ -229,30 +234,26 @@ export function WorkflowLibraryPanel({
           onChange={(e) => setJson(e.target.value)}
           placeholder='{"schemaVersion":1,"name":"…","nodes":[…],"edges":[…]}'
           rows={3}
-          className="focus-ring w-full rounded-md border border-primary/30 bg-bg px-3 py-2 font-mono text-xs"
+          className="hud-input font-mono text-xs"
         />
         <button
           type="button"
           onClick={() => void importText(json)}
           disabled={disabled || json.trim() === ""}
           data-testid="wf-import-paste"
-          className="focus-ring inline-flex items-center gap-2 self-start rounded-lg border border-arcane/50 px-3 py-1.5 text-sm text-arcane hover:bg-arcane/10 disabled:opacity-40"
+          className="hud-button hud-button--outline hud-button--sm self-start"
         >
           <Upload size={14} aria-hidden="true" /> Import pasted JSON
         </button>
         {problem && (
-          <p
-            role="alert"
-            className="text-sm text-danger"
-            data-testid="wf-library-error"
-          >
+          <Callout tone="danger" testId="wf-library-error">
             {problem}
-          </p>
+          </Callout>
         )}
         {message && (
-          <p className="text-sm text-success" data-testid="wf-library-notice">
+          <Callout tone="success" testId="wf-library-notice">
             {message}
-          </p>
+          </Callout>
         )}
       </div>
     </section>

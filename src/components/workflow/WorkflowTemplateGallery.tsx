@@ -3,11 +3,11 @@ import {
   Keyboard,
   MousePointerClick,
   Repeat,
-  Sparkles,
   X,
 } from "lucide-react";
 import type { TemplateId } from "../../lib/workflowTemplates";
 import { WORKFLOW_TEMPLATES } from "../../lib/workflowTemplates";
+import { PanelHeader } from "../hud";
 
 const ICONS: Record<TemplateId, typeof MousePointerClick> = {
   "click-loop": MousePointerClick,
@@ -31,27 +31,26 @@ export function WorkflowTemplateGallery({ disabled, onUse, onClose }: Props) {
       aria-label="Workflow templates"
       data-testid="wf-template-gallery"
     >
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <p className="hud-label flex items-center gap-1.5 text-arcane">
-            <Sparkles size={13} aria-hidden="true" />
-            Start from a template
-          </p>
-          <p className="mt-1 text-xs text-muted">
-            These are safe, editable examples. Creating one saves a new
-            workflow; nothing runs until you press Run.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close template gallery"
-          data-testid="wf-templates-close"
-          className="focus-ring rounded p-1 text-muted hover:text-text"
-        >
-          <X size={15} aria-hidden="true" />
-        </button>
-      </div>
+      <PanelHeader
+        label="Start from a template"
+        chip="TPL"
+        aside={
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close template gallery"
+            data-testid="wf-templates-close"
+            className="hud-button hud-button--ghost hud-button--sm"
+          >
+            <X size={15} aria-hidden="true" />
+            Close
+          </button>
+        }
+      />
+      <p className="text-xs text-muted">
+        These are safe, editable examples. Creating one saves a new workflow;
+        nothing runs until you press Run.
+      </p>
 
       <div className="grid gap-2 sm:grid-cols-2 min-[1400px]:grid-cols-4">
         {WORKFLOW_TEMPLATES.map((template) => {
@@ -60,7 +59,7 @@ export function WorkflowTemplateGallery({ disabled, onUse, onClose }: Props) {
             <article
               key={template.id}
               data-testid={`wf-template-${template.id}`}
-              className="flex flex-col gap-2 rounded-lg border border-primary/25 bg-bg/40 p-3"
+              className="flex flex-col gap-2 rounded border border-primary/25 bg-bg/40 p-3"
             >
               <div className="flex items-center gap-2">
                 <Icon size={15} className="text-arcane" aria-hidden="true" />
@@ -75,7 +74,7 @@ export function WorkflowTemplateGallery({ disabled, onUse, onClose }: Props) {
                 onClick={() => onUse(template.id)}
                 disabled={disabled}
                 data-testid={`wf-use-template-${template.id}`}
-                className="focus-ring mt-auto rounded-md border border-arcane/50 px-3 py-1.5 text-xs text-arcane hover:bg-arcane/10 disabled:opacity-40"
+                className="hud-button hud-button--outline hud-button--sm mt-auto"
               >
                 Use this template
               </button>

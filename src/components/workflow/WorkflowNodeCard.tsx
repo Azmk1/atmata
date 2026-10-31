@@ -105,7 +105,7 @@ export function WorkflowNodeCard({ data }: NodeProps<WorkflowFlowNode>) {
 
   return (
     <div
-      className={`relative w-52 rounded-xl border bg-surface/95 px-3 py-2 text-text backdrop-blur ${border}`}
+      className={`relative w-52 rounded border bg-surface/95 px-3 py-2 text-text backdrop-blur ${border}`}
       data-testid={`wf-node-${data.type}`}
       data-selected={data.selected || undefined}
       data-active={data.active || undefined}
@@ -149,7 +149,7 @@ export function WorkflowNodeCard({ data }: NodeProps<WorkflowFlowNode>) {
                 : "text-primary"
           }
         />
-        <p className="hud-label text-[0.6rem]">{data.type}</p>
+        <p className="hud-label text-[0.58rem]">{data.type}</p>
       </div>
       <p className="mt-1 truncate text-sm font-semibold" title={data.title}>
         {data.title}

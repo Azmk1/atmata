@@ -1,4 +1,5 @@
 import { Trash2 } from "lucide-react";
+import { PanelHeader } from "../hud";
 import type {
   MacroSummary,
   WorkflowComparison,
@@ -61,11 +62,14 @@ export function WorkflowInspector({
   if (!node) {
     return (
       <section
-        className="system-panel flex flex-col gap-2 p-5"
+        className="system-panel flex flex-col gap-2 p-4"
         aria-label="Node inspector"
       >
-        <h3 className="font-semibold">Node inspector</h3>
-        <p className="text-sm text-muted" data-testid="wf-inspector-empty">
+        <PanelHeader label="Node inspector" chip="INS" />
+        <p
+          className="hud-subpanel text-sm text-muted"
+          data-testid="wf-inspector-empty"
+        >
           Select a node on the canvas to edit it. Add nodes with the palette
           above the canvas.
         </p>
@@ -130,9 +134,12 @@ export function WorkflowInspector({
     >
       <div className="flex items-start justify-between gap-2">
         <div>
-          <p className="hud-label">{NODE_LABELS[type]}</p>
+          <p className="hud-label">Node</p>
           <h3 className="mt-1 font-semibold" data-testid="wf-inspector-title">
-            {NODE_LABELS[type]}
+            {NODE_LABELS[type]}{" "}
+            <span className="hud-chip ml-2 inline-flex items-center align-middle">
+              INS
+            </span>
           </h3>
         </div>
         <button
@@ -151,7 +158,7 @@ export function WorkflowInspector({
         <p
           role="alert"
           data-testid="wf-node-problem"
-          className="rounded-md border border-danger/40 bg-danger/10 p-2 text-xs text-danger"
+          className="hud-alert hud-alert--danger p-2 text-xs"
         >
           {problem.message}
         </p>
@@ -159,7 +166,7 @@ export function WorkflowInspector({
       {!problem && warnings.length > 0 && (
         <ul
           data-testid="wf-node-warnings"
-          className="flex flex-col gap-1 rounded-md border border-warn/40 bg-warn/10 p-2 text-xs text-warn"
+          className="hud-alert hud-alert--warn flex-col gap-1 p-2 text-xs"
         >
           {warnings.map((warning) => (
             <li key={warning}>{warning}</li>
@@ -168,7 +175,7 @@ export function WorkflowInspector({
       )}
 
       <label className="flex flex-col gap-1 text-sm">
-        <span className="font-medium">Label (optional)</span>
+        <span className="hud-field-label">Label (optional)</span>
         <input
           value={node.label}
           disabled={disabled}
@@ -176,7 +183,7 @@ export function WorkflowInspector({
           placeholder={NODE_LABELS[type]}
           onChange={(e) => onLabel(e.target.value)}
           data-testid="wf-node-label"
-          className="focus-ring rounded-md border border-primary/30 bg-bg px-3 py-2 text-sm disabled:opacity-50"
+          className="hud-input"
         />
         <span className="text-xs text-muted">
           Shown on the canvas instead of the generated description.
@@ -186,7 +193,7 @@ export function WorkflowInspector({
       {kind.type === "mouseClick" && (
         <>
           <label className="flex flex-col gap-1 text-sm">
-            <span className="font-medium">Button</span>
+            <span className="hud-field-label">Button</span>
             <select
               value={kind.button}
               disabled={disabled}
@@ -197,7 +204,7 @@ export function WorkflowInspector({
                 })
               }
               data-testid="wf-field-button"
-              className="focus-ring rounded-md border border-primary/30 bg-bg px-3 py-2 text-sm disabled:opacity-50"
+              className="hud-input"
             >
               <option value="left">Left</option>
               <option value="right">Right</option>
@@ -254,7 +261,7 @@ export function WorkflowInspector({
       {kind.type === "keyPress" && (
         <>
           <label className="flex flex-col gap-1 text-sm">
-            <span className="font-medium">
+            <span className="hud-field-label">
               Key or combination <RequiredMark />
             </span>
             <input
@@ -263,7 +270,7 @@ export function WorkflowInspector({
               placeholder="Ctrl+Shift+H"
               onChange={(e) => onChange({ ...kind, combo: e.target.value })}
               data-testid="wf-field-combo"
-              className="focus-ring rounded-md border border-primary/30 bg-bg px-3 py-2 text-sm disabled:opacity-50"
+              className="hud-input"
             />
             <span className="text-xs text-muted">
               Examples: E, F5, Space, Ctrl+Shift+S. Modifiers press first and
@@ -318,7 +325,7 @@ export function WorkflowInspector({
       {kind.type === "runMacro" && (
         <>
           <label className="flex flex-col gap-1 text-sm">
-            <span className="font-medium">
+            <span className="hud-field-label">
               Saved macro <RequiredMark />
             </span>
             <select
@@ -326,7 +333,7 @@ export function WorkflowInspector({
               disabled={disabled}
               onChange={(e) => onChange({ ...kind, macroId: e.target.value })}
               data-testid="wf-field-macro"
-              className="focus-ring rounded-md border border-primary/30 bg-bg px-3 py-2 text-sm disabled:opacity-50"
+              className="hud-input"
             >
               <option value="">Choose a macro…</option>
               {macros.map((macro) => (
@@ -414,13 +421,13 @@ export function WorkflowInspector({
       {kind.type === "incrementVariable" && (
         <>
           <label className="flex flex-col gap-1 text-sm">
-            <span className="font-medium">Number variable</span>
+            <span className="hud-field-label">Number variable</span>
             <select
               value={kind.name}
               disabled={disabled}
               onChange={(e) => onChange({ ...kind, name: e.target.value })}
               data-testid="wf-field-increment-variable"
-              className="focus-ring rounded-md border border-primary/30 bg-bg px-3 py-2 text-sm disabled:opacity-50"
+              className="hud-input"
             >
               <option value="">Choose a variable…</option>
               {numberVariables.map((variable) => (
@@ -468,7 +475,7 @@ export function WorkflowInspector({
       {kind.type === "loop" && (
         <>
           <label className="flex flex-col gap-1 text-sm">
-            <span className="font-medium">
+            <span className="hud-field-label">
               Repeat mode <RequiredMark />
             </span>
             <select
@@ -487,7 +494,7 @@ export function WorkflowInspector({
                 })
               }
               data-testid="wf-field-loop-mode"
-              className="focus-ring rounded-md border border-primary/30 bg-bg px-3 py-2 text-sm disabled:opacity-50"
+              className="hud-input"
             >
               <option value="count">Repeat a set number of times</option>
               <option value="while">Repeat while a condition is true</option>
@@ -556,7 +563,7 @@ function VariableSelect({
 }) {
   return (
     <label className="flex flex-col gap-1 text-sm">
-      <span className="font-medium">
+      <span className="hud-field-label">
         {label} <RequiredMark />
       </span>
       <select
@@ -564,7 +571,7 @@ function VariableSelect({
         disabled={disabled}
         onChange={(e) => onChange(e.target.value)}
         data-testid={testId}
-        className="focus-ring rounded-md border border-primary/30 bg-bg px-3 py-2 text-sm disabled:opacity-50"
+        className="hud-input"
       >
         <option value="">Choose a variable…</option>
         {variables.map((variable) => (
@@ -601,7 +608,7 @@ function ValueEditor({
 }) {
   return (
     <div className="flex flex-col gap-1 text-sm">
-      <span className="font-medium">
+      <span className="hud-field-label">
         {label} <RequiredMark />
       </span>
       <div className="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-2">
@@ -614,7 +621,7 @@ function ValueEditor({
             const type = e.target.value as WorkflowVariableType;
             onChange(defaultValue(type));
           }}
-          className="focus-ring rounded-md border border-primary/30 bg-bg px-2 py-2 text-sm disabled:opacity-50"
+          className="hud-input px-2 py-2"
         >
           <option value="number">Number</option>
           <option value="boolean">Boolean</option>
@@ -629,7 +636,7 @@ function ValueEditor({
             onChange={(e) =>
               onChange({ type: "boolean", value: e.target.value === "true" })
             }
-            className="focus-ring rounded-md border border-primary/30 bg-bg px-2 py-2 text-sm disabled:opacity-50"
+            className="hud-input px-2 py-2"
           >
             <option value="true">true</option>
             <option value="false">false</option>
@@ -644,7 +651,7 @@ function ValueEditor({
             onChange={(e) =>
               onChange({ type: "number", value: Number(e.target.value) })
             }
-            className="focus-ring rounded-md border border-primary/30 bg-bg px-2 py-2 text-sm tabular-nums disabled:opacity-50"
+            className="hud-input hud-input--number w-full px-2 py-2"
           />
         ) : (
           <input
@@ -656,7 +663,7 @@ function ValueEditor({
             onChange={(e) =>
               onChange({ type: "string", value: e.target.value })
             }
-            className="focus-ring rounded-md border border-primary/30 bg-bg px-2 py-2 text-sm disabled:opacity-50"
+            className="hud-input px-2 py-2"
           />
         )}
       </div>
@@ -738,9 +745,9 @@ function ConditionEditor({
     });
   };
   return (
-    <div className="flex flex-col gap-2 rounded-lg border border-primary/20 p-2">
+    <div className="hud-subpanel flex flex-col gap-2 p-2">
       <label className="flex flex-col gap-1 text-sm">
-        <span className="font-medium">Left value</span>
+        <span className="hud-field-label">Left value</span>
         <select
           value={
             condition.left.source === "variable" ? condition.left.name : ""
@@ -754,7 +761,7 @@ function ConditionEditor({
             }
           }}
           data-testid="wf-field-cond-left"
-          className="focus-ring rounded-md border border-primary/30 bg-bg px-2 py-2 text-sm disabled:opacity-50"
+          className="hud-input px-2 py-2"
         >
           {variables.map((variable) => (
             <option key={variable.name} value={variable.name}>
@@ -774,13 +781,13 @@ function ConditionEditor({
         />
       )}
       <label className="flex flex-col gap-1 text-sm">
-        <span className="font-medium">Comparison</span>
+        <span className="hud-field-label">Comparison</span>
         <select
           value={condition.op}
           disabled={disabled}
           onChange={(e) => setOp(e.target.value as WorkflowComparison)}
           data-testid="wf-field-cond-op"
-          className="focus-ring rounded-md border border-primary/30 bg-bg px-2 py-2 text-sm disabled:opacity-50"
+          className="hud-input px-2 py-2"
         >
           {COMPARISON_OPTIONS.map((option) => (
             <option key={option.value} value={option.value}>
@@ -792,7 +799,7 @@ function ConditionEditor({
       {!isBooleanComparison(condition.op) && (
         <>
           <label className="flex flex-col gap-1 text-sm">
-            <span className="font-medium">Right value</span>
+            <span className="hud-field-label">Right value</span>
             <select
               value={
                 condition.right?.source === "variable"
@@ -817,7 +824,7 @@ function ConditionEditor({
                 }
               }}
               data-testid="wf-field-cond-right-source"
-              className="focus-ring rounded-md border border-primary/30 bg-bg px-2 py-2 text-sm disabled:opacity-50"
+              className="hud-input px-2 py-2"
             >
               {variables.map((variable) => (
                 <option key={variable.name} value={variable.name}>
@@ -889,7 +896,7 @@ function NumberField({
 }) {
   return (
     <label className="flex flex-col gap-1 text-sm">
-      <span className="font-medium">
+      <span className="hud-field-label">
         {label} <RequiredMark />
       </span>
       <input
@@ -904,7 +911,7 @@ function NumberField({
         onChange={(e) =>
           onChange(e.target.value === "" ? 0 : Number(e.target.value))
         }
-        className="focus-ring rounded-md border border-primary/30 bg-bg px-3 py-2 text-sm tabular-nums disabled:opacity-50"
+        className="hud-input hud-input--number w-full"
       />
     </label>
   );

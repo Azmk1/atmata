@@ -65,7 +65,7 @@ export function ShortcutInput({ label, value, disabled, onChange }: Props) {
 
   return (
     <div className="flex flex-col gap-1.5">
-      <span className="text-sm font-medium">{label}</span>
+      <span className="hud-field-label">{label}</span>
       <div className="flex items-center gap-2">
         <button
           ref={buttonRef}
@@ -80,13 +80,11 @@ export function ShortcutInput({ label, value, disabled, onChange }: Props) {
           onBlur={stop}
           onKeyDown={onKeyDown}
           className={[
-            "focus-ring inline-flex min-w-56 items-center justify-between gap-3 rounded-md border px-3 py-2 text-left text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-40",
-            capturing
-              ? "border-arcane bg-arcane/10 text-arcane"
-              : "border-primary/30 bg-bg text-text hover:border-primary/60",
+            "hud-button hud-button--outline min-w-56 justify-between gap-3 px-3 py-2 font-mono text-left text-sm font-normal",
+            capturing ? "border-arcane bg-arcane/10 text-arcane" : "",
           ].join(" ")}
         >
-          <span className="font-mono">
+          <span className="truncate font-mono">
             {capturing ? "Press shortcut…" : value || "Not assigned"}
           </span>
           <Keyboard
@@ -99,7 +97,7 @@ export function ShortcutInput({ label, value, disabled, onChange }: Props) {
           <button
             type="button"
             onClick={() => onChange("")}
-            className="focus-ring rounded-md px-2 py-1 text-xs text-muted hover:text-text"
+            className="hud-button hud-button--ghost hud-button--sm"
             aria-label={`Clear ${label}`}
           >
             Clear

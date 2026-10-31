@@ -1,6 +1,5 @@
 import { useState } from "react";
 import {
-  AlertTriangle,
   Circle,
   Clock,
   FilePlus,
@@ -35,6 +34,7 @@ import {
   nodeTitleFromEditor,
 } from "../lib/workflow";
 import { ShortcutHints } from "../components/ShortcutHints";
+import { Callout, PageHeader, PanelHeader } from "../components/hud";
 import type {
   AppSettings,
   WorkflowNodeType,
@@ -121,55 +121,36 @@ export function WorkflowBuilderPage({ settings }: { settings?: AppSettings }) {
 
   return (
     <div className="mx-auto flex max-w-[1400px] flex-col gap-3 min-[1400px]:gap-5">
-      <header>
-        <p className="hud-label text-arcane">
-          Workflow Builder · Typed variables · Bounded branches and loops
-        </p>
-        <h2 className="mt-1 text-2xl font-semibold tracking-wide">
-          Build, connect and run
-        </h2>
-        <p className="mt-1 hidden text-sm text-muted min-[1400px]:block">
-          Connect named ports to build a deterministic program. One tool owns
-          input at a time, and the emergency stop releases everything.
-        </p>
-        {settings && (
-          <div className="mt-3">
+      <PageHeader
+        eyebrow="Workflow Builder · Typed variables · Bounded branches"
+        title="Build, connect and run"
+        description="Connect named ports to build a deterministic workflow. One tool owns input at a time, and nothing runs until you press Run."
+        meta={
+          settings ? (
             <ShortcutHints
               settings={settings}
               start="startWorkflowShortcut"
               stop="stopWorkflowShortcut"
               toggle="toggleWorkflowShortcut"
             />
-          </div>
-        )}
-      </header>
+          ) : undefined
+        }
+      />
 
       {editor.error && (
-        <div
-          role="alert"
-          data-testid="wf-error"
-          className="flex items-start gap-2 rounded-lg border border-danger/50 bg-danger/10 p-3 text-sm text-danger"
-        >
-          <AlertTriangle
-            size={16}
-            className="mt-0.5 shrink-0"
-            aria-hidden="true"
-          />
-          <span>{editor.error.message}</span>
-        </div>
+        <Callout tone="danger" testId="wf-error">
+          {editor.error.message}
+        </Callout>
       )}
       {editor.notice && (
-        <p
-          data-testid="wf-notice"
-          className="rounded-lg border border-success/40 bg-success/10 p-3 text-sm text-success"
-        >
+        <Callout tone="success" testId="wf-notice">
           {editor.notice}
-        </p>
+        </Callout>
       )}
       {simulation && (
-        <p
+        <div
           data-testid="wf-simulation"
-          className="flex items-start gap-2 rounded-lg border border-arcane/50 bg-arcane/10 p-3 text-sm text-arcane"
+          className="hud-alert hud-alert--info border-arcane/50 bg-arcane/10 text-arcane"
         >
           <Sparkles size={16} className="mt-0.5 shrink-0" aria-hidden="true" />
           <span>
@@ -178,15 +159,17 @@ export function WorkflowBuilderPage({ settings }: { settings?: AppSettings }) {
             simulated clock; keyboard, mouse and saved-macro actions are not
             injected.
           </span>
-        </p>
+        </div>
       )}
 
       <section
         className="system-panel flex flex-wrap items-center justify-between gap-3 p-3 min-[1400px]:gap-4 min-[1400px]:p-4"
         aria-label="Workflow status"
       >
+        <div className="w-full">
+          <PanelHeader label="Runner" chip="RUN" />
+        </div>
         <div>
-          <p className="hud-label">Runner</p>
           <p
             className="mt-1 flex items-center gap-2 text-base font-semibold min-[1400px]:text-lg"
             role="status"
@@ -287,7 +270,7 @@ export function WorkflowBuilderPage({ settings }: { settings?: AppSettings }) {
             onClick={() => void editor.run()}
             disabled={editor.running || editor.busy || editor.meta === null}
             data-testid="wf-run"
-            className="focus-ring inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-bg hover:bg-primary/85 disabled:cursor-not-allowed disabled:opacity-40"
+            className="hud-button hud-button--primary"
           >
             <Play size={15} aria-hidden="true" /> Run
           </button>
@@ -297,7 +280,7 @@ export function WorkflowBuilderPage({ settings }: { settings?: AppSettings }) {
             disabled={editor.running || editor.busy || editor.meta === null}
             data-testid="wf-simulate"
             title="Run the real graph logic without sending any input"
-            className="focus-ring inline-flex items-center gap-2 rounded-lg border border-arcane/60 px-4 py-2 text-sm font-medium text-arcane hover:bg-arcane/10 disabled:cursor-not-allowed disabled:opacity-40"
+            className="hud-button hud-button--outline text-arcane"
           >
             <Sparkles size={15} aria-hidden="true" /> Simulate
           </button>
@@ -306,7 +289,7 @@ export function WorkflowBuilderPage({ settings }: { settings?: AppSettings }) {
             onClick={() => (status.paused ? editor.resume() : editor.pause())}
             disabled={!editor.running || status.state === "stopping"}
             data-testid={status.paused ? "wf-resume" : "wf-pause"}
-            className="focus-ring inline-flex items-center gap-2 rounded-lg border border-arcane/50 px-4 py-2 text-sm text-arcane hover:bg-arcane/10 disabled:cursor-not-allowed disabled:opacity-40"
+            className="hud-button hud-button--outline text-arcane"
           >
             {status.paused ? (
               <>
@@ -323,7 +306,7 @@ export function WorkflowBuilderPage({ settings }: { settings?: AppSettings }) {
             onClick={editor.stop}
             disabled={!editor.running}
             data-testid="wf-stop"
-            className="focus-ring inline-flex items-center gap-2 rounded-lg border border-danger/60 px-4 py-2 text-sm font-medium text-danger hover:bg-danger/10 disabled:cursor-not-allowed disabled:opacity-40"
+            className="hud-button hud-button--danger"
           >
             <Square size={14} aria-hidden="true" /> Stop
           </button>
@@ -393,7 +376,7 @@ export function WorkflowBuilderPage({ settings }: { settings?: AppSettings }) {
                   maxLength={80}
                   onChange={(e) => editor.setName(e.target.value)}
                   data-testid="wf-name"
-                  className="focus-ring rounded-md border border-primary/30 bg-bg px-3 py-2 text-sm disabled:opacity-50"
+                  className="hud-input"
                 />
               </label>
               <button
@@ -401,7 +384,7 @@ export function WorkflowBuilderPage({ settings }: { settings?: AppSettings }) {
                 onClick={() => void editor.createNew()}
                 disabled={editor.busy}
                 data-testid="wf-new"
-                className="focus-ring inline-flex items-center gap-2 rounded-lg border border-primary/40 px-3 py-2 text-sm hover:bg-primary/10 disabled:opacity-40"
+                className="hud-button hud-button--outline hud-button--sm"
               >
                 <FilePlus size={15} aria-hidden="true" /> New
               </button>
@@ -411,7 +394,7 @@ export function WorkflowBuilderPage({ settings }: { settings?: AppSettings }) {
                 disabled={editor.busy}
                 aria-expanded={showTemplates}
                 data-testid="wf-templates"
-                className="focus-ring inline-flex items-center gap-2 rounded-lg border border-arcane/40 px-3 py-2 text-sm text-arcane hover:bg-arcane/10 disabled:opacity-40"
+                className="hud-button hud-button--outline hud-button--sm text-arcane"
               >
                 <Sparkles size={15} aria-hidden="true" /> Templates
               </button>
@@ -421,7 +404,7 @@ export function WorkflowBuilderPage({ settings }: { settings?: AppSettings }) {
                 disabled={!editable || !editor.canUndo}
                 data-testid="wf-undo"
                 title="Undo (Ctrl+Z)"
-                className="focus-ring inline-flex items-center gap-1.5 rounded-lg border border-primary/30 px-3 py-2 text-sm hover:bg-primary/10 disabled:opacity-40"
+                className="hud-button hud-button--ghost hud-button--sm border border-primary/25"
               >
                 <Undo2 size={14} aria-hidden="true" /> Undo
               </button>
@@ -431,7 +414,7 @@ export function WorkflowBuilderPage({ settings }: { settings?: AppSettings }) {
                 disabled={!editable || !editor.canRedo}
                 data-testid="wf-redo"
                 title="Redo (Ctrl+Shift+Z)"
-                className="focus-ring inline-flex items-center gap-1.5 rounded-lg border border-primary/30 px-3 py-2 text-sm hover:bg-primary/10 disabled:opacity-40"
+                className="hud-button hud-button--ghost hud-button--sm border border-primary/25"
               >
                 <Redo2 size={14} aria-hidden="true" /> Redo
               </button>
@@ -440,14 +423,14 @@ export function WorkflowBuilderPage({ settings }: { settings?: AppSettings }) {
                 onClick={() => void editor.save()}
                 disabled={!editable || editor.meta === null}
                 data-testid="wf-save"
-                className="focus-ring inline-flex items-center gap-2 rounded-lg border border-success/60 px-3 py-2 text-sm text-success hover:bg-success/10 disabled:cursor-not-allowed disabled:opacity-40"
+                className="hud-button hud-button--success hud-button--sm"
               >
                 <Save size={15} aria-hidden="true" /> Save
               </button>
               <button
                 type="button"
                 onClick={() => setShowHelp((open) => !open)}
-                className="focus-ring rounded-lg px-3 py-2 text-sm text-muted hover:text-text"
+                className="hud-button hud-button--ghost hud-button--sm"
                 aria-expanded={showHelp}
               >
                 Limits
@@ -483,7 +466,10 @@ export function WorkflowBuilderPage({ settings }: { settings?: AppSettings }) {
             )}
 
             {editor.meta === null ? (
-              <p className="text-sm text-muted" data-testid="wf-no-workflow">
+              <p
+                className="hud-subpanel text-sm text-muted"
+                data-testid="wf-no-workflow"
+              >
                 {" "}
                 Create a workflow to start building. “New” adds a Start and an
                 End; drag from Start’s dot to the first node and on to End.
@@ -499,7 +485,7 @@ export function WorkflowBuilderPage({ settings }: { settings?: AppSettings }) {
                     disabled={!editable}
                     title={PALETTE_HELP[type]}
                     data-testid={`wf-add-${type}`}
-                    className="focus-ring inline-flex items-center gap-1.5 rounded-lg border border-primary/30 px-2.5 py-1.5 text-xs hover:bg-primary/10 disabled:opacity-40"
+                    className="hud-button hud-button--ghost hud-button--sm border border-primary/25"
                   >
                     <Icon size={13} aria-hidden="true" />
                     {NODE_LABELS[type]}
@@ -530,7 +516,7 @@ export function WorkflowBuilderPage({ settings }: { settings?: AppSettings }) {
 
           {editor.meta === null ? (
             <div
-              className="flex h-[420px] flex-col items-center justify-center gap-3 rounded-xl border border-primary/20 bg-bg/40 p-6 text-center text-sm text-muted"
+              className="flex h-[420px] flex-col items-center justify-center gap-3 rounded border border-primary/20 bg-bg/40 p-6 text-center text-sm text-muted"
               data-testid="wf-canvas-empty"
             >
               <p className="font-medium text-text">No workflow open</p>
@@ -543,7 +529,7 @@ export function WorkflowBuilderPage({ settings }: { settings?: AppSettings }) {
                   type="button"
                   onClick={() => setShowTemplates(true)}
                   data-testid="wf-empty-templates"
-                  className="focus-ring inline-flex items-center gap-2 rounded-lg border border-arcane/50 px-3 py-2 text-sm text-arcane hover:bg-arcane/10"
+                  className="hud-button hud-button--outline hud-button--sm text-arcane"
                 >
                   <Sparkles size={14} aria-hidden="true" /> Browse templates
                 </button>
@@ -551,7 +537,7 @@ export function WorkflowBuilderPage({ settings }: { settings?: AppSettings }) {
                   type="button"
                   onClick={() => void editor.createNew()}
                   data-testid="wf-empty-new"
-                  className="focus-ring inline-flex items-center gap-2 rounded-lg border border-primary/40 px-3 py-2 text-sm hover:bg-primary/10"
+                  className="hud-button hud-button--outline hud-button--sm"
                 >
                   <FilePlus size={14} aria-hidden="true" /> Blank workflow
                 </button>
@@ -626,7 +612,7 @@ export function WorkflowBuilderPage({ settings }: { settings?: AppSettings }) {
         className="system-panel p-4 text-xs text-muted"
         aria-label="Safety"
       >
-        <p className="hud-label text-arcane">Input safety</p>
+        <PanelHeader label="Input safety" chip="SAF" />
         <p className="mt-1">
           A running workflow holds the shared input lease, so the Auto Clicker,
           Key Presser, Macro Recorder and macro playback are refused until it

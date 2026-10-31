@@ -41,10 +41,10 @@ export function ShortcutHints({ settings, start, stop, toggle }: Props) {
       {rows.map(({ label, value }) => (
         <span
           key={label}
-          className="inline-flex items-center gap-1.5 rounded-md border border-primary/25 bg-bg/60 px-2 py-1"
+          className="inline-flex items-center gap-1.5 rounded border border-primary/20 bg-bg/60 px-2 py-1"
         >
           <span>{label}</span>
-          <kbd className="font-mono text-text">{value}</kbd>
+          <kbd className="hud-kbd">{value}</kbd>
         </span>
       ))}
     </div>

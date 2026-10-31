@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
 import type { MacroEvent, MouseButton } from "../lib/types";
+import { PanelHeader } from "./hud";
 import {
   KEY_NAMES,
   deleteEvent,
@@ -83,22 +84,24 @@ export function MacroTimeline({
       className="system-panel flex flex-col gap-3 p-5"
       aria-label="Macro timeline"
     >
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h3 className="font-semibold">Timeline</h3>
-          <p className="mt-1 text-xs text-muted" data-testid="macro-counts">
-            {describeCounts(events)}
+      <PanelHeader
+        label="Timeline"
+        headingId="macro-timeline-heading"
+        chip="EVT"
+        aside={
+          <p className="text-xs text-muted">
+            {events.length === 0
+              ? "Record something, or insert an event below."
+              : `Total ${formatDuration(offsets[offsets.length - 1] ?? 0)}`}
           </p>
-        </div>
-        <p className="text-xs text-muted">
-          {events.length === 0
-            ? "Record something, or insert an event below."
-            : `Total ${formatDuration(offsets[offsets.length - 1] ?? 0)}`}
-        </p>
-      </div>
+        }
+      />
+      <p className="text-xs text-muted" data-testid="macro-counts">
+        {describeCounts(events)}
+      </p>
 
       <div
-        className="scrollbar-thin overflow-auto rounded-md border border-primary/20 bg-bg/40"
+        className="scrollbar-thin overflow-auto rounded border border-primary/20 bg-bg/40"
         style={{ height: VIEWPORT_HEIGHT }}
         onScroll={(e) => setScrollTop(e.currentTarget.scrollTop)}
       >
@@ -141,7 +144,7 @@ export function MacroTimeline({
       </div>
 
       <fieldset
-        className="flex flex-wrap items-end gap-3 rounded-md border border-primary/15 p-3"
+        className="hud-subpanel flex flex-wrap items-end gap-3"
         disabled={disabled}
       >
         <legend className="hud-label px-1">Insert event</legend>
@@ -152,7 +155,7 @@ export function MacroTimeline({
             data-testid="macro-insert-type"
             value={palette}
             onChange={(e) => setPalette(e.target.value as Palette)}
-            className="focus-ring rounded-md border border-primary/30 bg-bg px-2 py-1.5 text-sm text-text"
+            className="hud-input w-auto px-2 py-1.5 text-sm"
           >
             <option value="keyDown">Key down</option>
             <option value="keyUp">Key up</option>
@@ -170,7 +173,7 @@ export function MacroTimeline({
               data-testid="macro-insert-key"
               value={key}
               onChange={(e) => setKey(e.target.value)}
-              className="focus-ring rounded-md border border-primary/30 bg-bg px-2 py-1.5 text-sm text-text"
+              className="hud-input w-auto px-2 py-1.5 text-sm"
             >
               {KEY_NAMES.map((name) => (
                 <option key={name} value={name}>
@@ -189,7 +192,7 @@ export function MacroTimeline({
               data-testid="macro-insert-button"
               value={button}
               onChange={(e) => setButton(e.target.value as MouseButton)}
-              className="focus-ring rounded-md border border-primary/30 bg-bg px-2 py-1.5 text-sm text-text"
+              className="hud-input w-auto px-2 py-1.5 text-sm"
             >
               <option value="left">Left</option>
               <option value="right">Right</option>
@@ -226,7 +229,7 @@ export function MacroTimeline({
           type="button"
           onClick={addEvent}
           data-testid="macro-insert"
-          className="focus-ring inline-flex items-center gap-2 rounded-lg border border-arcane/50 px-3 py-1.5 text-sm text-arcane hover:bg-arcane/10"
+          className="hud-button hud-button--outline hud-button--sm"
         >
           <Plus size={14} aria-hidden="true" />
           {selected === null ? "Add at end" : `Insert after ${selected + 1}`}
@@ -273,7 +276,7 @@ function EventRow({
       <span className="w-8 shrink-0 text-right font-mono text-xs text-muted">
         {index + 1}
       </span>
-      <span className="w-14 shrink-0 rounded-full border border-arcane/40 px-2 py-0.5 text-center text-[10px] uppercase tracking-wider text-arcane">
+      <span className="w-14 shrink-0 rounded-sm border border-arcane/40 px-2 py-0.5 text-center text-[10px] uppercase tracking-wider text-arcane">
         {eventKind(event)}
       </span>
       <input
@@ -304,7 +307,7 @@ function EventRow({
             ),
           )
         }
-        className="focus-ring w-20 shrink-0 rounded border border-primary/30 bg-bg px-2 py-1 text-right font-mono text-xs tabular-nums disabled:opacity-50"
+        className="hud-input hud-input--number w-20 shrink-0 px-2 py-1 text-right text-xs"
       />
       <div className="flex shrink-0 items-center">
         <IconButton
@@ -410,7 +413,7 @@ function SmallNumber({
         onChange={(e) =>
           onChange(e.target.value === "" ? Number.NaN : Number(e.target.value))
         }
-        className="focus-ring w-24 rounded-md border border-primary/30 bg-bg px-2 py-1.5 text-sm tabular-nums"
+        className="hud-input hud-input--number w-24 px-2 py-1.5"
       />
     </label>
   );

@@ -10,7 +10,10 @@
 .uda-test/3d-synth-fresh/
 .uda-test/3d-synth-fresh-store/
 .uda-test/profile-synthetic/
+.uda-test/hud-synth/
 .uda-test/profile-store-test/
+# Imported conversation attachments are evidence, not project source.
+.cloud-attachments/
 # Development MCP runtime output.
 tools/uda-dev-mcp/evidence/
 tools/uda-dev-mcp/work/

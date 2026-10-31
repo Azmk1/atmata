@@ -38,7 +38,7 @@ Phase 3B.1 added schema-2 workflows: typed variables, Condition nodes and bounde
 
 Phase 3D adds a **development-only MCP server** under [`tools/uda-dev-mcp/`](tools/uda-dev-mcp/README.md). It is a separate private Node package, not part of the app or installer. It exposes six fixed tools for inspecting the debug app, validating a workflow with the Rust planner, running bounded acceptance scenarios, reading evidence and resource measurements, and cleaning up its own run. It never launches or kills the app, accepts no shell command or screen coordinate, and refuses the real profile. Freebuff discovers it from [`.agents/mcp.json`](.agents/mcp.json) in a new trusted session. The MCP's own tests and measurements are recorded in its developer guide; the live acceptance results are in [.uda-test/README.md](.uda-test/README.md).
 
-See [ROADMAP.md](ROADMAP.md) for what comes next, [ARCHITECTURE.md](ARCHITECTURE.md) for the code layout, [PLATFORM_SUPPORT.md](PLATFORM_SUPPORT.md) for per-OS behaviour, and [SECURITY.md](SECURITY.md) for what the app does and does not touch.
+See [ROADMAP.md](ROADMAP.md) for what comes next, [ARCHITECTURE.md](ARCHITECTURE.md) for the code layout, [DESIGN.md](DESIGN.md) for the HUD design tokens and component rules, [PLATFORM_SUPPORT.md](PLATFORM_SUPPORT.md) for per-OS behaviour, and [SECURITY.md](SECURITY.md) for what the app does and does not touch.
 
 ## Development setup
 
