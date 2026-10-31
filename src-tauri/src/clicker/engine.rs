@@ -2,6 +2,7 @@
 //! the loop can be unit-tested with a fake input device.
 
 use super::config::{ClickerConfig, PositionMode, RepeatMode};
+use crate::input::coordinates::CoordinateSpec;
 use crate::input::{InputError, MouseInput};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -142,8 +143,14 @@ pub fn run_clicks(
 }
 
 fn click_once(input: &mut dyn MouseInput, config: &ClickerConfig) -> Result<(), InputError> {
-    if config.position_mode == PositionMode::Fixed {
-        input.move_to(config.x, config.y)?;
+    match config.position_mode {
+        PositionMode::Current => {}
+        PositionMode::Fixed => {
+            input.move_to_coordinate(CoordinateSpec::screen(config.x, config.y))?
+        }
+        PositionMode::Window => {
+            input.move_to_coordinate(CoordinateSpec::window(config.x, config.y))?
+        }
     }
     input.click(config.button)
 }
@@ -296,6 +303,21 @@ mod tests {
         };
         run_clicks(&mut input, &cfg, &stop);
         assert_eq!(input.moves, vec![(5, 7), (5, 7)]);
+    }
+
+    #[test]
+    fn window_position_moves_to_the_typed_relative_point() {
+        let mut input = FakeInput::default();
+        let stop = Arc::new(AtomicBool::new(false));
+        let cfg = ClickerConfig {
+            position_mode: PositionMode::Window,
+            x: -8,
+            y: 40,
+            ..fast_config(2)
+        };
+        run_clicks(&mut input, &cfg, &stop);
+        assert_eq!(input.moves, vec![(-8, 40), (-8, 40)]);
+        assert_eq!(input.clicks.len(), 2);
     }
 
     /// Negative physical coordinates are how a monitor left of or above the primary

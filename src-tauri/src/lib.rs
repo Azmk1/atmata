@@ -11,6 +11,7 @@ pub mod workflows;
 use clicker::config::ClickerConfig;
 use clicker::controller::{ClickerController, ClickerStatus, ControllerError, InputFactory};
 use hotkeys::{HotkeyAction, HotkeySet};
+use input::coordinates::CoordinateMode;
 use input::enigo_backend::EnigoMouse;
 use input::lease::InputLease;
 use input::safety::{InputSafety, SafetyStatus, WindowTarget};
@@ -288,8 +289,18 @@ fn validate_press_plan(plan: &PressPlan) -> Result<(), String> {
 // ------------------------------------------------------------------ macros
 
 #[tauri::command]
-fn recorder_start(state: State<'_, AppState>, record_keys: bool) -> Result<(), String> {
-    state.recorder.start(record_keys, control_keys(&state))
+fn recorder_start(
+    state: State<'_, AppState>,
+    record_keys: bool,
+    coordinate_mode: Option<CoordinateMode>,
+) -> Result<(), String> {
+    let coordinate_mode = coordinate_mode.unwrap_or_default();
+    state.recorder.start_with_mode(
+        record_keys,
+        control_keys(&state),
+        coordinate_mode,
+        state.safety.clone(),
+    )
 }
 
 #[tauri::command]

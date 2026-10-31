@@ -228,7 +228,14 @@ mod tests {
     fn selected_macro_loads_by_id() {
         let store = MacroStore::new(temp_dir("macros-valid"));
         let mut doc = MacroDocument::new("Selected", "m-selected-0");
-        doc.events = vec![MacroEvent::new(0, EventKind::MouseMove { x: 1, y: 2 })];
+        doc.events = vec![MacroEvent::new(
+            0,
+            EventKind::MouseMove {
+                mode: crate::input::coordinates::CoordinateMode::Screen,
+                x: 1,
+                y: 2,
+            },
+        )];
         store.save(&doc).unwrap();
         let loaded = load_selected_macro(&store, Some("m-selected-0")).unwrap();
         assert_eq!(loaded.id, "m-selected-0");

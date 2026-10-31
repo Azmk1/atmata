@@ -68,10 +68,10 @@ export function validateClickerConfig(c: ClickerConfig): string | null {
     return `Repeat count must be a whole number from 1 to ${MAX_REPEAT_COUNT.toLocaleString()}.`;
   }
   if (
-    c.positionMode === "fixed" &&
+    c.positionMode !== "current" &&
     (!Number.isInteger(c.x) || !Number.isInteger(c.y))
   ) {
-    return "Fixed coordinates must be whole numbers.";
+    return "Coordinates must be whole numbers.";
   }
   return null;
 }

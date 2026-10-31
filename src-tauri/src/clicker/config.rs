@@ -34,6 +34,9 @@ pub enum PositionMode {
     Current,
     /// Move to the given screen coordinates before each click.
     Fixed,
+    /// Treat the given coordinates as an offset inside the locked target's client
+    /// area. Resolved to physical pixels immediately before each click.
+    Window,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

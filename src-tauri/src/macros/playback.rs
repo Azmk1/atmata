@@ -23,6 +23,7 @@ use super::model::{
 };
 use super::validate::parse_key_name;
 use crate::clicker::config::MouseButton;
+use crate::input::coordinates::{CoordinateMode, CoordinateSpec};
 use crate::input::InputError;
 use crate::keyboard::engine::KeyRef;
 use serde::{Deserialize, Serialize};
@@ -39,7 +40,7 @@ const PAUSE_POLL: Duration = Duration::from_millis(10);
 /// One resolved action. Keys are parsed once at plan build time, not per repetition.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Step {
-    Move { x: i32, y: i32 },
+    Move { spec: CoordinateSpec },
     MouseDown(MouseButton),
     MouseUp(MouseButton),
     KeyDown(KeyRef),
@@ -101,7 +102,13 @@ impl PlaybackPlan {
             }
             delays.push(event.delay_ms);
             steps.push(match &event.kind {
-                EventKind::MouseMove { x, y } => Step::Move { x: *x, y: *y },
+                EventKind::MouseMove { mode, x, y } => Step::Move {
+                    spec: CoordinateSpec {
+                        mode: *mode,
+                        x: *x,
+                        y: *y,
+                    },
+                },
                 EventKind::MouseDown { button } => Step::MouseDown(*button),
                 EventKind::MouseUp { button } => Step::MouseUp(*button),
                 EventKind::KeyDown { key } => Step::KeyDown(
@@ -138,11 +145,26 @@ impl PlaybackPlan {
         let total: u64 = self.delays.iter().fold(0u64, |a, d| a.saturating_add(*d));
         Duration::from_secs_f64(total as f64 / 1000.0 / self.speed)
     }
+
+    /// First window-relative move, used to refuse a run before any input is sent when
+    /// no target is locked. Every move is still resolved again immediately before it
+    /// is dispatched, so a target that moves later is checked against its new geometry.
+    pub fn first_window_coordinate(&self) -> Option<CoordinateSpec> {
+        self.steps.iter().find_map(|step| match step {
+            Step::Move { spec } if spec.mode == CoordinateMode::Window => Some(*spec),
+            _ => None,
+        })
+    }
 }
 
 /// Input device for playback: the combined mouse and keyboard surface.
 pub trait MacroInput: Send {
     fn move_to(&mut self, x: i32, y: i32) -> Result<(), InputError>;
+    /// Resolves a typed point and moves there. Test devices treat the stored values as
+    /// raw coordinates; the guarded production device performs the target check.
+    fn move_to_coordinate(&mut self, spec: CoordinateSpec) -> Result<(), InputError> {
+        self.move_to(spec.x, spec.y)
+    }
     fn mouse_down(&mut self, button: MouseButton) -> Result<(), InputError>;
     fn mouse_up(&mut self, button: MouseButton) -> Result<(), InputError>;
     fn key_down(&mut self, key: &KeyRef) -> Result<(), InputError>;
@@ -415,7 +437,7 @@ fn apply(
     held: &mut Vec<HeldInput>,
 ) -> Result<(), InputError> {
     match step {
-        Step::Move { x, y } => input.move_to(*x, *y),
+        Step::Move { spec } => input.move_to_coordinate(*spec),
         Step::MouseDown(button) => {
             input.mouse_down(*button)?;
             held.push(HeldInput::Button(*button));
@@ -498,7 +520,14 @@ mod tests {
 
     fn events() -> Vec<MacroEvent> {
         vec![
-            MacroEvent::new(0, EventKind::MouseMove { x: 10, y: 20 }),
+            MacroEvent::new(
+                0,
+                EventKind::MouseMove {
+                    mode: CoordinateMode::Screen,
+                    x: 10,
+                    y: 20,
+                },
+            ),
             MacroEvent::new(
                 10,
                 EventKind::MouseDown {
@@ -553,6 +582,29 @@ mod tests {
                 Duration::from_millis(5),
                 Duration::from_millis(10)
             ]
+        );
+    }
+
+    #[test]
+    fn a_window_move_is_kept_typed_for_dispatch_time_resolution() {
+        let events = vec![MacroEvent::new(
+            0,
+            EventKind::MouseMove {
+                mode: CoordinateMode::Window,
+                x: 100,
+                y: 40,
+            },
+        )];
+        let plan = PlaybackPlan::build(&events, 1, 1.0, 0).unwrap();
+        assert_eq!(
+            plan.steps[0],
+            Step::Move {
+                spec: CoordinateSpec::window(100, 40)
+            }
+        );
+        assert_eq!(
+            plan.first_window_coordinate(),
+            Some(CoordinateSpec::window(100, 40))
         );
     }
 

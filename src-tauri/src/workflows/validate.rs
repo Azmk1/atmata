@@ -74,6 +74,7 @@ impl MacroLookup for MacroStore {
 pub enum PlannedAction {
     MouseClick {
         button: crate::clicker::config::MouseButton,
+        mode: crate::input::coordinates::CoordinateMode,
         x: i32,
         y: i32,
         count: u32,
@@ -150,6 +151,20 @@ pub struct WorkflowPlan {
 }
 
 impl WorkflowPlan {
+    /// First window-relative click, so a real run can be refused before any input when
+    /// no target is locked. Resolution still happens again immediately before dispatch.
+    pub fn first_window_click(&self) -> Option<crate::input::coordinates::CoordinateSpec> {
+        self.nodes.values().find_map(|node| match &node.action {
+            PlannedAction::MouseClick {
+                mode: crate::input::coordinates::CoordinateMode::Window,
+                x,
+                y,
+                ..
+            } => Some(crate::input::coordinates::CoordinateSpec::window(*x, *y)),
+            _ => None,
+        })
+    }
+
     /// Builds a simple linear program for tests and for callers that already have
     /// resolved steps. The last step has no successor, so the run completes there.
     pub fn linear(steps: Vec<PlannedStep>) -> Self {
@@ -1264,12 +1279,14 @@ pub fn build_plan(
             NodeKind::Start | NodeKind::End => continue,
             NodeKind::MouseClick {
                 button,
+                coordinate_mode,
                 x,
                 y,
                 count,
                 interval_ms,
             } => PlannedAction::MouseClick {
                 button: *button,
+                mode: *coordinate_mode,
                 x: *x,
                 y: *y,
                 count: *count,
@@ -1889,6 +1906,7 @@ mod tests {
             "n-click",
             NodeKind::MouseClick {
                 button: MouseButton::Left,
+                coordinate_mode: crate::input::coordinates::CoordinateMode::Screen,
                 x: 2_000_000,
                 y: 0,
                 count: 1,
@@ -1951,6 +1969,7 @@ mod tests {
             "n-click",
             NodeKind::MouseClick {
                 button: MouseButton::Left,
+                coordinate_mode: crate::input::coordinates::CoordinateMode::Screen,
                 x: 1234,
                 y: 987,
                 count: 1,

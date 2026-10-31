@@ -14,6 +14,7 @@ use super::playback::{
 };
 use super::recorder::{CaptureFactory, CaptureSink, ExcludedKeys, InputCapture, RecorderCore};
 use super::store::new_id;
+use crate::input::coordinates::CoordinateMode;
 use crate::input::lease::{InputLease, Owner};
 use crate::input::safety::{InputSafety, SafetyAction};
 use serde::Serialize;
@@ -157,6 +158,23 @@ impl RecorderController {
     /// `excluded` holds the keys of the shortcuts that control recording, so the
     /// keystroke that stops a recording never becomes part of it.
     pub fn start(&self, record_keys: bool, excluded: ExcludedKeys) -> Result<(), String> {
+        self.start_with_mode(
+            record_keys,
+            excluded,
+            CoordinateMode::Screen,
+            InputSafety::unlocked(),
+        )
+    }
+
+    /// Starts a recording in the requested coordinate space. Window mode requires a
+    /// live foreground target before the lease is taken or any hook is installed.
+    pub fn start_with_mode(
+        &self,
+        record_keys: bool,
+        excluded: ExcludedKeys,
+        coordinate_mode: CoordinateMode,
+        safety: InputSafety,
+    ) -> Result<(), String> {
         let mut active = self.active.lock().expect("active lock poisoned");
         if let Some(run) = active.as_ref() {
             if !run.handle.is_finished() {
@@ -172,6 +190,10 @@ impl RecorderController {
                 "There is a recording waiting to be saved. Save or discard it before recording again."
                     .into(),
             );
+        }
+
+        if coordinate_mode == CoordinateMode::Window {
+            safety.window_target_ready()?;
         }
 
         let guard = self
@@ -215,7 +237,18 @@ impl RecorderController {
                 }
                 *phase.lock().expect("phase lock poisoned") = Phase::Recording;
 
-                let mut core = RecorderCore::with_keyboard(started, excluded, record_keys);
+                let safety_for_recording = if coordinate_mode == CoordinateMode::Window {
+                    Some(safety)
+                } else {
+                    None
+                };
+                let mut core = RecorderCore::with_mode(
+                    started,
+                    excluded,
+                    record_keys,
+                    coordinate_mode,
+                    safety_for_recording,
+                );
                 let mut reported = 0usize;
                 loop {
                     if stop_for_thread.load(Ordering::Relaxed) {
@@ -223,6 +256,12 @@ impl RecorderController {
                     }
                     if let Ok(event) = rx.recv_timeout(Duration::from_millis(20)) {
                         core.push(event);
+                    }
+                    if let Some(message) = core.failure() {
+                        capture.stop();
+                        *phase.lock().expect("phase lock poisoned") =
+                            Phase::Failed(message.to_string());
+                        return;
                     }
                     if core.len() != reported {
                         reported = core.len();
@@ -436,12 +475,14 @@ impl PlaybackController {
         }
 
         self.safety.begin_run();
-        self.safety
-            .preflight(SafetyAction::Key)
-            .inspect_err(|message| {
-                *self.message.lock().expect("message lock poisoned") = Some(message.clone());
-                *self.state.lock().expect("state lock poisoned") = PlaybackState::Error;
-            })?;
+        let preflight = plan
+            .first_window_coordinate()
+            .map(SafetyAction::Coordinate)
+            .unwrap_or(SafetyAction::Key);
+        self.safety.preflight(preflight).inspect_err(|message| {
+            *self.message.lock().expect("message lock poisoned") = Some(message.clone());
+            *self.state.lock().expect("state lock poisoned") = PlaybackState::Error;
+        })?;
 
         let guard = self
             .lease
@@ -869,7 +910,14 @@ mod tests {
             MacroEvent::new(10, EventKind::KeyDown { key: "A".into() }),
             MacroEvent::new(10, EventKind::KeyUp { key: "A".into() }),
             MacroEvent::new(10, EventKind::KeyUp { key: "Ctrl".into() }),
-            MacroEvent::new(3_000, EventKind::MouseMove { x: 1, y: 2 }),
+            MacroEvent::new(
+                3_000,
+                EventKind::MouseMove {
+                    mode: crate::input::coordinates::CoordinateMode::Screen,
+                    x: 1,
+                    y: 2,
+                },
+            ),
         ];
         PlaybackPlan::build(&events, repeat, 1.0, 0).unwrap()
     }

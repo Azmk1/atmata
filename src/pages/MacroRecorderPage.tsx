@@ -19,6 +19,7 @@ import { MacroTimeline } from "../components/MacroTimeline";
 import { MacroLibrary } from "../components/MacroLibrary";
 import { ShortcutHints } from "../components/ShortcutHints";
 import { Callout, PageHeader, PanelHeader } from "../components/hud";
+import { TargetWindowStatus } from "../components/TargetWindowStatus";
 import {
   MAX_REPEAT,
   MAX_SPEED,
@@ -29,6 +30,7 @@ import {
 } from "../lib/macro";
 import type {
   AppSettings,
+  CoordinateMode,
   MacroDocument,
   MacroEvent,
   MacroSummary,
@@ -59,6 +61,8 @@ export function MacroRecorderPage({ settings }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [recordKeys, setRecordKeys] = useState(true);
+  const [coordinateMode, setCoordinateMode] =
+    useState<CoordinateMode>("screen");
   const [speed, setSpeed] = useState(1);
   const [repeat, setRepeat] = useState(1);
   const [startDelay, setStartDelay] = useState(0);
@@ -97,7 +101,7 @@ export function MacroRecorderPage({ settings }: Props) {
     if (!confirmReplace("Start a new recording")) return;
     setBusy(true);
     try {
-      await api.recorderStart(recordKeys);
+      await api.recorderStart(recordKeys, coordinateMode);
       setDraft(null);
       setSavedAs(null);
       setSelected(null);
@@ -408,6 +412,29 @@ export function MacroRecorderPage({ settings }: Props) {
           />
           Record keyboard input
         </label>
+
+        <label className="flex w-fit flex-wrap items-center gap-2 text-sm">
+          <span className="hud-field-label">Coordinate space</span>
+          <select
+            value={coordinateMode}
+            disabled={recording}
+            onChange={(e) =>
+              setCoordinateMode(e.target.value as CoordinateMode)
+            }
+            data-testid="macro-coordinate-mode"
+            className="hud-input w-auto"
+            aria-label="Recording coordinate space"
+          >
+            <option value="screen">Screen absolute</option>
+            <option value="window">Window client relative</option>
+          </select>
+        </label>
+        {coordinateMode === "window" && <TargetWindowStatus />}
+        <p className="hud-hint">
+          Window client records offsets inside the locked target. Replay
+          resolves them against the window's current position; screen absolute
+          keeps the legacy physical-pixel behavior.
+        </p>
 
         {!recordKeys && (
           <p className="text-xs text-warn" role="note">

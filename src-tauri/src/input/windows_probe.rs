@@ -3,15 +3,16 @@
 //! coordinates enigo injects.
 
 use super::safety::{Rect, TargetIdentity, WindowDescription, WindowProbe};
-use windows_sys::Win32::Foundation::{CloseHandle, BOOL, FILETIME, HWND, LPARAM, POINT};
+use windows_sys::Win32::Foundation::{CloseHandle, BOOL, FILETIME, HWND, LPARAM, POINT, RECT};
+use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
 use windows_sys::Win32::System::Threading::{
     GetProcessTimes, OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetAncestor, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindowRect,
-    GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsWindow, IsWindowVisible,
-    WindowFromPoint, GA_ROOT,
+    EnumWindows, GetAncestor, GetClassNameW, GetClientRect, GetCursorPos, GetForegroundWindow,
+    GetWindowRect, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsWindow,
+    IsWindowVisible, WindowFromPoint, GA_ROOT,
 };
 
 pub struct SystemProbe;
@@ -200,6 +201,38 @@ impl WindowProbe for SystemProbe {
                 top: rect.top,
                 right: rect.right,
                 bottom: rect.bottom,
+            })
+        }
+    }
+
+    fn client_rect(&self, hwnd: i64) -> Option<Rect> {
+        unsafe {
+            let hwnd = hwnd as isize as HWND;
+            let mut client = RECT {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            };
+            if GetClientRect(hwnd, &mut client) == 0 {
+                return None;
+            }
+            let mut origin = POINT { x: 0, y: 0 };
+            if ClientToScreen(hwnd, &mut origin) == 0 {
+                return None;
+            }
+            let mut far = POINT {
+                x: client.right,
+                y: client.bottom,
+            };
+            if ClientToScreen(hwnd, &mut far) == 0 {
+                return None;
+            }
+            Some(Rect {
+                left: origin.x,
+                top: origin.y,
+                right: far.x,
+                bottom: far.y,
             })
         }
     }

@@ -3,6 +3,7 @@
 
 use super::config::ClickerConfig;
 use super::engine::{run_clicks, RunOutcome, RunStats};
+use crate::input::coordinates::CoordinateSpec;
 use crate::input::lease::{InputLease, Owner};
 use crate::input::safety::{InputSafety, SafetyAction};
 use crate::input::MouseInput;
@@ -96,7 +97,12 @@ impl ClickerController {
         // not in the foreground. No worker starts and no input is injected.
         self.safety.begin_run();
         let action = match config.position_mode {
-            super::config::PositionMode::Fixed => SafetyAction::Point(config.x, config.y),
+            super::config::PositionMode::Fixed => {
+                SafetyAction::Coordinate(CoordinateSpec::screen(config.x, config.y))
+            }
+            super::config::PositionMode::Window => {
+                SafetyAction::Coordinate(CoordinateSpec::window(config.x, config.y))
+            }
             super::config::PositionMode::Current => SafetyAction::Cursor,
         };
         if let Err(message) = self.safety.preflight(action) {

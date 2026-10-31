@@ -140,6 +140,16 @@ Known limits after 3A.2: target lock is Windows-only and session-only, it requir
 - My Automations library on top of the saved workflow library (the placeholder navigation entry was removed in 3C)
 - A concurrency model beyond the single input lease (per-action reservations, queueing)
 
+## Phase 4A: Window-relative automation (done, Windows desktop-tested)
+
+- One shared `CoordinateMode` (`screen`/`window`) and resolver in `input/coordinates.rs` and `InputSafety::resolve`; the Auto Clicker, macro player and workflow Mouse Click nodes all dispatch through it
+- Client-area coordinates are resolved from the live target immediately before each move, with identity, foreground, client bounds, point ownership, empty-geometry and integer-overflow checks
+- Legacy `screen` documents remain physical screen pixels because every new field defaults to `screen`; new macro, workflow and clicker documents write the mode explicitly without a schema-version migration
+- Recorder converts window-mode captures to client offsets and fails closed on focus loss, target loss or pointer exit; workflow validation refuses window clicks before input when no target is locked
+- Rust 298, frontend 153 and MCP 38 tests pass; the exact target-side moving-window, five-click relative workflow and resize-refusal results are in [.uda-test/README.md](.uda-test/README.md#phase-4a-window-relative-acceptance-windows)
+
+Known limits after 4A: real acceptance covers one 1920×1080 display at 125%; mixed-DPI and multi-monitor hardware remain unverified. A focus change between the final check and `SendInput` remains an unavoidable user-mode race. The recorder and target lock are Windows-only.
+
 ## Phase 4: Platform hardening
 
 - Run the GUI, keyboard and hotkey tests on macOS and Linux X11

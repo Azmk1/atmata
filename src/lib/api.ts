@@ -3,6 +3,7 @@ import type {
   AppSettings,
   ClickerConfig,
   ClickerStatus,
+  CoordinateMode,
   MacroDocument,
   MacroPlaybackStatus,
   MacroSummary,
@@ -46,8 +47,8 @@ export const api = {
 
   // Macro recording, editing and playback. Nothing here writes to disk except the
   // explicit save, import, rename and duplicate calls.
-  recorderStart: (recordKeys: boolean) =>
-    invoke<void>("recorder_start", { recordKeys }),
+  recorderStart: (recordKeys: boolean, coordinateMode: CoordinateMode) =>
+    invoke<void>("recorder_start", { recordKeys, coordinateMode }),
   recorderStop: () => invoke<void>("recorder_stop"),
   recorderStatus: () => invoke<RecorderStatus>("recorder_status"),
   /// Takes the finished recording out of the backend. It is then only in the editor.

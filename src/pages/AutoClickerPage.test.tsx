@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   clickerStart: vi.fn(),
   clickerStop: vi.fn(),
   clickerStatus: vi.fn(),
+  inputSafetyStatus: vi.fn(),
 }));
 
 vi.mock("../lib/api", () => ({
@@ -15,6 +16,7 @@ vi.mock("../lib/api", () => ({
     clickerStart: mocks.clickerStart,
     clickerStop: mocks.clickerStop,
     clickerStatus: mocks.clickerStatus,
+    inputSafetyStatus: mocks.inputSafetyStatus,
   },
   errorMessage: (e: unknown) => (typeof e === "string" ? e : "error"),
   isTauri: () => true,
@@ -39,6 +41,11 @@ describe("AutoClickerPage", () => {
     mocks.clickerStatus.mockResolvedValue(idle);
     mocks.clickerStart.mockResolvedValue(undefined);
     mocks.clickerStop.mockResolvedValue(undefined);
+    mocks.inputSafetyStatus.mockResolvedValue({
+      locked: false,
+      target: null,
+      error: null,
+    });
   });
 
   it("starts idle with Start enabled and Stop disabled", async () => {
@@ -122,5 +129,40 @@ describe("AutoClickerPage", () => {
       expect(screen.getByTestId("clicker-state")).toHaveTextContent("Running"),
     );
     expect(screen.getByLabelText("Interval in milliseconds")).toBeDisabled();
+  });
+
+  it("sends window-client coordinates and shows the selected target", async () => {
+    mocks.inputSafetyStatus.mockResolvedValue({
+      locked: true,
+      target: {
+        hwnd: 10,
+        pid: 42,
+        processName: "ClickTarget.exe",
+        title: "UDA Click Target",
+        foreground: true,
+        available: true,
+      },
+      error: null,
+    });
+    renderPage();
+    fireEvent.change(screen.getByTestId("clicker-position-mode"), {
+      target: { value: "window" },
+    });
+    fireEvent.change(screen.getByTestId("clicker-x"), {
+      target: { value: "100" },
+    });
+    fireEvent.change(screen.getByTestId("clicker-y"), {
+      target: { value: "100" },
+    });
+    expect(await screen.findByText(/UDA Click Target/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /start/i }));
+    await waitFor(() => expect(mocks.clickerStart).toHaveBeenCalledTimes(1));
+    expect(mocks.clickerStart).toHaveBeenCalledWith(
+      expect.objectContaining({
+        positionMode: "window",
+        x: 100,
+        y: 100,
+      }),
+    );
   });
 });

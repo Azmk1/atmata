@@ -275,7 +275,14 @@ mod tests {
         let store = MacroStore::new(dir.0.clone());
         let mut doc = MacroDocument::new("Clicks", new_id());
         doc.events = vec![
-            MacroEvent::new(0, EventKind::MouseMove { x: 10, y: 20 }),
+            MacroEvent::new(
+                0,
+                EventKind::MouseMove {
+                    mode: crate::input::coordinates::CoordinateMode::Screen,
+                    x: 10,
+                    y: 20,
+                },
+            ),
             MacroEvent::new(
                 50,
                 EventKind::MouseDown {

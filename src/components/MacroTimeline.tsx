@@ -343,7 +343,9 @@ function EventRow({
 function describePlaceholder(event: MacroEvent): string {
   switch (event.type) {
     case "mouseMove":
-      return `Move to ${event.x}, ${event.y}`;
+      return event.mode === "window"
+        ? `Move to client ${event.x}, ${event.y}`
+        : `Move to ${event.x}, ${event.y}`;
     case "mouseDown":
       return `${event.button} down`;
     case "mouseUp":

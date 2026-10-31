@@ -344,14 +344,13 @@ fn delay(duration: Duration, control: &Control) -> bool {
 fn click(
     input: &mut dyn MacroInput,
     button: MouseButton,
-    x: i32,
-    y: i32,
+    spec: crate::input::coordinates::CoordinateSpec,
     count: u32,
     interval: Duration,
     control: &Control,
 ) -> Result<bool, String> {
     input
-        .move_to(x, y)
+        .move_to_coordinate(spec)
         .map_err(|e| format!("Could not move the cursor: {e}"))?;
     for index in 0..count {
         if control.stop_requested() || !wait_while_paused(control) {
@@ -690,6 +689,7 @@ fn run_cursor(
             }
             PlannedAction::MouseClick {
                 button,
+                mode,
                 x,
                 y,
                 count,
@@ -701,7 +701,18 @@ fn run_cursor(
                     let device = input
                         .as_deref_mut()
                         .expect("a real run always has an input device");
-                    match click(device, *button, *x, *y, *count, *interval, control) {
+                    match click(
+                        device,
+                        *button,
+                        crate::input::coordinates::CoordinateSpec {
+                            mode: *mode,
+                            x: *x,
+                            y: *y,
+                        },
+                        *count,
+                        *interval,
+                        control,
+                    ) {
                         Ok(true) => node.next.clone(),
                         Ok(false) => return stop_outcome(control, completed, node, &mut progress),
                         Err(message) => {
@@ -1045,6 +1056,7 @@ mod tests {
             title: "Click".into(),
             action: PlannedAction::MouseClick {
                 button: MouseButton::Left,
+                mode: crate::input::coordinates::CoordinateMode::Screen,
                 x: 100,
                 y: 200,
                 count,

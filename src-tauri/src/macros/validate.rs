@@ -174,7 +174,7 @@ fn validate_event(index: usize, event: &MacroEvent) -> Result<(), String> {
         }
     }
     match &event.kind {
-        EventKind::MouseMove { x, y } => {
+        EventKind::MouseMove { x, y, .. } => {
             if x.abs() > MAX_COORDINATE || y.abs() > MAX_COORDINATE {
                 return Err(format!(
                     "Event {} moves to ({x}, {y}), outside the supported range.",
@@ -365,10 +365,21 @@ mod tests {
     fn rejects_out_of_range_delay_and_coordinate() {
         let mut d = doc(vec![MacroEvent::new(
             MAX_EVENT_DELAY_MS + 1,
-            EventKind::MouseMove { x: 0, y: 0 },
+            EventKind::MouseMove {
+                mode: crate::input::coordinates::CoordinateMode::Screen,
+                x: 0,
+                y: 0,
+            },
         )]);
         assert!(validate(&d).unwrap_err().contains("waits"));
-        d.events[0] = MacroEvent::new(0, EventKind::MouseMove { x: 2_000_000, y: 0 });
+        d.events[0] = MacroEvent::new(
+            0,
+            EventKind::MouseMove {
+                mode: crate::input::coordinates::CoordinateMode::Screen,
+                x: 2_000_000,
+                y: 0,
+            },
+        );
         assert!(validate(&d).unwrap_err().contains("outside"));
     }
 
@@ -397,7 +408,14 @@ mod tests {
             key("A", false),
             // Pressed but never released.
             key("Shift", true),
-            MacroEvent::new(5, EventKind::MouseMove { x: 1, y: 2 }),
+            MacroEvent::new(
+                5,
+                EventKind::MouseMove {
+                    mode: crate::input::coordinates::CoordinateMode::Screen,
+                    x: 1,
+                    y: 2,
+                },
+            ),
         ];
         let report = repair(&events);
         assert_eq!(report.removed, 2);
@@ -406,7 +424,14 @@ mod tests {
             vec![
                 key("A", true),
                 key("A", false),
-                MacroEvent::new(5, EventKind::MouseMove { x: 1, y: 2 })
+                MacroEvent::new(
+                    5,
+                    EventKind::MouseMove {
+                        mode: crate::input::coordinates::CoordinateMode::Screen,
+                        x: 1,
+                        y: 2,
+                    },
+                )
             ]
         );
         // The repaired sequence must validate.

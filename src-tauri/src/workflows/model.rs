@@ -7,6 +7,7 @@
 //! never read by the executor, so moving a node on the canvas cannot change behaviour.
 
 use crate::clicker::config::MouseButton;
+use crate::input::coordinates::CoordinateMode;
 use serde::{Deserialize, Serialize};
 
 /// On-disk schema version written by this build.
@@ -285,6 +286,10 @@ pub enum NodeKind {
     /// Move to a physical screen coordinate, then click.
     MouseClick {
         button: MouseButton,
+        /// `screen` keeps legacy physical-desktop coordinates; `window` treats X/Y as
+        /// offsets inside the locked target's client area and resolves them at run time.
+        #[serde(default)]
+        coordinate_mode: CoordinateMode,
         x: i32,
         y: i32,
         #[serde(default = "one")]
@@ -365,6 +370,7 @@ impl NodeKind {
             NodeKind::End => "End".into(),
             NodeKind::MouseClick {
                 button,
+                coordinate_mode,
                 x,
                 y,
                 count,
@@ -375,10 +381,15 @@ impl NodeKind {
                     MouseButton::Right => "Right",
                     MouseButton::Middle => "Middle",
                 };
-                if *count > 1 {
-                    format!("{name} click ×{count} at {x}, {y}")
+                let space = if *coordinate_mode == CoordinateMode::Window {
+                    "client"
                 } else {
-                    format!("{name} click at {x}, {y}")
+                    "screen"
+                };
+                if *count > 1 {
+                    format!("{name} click ×{count} at {space} {x}, {y}")
+                } else {
+                    format!("{name} click at {space} {x}, {y}")
                 }
             }
             NodeKind::KeyPress { combo, count, .. } => {
@@ -603,6 +614,7 @@ mod tests {
                 "n-click",
                 NodeKind::MouseClick {
                     button: MouseButton::Left,
+                    coordinate_mode: CoordinateMode::Screen,
                     x: 400,
                     y: 300,
                     count: 2,
@@ -682,6 +694,33 @@ mod tests {
             NodeKind::MouseClick { count, .. } => assert_eq!(*count, 1),
             other => panic!("unexpected kind: {other:?}"),
         }
+        match &doc.nodes[1].kind {
+            NodeKind::MouseClick {
+                coordinate_mode, ..
+            } => {
+                assert_eq!(*coordinate_mode, CoordinateMode::Screen)
+            }
+            other => panic!("unexpected kind: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn window_clicks_serialize_their_coordinate_space() {
+        let node = WorkflowNode::new(
+            "n-click",
+            NodeKind::MouseClick {
+                button: MouseButton::Left,
+                coordinate_mode: CoordinateMode::Window,
+                x: 100,
+                y: 200,
+                count: 1,
+                interval_ms: 0,
+            },
+        );
+        let json = serde_json::to_value(&node).unwrap();
+        assert_eq!(json["coordinateMode"], "window");
+        let back: WorkflowNode = serde_json::from_value(json).unwrap();
+        assert_eq!(back, node);
     }
 
     #[test]

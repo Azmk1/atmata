@@ -17,6 +17,7 @@
 //! nested Run Macro nodes) cannot bypass it.
 
 use crate::clicker::config::MouseButton;
+use crate::input::coordinates::{CoordinateMode, CoordinateSpec, ResolvedPoint};
 use crate::input::lease::Owner;
 use crate::input::{InputError, MouseInput};
 use crate::keyboard::engine::{KeyRef, KeyboardInput};
@@ -32,6 +33,11 @@ const POLL: Duration = Duration::from_millis(5);
 /// The barrier must have observed the keys up twice, this far apart, before it passes.
 /// That rejects a transient "up" between two auto-repeat key-downs.
 const SETTLE: Duration = Duration::from_millis(15);
+
+const WINDOW_TARGET_REQUIRED: &str =
+    "Window-relative input requires a target window. Choose and focus one in Input safety first.";
+const CLIENT_RECT_UNREADABLE: &str =
+    "The target window's client area could not be read. It may be minimized or closing.";
 
 /// A short display name for a window's owner.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -92,6 +98,9 @@ pub trait WindowProbe: Send + Sync {
     fn identity(&self, hwnd: i64) -> Option<TargetIdentity>;
     fn describe(&self, identity: &TargetIdentity) -> Option<(String, String)>;
     fn rect(&self, hwnd: i64) -> Option<Rect>;
+    /// The client area in physical screen coordinates. This is the origin every
+    /// window-relative point is measured against.
+    fn client_rect(&self, hwnd: i64) -> Option<Rect>;
     /// Root window owning the point, so a click on a child control still counts as the
     /// top-level target.
     fn point_owner(&self, x: i32, y: i32) -> Option<i64>;
@@ -109,6 +118,8 @@ pub enum SafetyAction {
     Point(i32, i32),
     /// Mouse input at the current cursor position.
     Cursor,
+    /// Mouse input at a typed point, resolved against the current target geometry.
+    Coordinate(CoordinateSpec),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -311,9 +322,45 @@ impl InputSafety {
             .expect("target lock poisoned")
             .clone();
         let Some(target) = target else {
+            if matches!(action, SafetyAction::Coordinate(spec) if spec.mode == CoordinateMode::Window)
+            {
+                return Err(WINDOW_TARGET_REQUIRED.to_string());
+            }
             // No lock: preserve the existing unrestricted behavior exactly.
             return Ok(());
         };
+        self.ensure_target(&target)?;
+        match action {
+            SafetyAction::Key => Ok(()),
+            SafetyAction::Point(x, y) => self.check_point(&target, x, y),
+            SafetyAction::Cursor => {
+                let (x, y) = self.inner.probe.cursor_position().ok_or_else(|| {
+                    "The cursor position could not be read, so the locked target cannot be verified."
+                        .to_string()
+                })?;
+                self.check_point(&target, x, y).map_err(|message| {
+                    if message.starts_with("The point") {
+                        "The cursor is outside the locked target window. Move it inside the target or turn off target lock."
+                            .to_string()
+                    } else {
+                        message
+                    }
+                })
+            }
+            SafetyAction::Coordinate(spec) => {
+                if spec.mode == CoordinateMode::Window {
+                    self.resolve_window(&target, spec)?;
+                    Ok(())
+                } else {
+                    self.check_point(&target, spec.x, spec.y)
+                }
+            }
+        }
+    }
+
+    /// Verifies that the selected window still exists, still has the same identity,
+    /// and still owns the foreground. No focus is ever changed.
+    fn ensure_target(&self, target: &Target) -> Result<(), String> {
         let probe = &self.inner.probe;
         let current = probe.identity(target.identity.hwnd);
         if current.is_none() {
@@ -334,24 +381,137 @@ impl InputSafety {
                 target.title
             ));
         }
-        match action {
-            SafetyAction::Key => Ok(()),
-            SafetyAction::Point(x, y) => self.check_point(&target, x, y),
-            SafetyAction::Cursor => {
-                let (x, y) = probe.cursor_position().ok_or_else(|| {
-                    "The cursor position could not be read, so the locked target cannot be verified."
-                        .to_string()
-                })?;
-                self.check_point(&target, x, y).map_err(|message| {
-                    if message.starts_with("The point") {
-                        "The cursor is outside the locked target window. Move it inside the target or turn off target lock."
-                            .to_string()
-                    } else {
-                        message
-                    }
+        Ok(())
+    }
+
+    /// Resolves one typed point against the current target immediately before dispatch.
+    ///
+    /// A screen point keeps the legacy meaning. A window point is relative to the
+    /// target's client-area origin and is rejected unless a locked target is present,
+    /// foreground and owns the resolved physical point. There is deliberately no
+    /// absolute fallback for a missing target.
+    pub fn resolve(&self, spec: CoordinateSpec) -> Result<ResolvedPoint, String> {
+        let target = self
+            .inner
+            .target
+            .lock()
+            .expect("target lock poisoned")
+            .clone();
+        match spec.mode {
+            CoordinateMode::Screen => {
+                if let Some(target) = target.as_ref() {
+                    self.ensure_target(target)?;
+                    self.check_point(target, spec.x, spec.y)?;
+                }
+                Ok(ResolvedPoint {
+                    mode: CoordinateMode::Screen,
+                    screen_x: spec.x,
+                    screen_y: spec.y,
+                    client_x: None,
+                    client_y: None,
+                    target_title: target.map(|t| t.title),
                 })
             }
+            CoordinateMode::Window => {
+                let Some(target) = target else {
+                    return Err(WINDOW_TARGET_REQUIRED.to_string());
+                };
+                self.ensure_target(&target)?;
+                self.resolve_window(&target, spec)
+            }
         }
+    }
+
+    /// Converts one physical screen point into client coordinates for recording.
+    /// Recording relative input requires the same live, foreground target the resolver
+    /// uses; a point outside its client area is refused rather than clamped.
+    pub fn client_point(&self, x: i32, y: i32) -> Result<(i32, i32), String> {
+        let target = self
+            .inner
+            .target
+            .lock()
+            .expect("target lock poisoned")
+            .clone()
+            .ok_or_else(|| WINDOW_TARGET_REQUIRED.to_string())?;
+        self.ensure_target(&target)?;
+        let rect = self
+            .inner
+            .probe
+            .client_rect(target.identity.hwnd)
+            .ok_or_else(|| CLIENT_RECT_UNREADABLE.to_string())?;
+        if rect.right <= rect.left || rect.bottom <= rect.top {
+            return Err("The target window has an empty client area.".to_string());
+        }
+        if !rect.contains(x, y) {
+            return Err(format!(
+                "The cursor is outside the target's client area. Keep the pointer over \"{}\" while recording window-relative input.",
+                target.title
+            ));
+        }
+        let cx = x.checked_sub(rect.left).ok_or_else(|| {
+            "The client-relative coordinate overflowed the 32-bit range.".to_string()
+        })?;
+        let cy = y.checked_sub(rect.top).ok_or_else(|| {
+            "The client-relative coordinate overflowed the 32-bit range.".to_string()
+        })?;
+        Ok((cx, cy))
+    }
+
+    /// Fails closed unless a live target is selected. Used before recording relative
+    /// input or previewing a relative action.
+    pub fn window_target_ready(&self) -> Result<(), String> {
+        let target = self
+            .inner
+            .target
+            .lock()
+            .expect("target lock poisoned")
+            .clone()
+            .ok_or_else(|| WINDOW_TARGET_REQUIRED.to_string())?;
+        self.ensure_target(&target)
+    }
+
+    fn resolve_window(
+        &self,
+        target: &Target,
+        spec: CoordinateSpec,
+    ) -> Result<ResolvedPoint, String> {
+        let rect = self
+            .inner
+            .probe
+            .client_rect(target.identity.hwnd)
+            .ok_or_else(|| CLIENT_RECT_UNREADABLE.to_string())?;
+        if rect.right <= rect.left || rect.bottom <= rect.top {
+            return Err("The target window has an empty client area.".to_string());
+        }
+        let screen_x = rect.left.checked_add(spec.x).ok_or_else(|| {
+            "The client-relative X coordinate overflowed the physical screen range.".to_string()
+        })?;
+        let screen_y = rect.top.checked_add(spec.y).ok_or_else(|| {
+            "The client-relative Y coordinate overflowed the physical screen range.".to_string()
+        })?;
+        if !rect.contains(screen_x, screen_y) {
+            return Err(format!(
+                "The client point ({}, {}) is outside the target's {}×{} client area.",
+                spec.x,
+                spec.y,
+                rect.right - rect.left,
+                rect.bottom - rect.top
+            ));
+        }
+        if self.inner.probe.point_owner(screen_x, screen_y) != Some(target.identity.hwnd) {
+            return Err(format!(
+                "Another window covers the client point ({}, {}). Bring the target to the front or turn off target lock.",
+                spec.x, spec.y
+            ));
+        }
+        Ok(ResolvedPoint {
+            mode: CoordinateMode::Window,
+            screen_x,
+            screen_y,
+            client_x: Some(spec.x),
+            client_y: Some(spec.y),
+            target_title: Some(target.title.clone()),
+        })
     }
 
     fn check_point(&self, target: &Target, x: i32, y: i32) -> Result<(), String> {
@@ -443,6 +603,11 @@ impl MouseInput for GuardedMouse {
         self.inner.move_to(x, y)
     }
 
+    fn move_to_coordinate(&mut self, spec: CoordinateSpec) -> Result<(), InputError> {
+        let resolved = self.safety.resolve(spec).map_err(InputError::Safety)?;
+        self.inner.move_to(resolved.screen_x, resolved.screen_y)
+    }
+
     fn click(&mut self, button: MouseButton) -> Result<(), InputError> {
         // Recheck the actual cursor immediately before the press: the cursor may have
         // been moved by something else, or a foreign window may now cover the point.
@@ -500,6 +665,11 @@ impl MacroInput for GuardedMacro {
         self.inner.move_to(x, y)
     }
 
+    fn move_to_coordinate(&mut self, spec: CoordinateSpec) -> Result<(), InputError> {
+        let resolved = self.safety.resolve(spec).map_err(InputError::Safety)?;
+        self.inner.move_to(resolved.screen_x, resolved.screen_y)
+    }
+
     fn mouse_down(&mut self, button: MouseButton) -> Result<(), InputError> {
         self.safety
             .check(SafetyAction::Cursor)
@@ -542,6 +712,9 @@ impl WindowProbe for UnsupportedProbe {
         None
     }
     fn rect(&self, _hwnd: i64) -> Option<Rect> {
+        None
+    }
+    fn client_rect(&self, _hwnd: i64) -> Option<Rect> {
         None
     }
     fn point_owner(&self, _x: i32, _y: i32) -> Option<i64> {
@@ -590,6 +763,7 @@ mod tests {
     struct FakeState {
         foreground: Option<i64>,
         windows: HashMap<i64, (TargetIdentity, String, String, Rect)>,
+        client: Rect,
         point_owner: Option<i64>,
         cursor: (i32, i32),
         keys: Vec<u16>,
@@ -614,6 +788,12 @@ mod tests {
                         },
                     ),
                 )]),
+                client: Rect {
+                    left: 20,
+                    top: 30,
+                    right: 780,
+                    bottom: 570,
+                },
                 point_owner: Some(10),
                 cursor: (400, 300),
                 keys: Vec::new(),
@@ -659,6 +839,13 @@ mod tests {
                 .windows
                 .get(&hwnd)
                 .map(|(_, _, _, r)| *r)
+        }
+        fn client_rect(&self, hwnd: i64) -> Option<Rect> {
+            if hwnd < 0 {
+                return None;
+            }
+            self.state.lock().unwrap().windows.get(&hwnd)?;
+            Some(self.state.lock().unwrap().client)
         }
         fn point_owner(&self, _x: i32, _y: i32) -> Option<i64> {
             self.state.lock().unwrap().point_owner
@@ -808,6 +995,117 @@ mod tests {
         probe.state.lock().unwrap().point_owner = Some(77);
         let message = safety.preflight(SafetyAction::Point(470, 400)).unwrap_err();
         assert!(message.contains("Another window covers"), "{message}");
+    }
+
+    #[test]
+    fn window_coordinates_require_a_locked_target() {
+        let safety = InputSafety::unlocked();
+        let message = safety
+            .resolve(CoordinateSpec::window(100, 100))
+            .unwrap_err();
+        assert!(message.contains("requires a target window"), "{message}");
+    }
+
+    #[test]
+    fn window_coordinates_resolve_against_the_client_origin() {
+        let probe = Arc::new(FakeProbe::default());
+        let safety = locked(probe);
+        let resolved = safety
+            .resolve(CoordinateSpec::window(100, 100))
+            .expect("the point is inside the client area");
+        assert_eq!(resolved.mode, CoordinateMode::Window);
+        assert_eq!((resolved.screen_x, resolved.screen_y), (120, 130));
+        assert_eq!(
+            (resolved.client_x, resolved.client_y),
+            (Some(100), Some(100))
+        );
+        assert_eq!(resolved.target_title.as_deref(), Some("Target"));
+    }
+
+    #[test]
+    fn the_same_client_point_follows_a_moved_target() {
+        let probe = Arc::new(FakeProbe::default());
+        let safety = locked(probe.clone());
+        let first = safety.resolve(CoordinateSpec::window(100, 100)).unwrap();
+        probe.state.lock().unwrap().client = Rect {
+            left: -200,
+            top: 50,
+            right: 400,
+            bottom: 350,
+        };
+        let moved = safety.resolve(CoordinateSpec::window(100, 100)).unwrap();
+        assert_eq!((first.screen_x, first.screen_y), (120, 130));
+        assert_eq!((moved.screen_x, moved.screen_y), (-100, 150));
+        assert_eq!((moved.client_x, moved.client_y), (Some(100), Some(100)));
+    }
+
+    #[test]
+    fn a_client_point_outside_the_client_area_is_rejected() {
+        let probe = Arc::new(FakeProbe::default());
+        let safety = locked(probe);
+        let message = safety
+            .resolve(CoordinateSpec::window(800, 800))
+            .unwrap_err();
+        assert!(message.contains("outside the target's"), "{message}");
+    }
+
+    #[test]
+    fn an_empty_or_overflowing_client_area_fails_closed() {
+        let probe = Arc::new(FakeProbe::default());
+        let safety = locked(probe.clone());
+        probe.state.lock().unwrap().client = Rect {
+            left: 20,
+            top: 30,
+            right: 20,
+            bottom: 570,
+        };
+        let message = safety.resolve(CoordinateSpec::window(0, 0)).unwrap_err();
+        assert!(message.contains("empty client area"), "{message}");
+        probe.state.lock().unwrap().client = Rect {
+            left: i32::MAX - 10,
+            top: 0,
+            right: i32::MAX,
+            bottom: 100,
+        };
+        let message = safety.resolve(CoordinateSpec::window(100, 0)).unwrap_err();
+        assert!(message.contains("overflowed"), "{message}");
+    }
+
+    #[test]
+    fn recording_converts_physical_points_to_client_offsets() {
+        let probe = Arc::new(FakeProbe::default());
+        let safety = locked(probe);
+        assert_eq!(safety.client_point(120, 130).unwrap(), (100, 100));
+        let message = safety.client_point(5, 5).unwrap_err();
+        assert!(
+            message.contains("outside the target's client area"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn a_guarded_device_moves_to_the_resolved_physical_point() {
+        let probe = Arc::new(FakeProbe::default());
+        let safety = locked(probe);
+        let log = Arc::new(Mutex::new(Vec::new()));
+        struct Logged(Arc<Mutex<Vec<(i32, i32)>>>);
+        impl MouseInput for Logged {
+            fn move_to(&mut self, x: i32, y: i32) -> Result<(), InputError> {
+                self.0.lock().unwrap().push((x, y));
+                Ok(())
+            }
+            fn click(&mut self, _: MouseButton) -> Result<(), InputError> {
+                Ok(())
+            }
+            fn release(&mut self, _: MouseButton) -> Result<(), InputError> {
+                Ok(())
+            }
+        }
+        let mut device = safety.guard_mouse(Box::new(Logged(Arc::clone(&log))));
+        device
+            .move_to_coordinate(CoordinateSpec::window(100, 100))
+            .unwrap();
+        assert_eq!(*log.lock().unwrap(), vec![(120, 130)]);
     }
 
     #[test]

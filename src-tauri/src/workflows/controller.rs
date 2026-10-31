@@ -184,7 +184,11 @@ impl WorkflowController {
             None
         } else {
             self.safety.begin_run();
-            if let Err(message) = self.safety.preflight(SafetyAction::Key) {
+            let action = plan
+                .first_window_click()
+                .map(SafetyAction::Coordinate)
+                .unwrap_or(SafetyAction::Key);
+            if let Err(message) = self.safety.preflight(action) {
                 *self.status.lock().expect("status lock poisoned") = refused(message.clone());
                 return Err(WorkflowError::Safety(message));
             }
@@ -417,6 +421,7 @@ mod tests {
                 title: "Click".into(),
                 action: PlannedAction::MouseClick {
                     button: MouseButton::Left,
+                    mode: crate::input::coordinates::CoordinateMode::Screen,
                     x: 10,
                     y: 20,
                     count: 1,

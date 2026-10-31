@@ -31,6 +31,7 @@ const mocks = vi.hoisted(() => ({
   macroResume: vi.fn(),
   macroStopPlayback: vi.fn(),
   macroPlaybackStatus: vi.fn(),
+  inputSafetyStatus: vi.fn(),
 }));
 
 vi.mock("../lib/api", () => ({
@@ -92,6 +93,11 @@ describe("MacroRecorderPage", () => {
     mocks.macroList.mockResolvedValue([]);
     mocks.recorderStart.mockResolvedValue(undefined);
     mocks.recorderStop.mockResolvedValue(undefined);
+    mocks.inputSafetyStatus.mockResolvedValue({
+      locked: false,
+      target: null,
+      error: null,
+    });
     mocks.recorderDiscard.mockResolvedValue(undefined);
     mocks.macroSave.mockResolvedValue(undefined);
     mocks.macroPlay.mockResolvedValue(undefined);
@@ -120,7 +126,9 @@ describe("MacroRecorderPage", () => {
   it("starts a recording with keyboard input on", async () => {
     renderPage();
     fireEvent.click(screen.getByTestId("macro-record"));
-    await waitFor(() => expect(mocks.recorderStart).toHaveBeenCalledWith(true));
+    await waitFor(() =>
+      expect(mocks.recorderStart).toHaveBeenCalledWith(true, "screen"),
+    );
   });
 
   it("sends a mouse-only recording when keyboard recording is off", async () => {
@@ -128,11 +136,35 @@ describe("MacroRecorderPage", () => {
     fireEvent.click(screen.getByTestId("macro-record-keys"));
     fireEvent.click(screen.getByTestId("macro-record"));
     await waitFor(() =>
-      expect(mocks.recorderStart).toHaveBeenCalledWith(false),
+      expect(mocks.recorderStart).toHaveBeenCalledWith(false, "screen"),
     );
     expect(
       screen.getByText(/only mouse events are captured/i),
     ).toBeInTheDocument();
+  });
+
+  it("records window-client coordinates when that space is selected", async () => {
+    mocks.inputSafetyStatus.mockResolvedValue({
+      locked: true,
+      target: {
+        hwnd: 10,
+        pid: 42,
+        processName: "ClickTarget.exe",
+        title: "UDA Click Target",
+        foreground: true,
+        available: true,
+      },
+      error: null,
+    });
+    renderPage();
+    fireEvent.change(screen.getByTestId("macro-coordinate-mode"), {
+      target: { value: "window" },
+    });
+    expect(await screen.findByText(/UDA Click Target/)).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("macro-record"));
+    await waitFor(() =>
+      expect(mocks.recorderStart).toHaveBeenCalledWith(true, "window"),
+    );
   });
 
   it("shows the recording state and event counter", async () => {

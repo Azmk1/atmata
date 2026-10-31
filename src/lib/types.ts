@@ -1,6 +1,9 @@
 export type MouseButton = "left" | "right" | "middle";
 export type RepeatMode = "count" | "continuous";
-export type PositionMode = "current" | "fixed";
+/// `screen` is the legacy physical-desktop space; `window` is relative to the
+/// selected target's client-area origin.
+export type CoordinateMode = "screen" | "window";
+export type PositionMode = "current" | "fixed" | "window";
 
 export interface ClickerConfig {
   button: MouseButton;
@@ -99,7 +102,15 @@ export type HotkeyAction =
 /// event type and its fields sit side by side in the file, which is why this is a
 /// discriminated union on `type` rather than a nested object.
 export type MacroEvent =
-  | { delayMs: number; type: "mouseMove"; x: number; y: number; label?: string }
+  | {
+      delayMs: number;
+      type: "mouseMove";
+      /// Missing in documents written before window-relative macros existed.
+      mode?: CoordinateMode;
+      x: number;
+      y: number;
+      label?: string;
+    }
   | {
       delayMs: number;
       type: "mouseDown" | "mouseUp";
@@ -207,6 +218,8 @@ export type WorkflowNodeKind =
   | {
       type: "mouseClick";
       button: MouseButton;
+      /// Missing in documents written before window-relative workflows existed.
+      coordinateMode?: CoordinateMode;
       x: number;
       y: number;
       count: number;

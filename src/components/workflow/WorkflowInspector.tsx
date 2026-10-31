@@ -211,9 +211,31 @@ export function WorkflowInspector({
               <option value="middle">Middle</option>
             </select>
           </label>
+          <label className="flex flex-col gap-1 text-sm">
+            <span className="hud-field-label">Coordinate space</span>
+            <select
+              value={kind.coordinateMode ?? "screen"}
+              disabled={disabled}
+              onChange={(e) =>
+                onChange({
+                  ...kind,
+                  coordinateMode: e.target.value as "screen" | "window",
+                })
+              }
+              data-testid="wf-field-coordinate-mode"
+              className="hud-input"
+            >
+              <option value="screen">Screen absolute</option>
+              <option value="window">Window client relative</option>
+            </select>
+          </label>
           <div className="grid grid-cols-2 gap-2">
             <NumberField
-              label="X (physical screen pixels)"
+              label={
+                kind.coordinateMode === "window"
+                  ? "X (client pixels)"
+                  : "X (physical screen pixels)"
+              }
               testId="wf-field-x"
               value={kind.x}
               min={-MAX_COORDINATE}
@@ -222,7 +244,11 @@ export function WorkflowInspector({
               onChange={(x) => onChange({ ...kind, x })}
             />
             <NumberField
-              label="Y (physical screen pixels)"
+              label={
+                kind.coordinateMode === "window"
+                  ? "Y (client pixels)"
+                  : "Y (physical screen pixels)"
+              }
               testId="wf-field-y"
               value={kind.y}
               min={-MAX_COORDINATE}
@@ -252,8 +278,9 @@ export function WorkflowInspector({
             />
           </div>
           <p className="text-xs text-muted">
-            Fixed physical-screen coordinates. If a window moves, the click
-            lands on whatever is at that point.
+            {kind.coordinateMode === "window"
+              ? "Offsets from the locked target's client-area origin. Requires a live foreground target; coordinates are resolved immediately before each click and refused if the point leaves the client area."
+              : "Physical screen coordinates. If a window moves, the click lands on whatever is at that point."}
           </p>
         </>
       )}

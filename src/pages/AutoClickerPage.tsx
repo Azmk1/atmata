@@ -7,6 +7,7 @@ import { statusLabel } from "../lib/status";
 import { useClickerStatus } from "../hooks/useClickerStatus";
 import { ShortcutHints } from "../components/ShortcutHints";
 import { Callout, PageHeader, PanelHeader } from "../components/hud";
+import { TargetWindowStatus } from "../components/TargetWindowStatus";
 import type { AppSettings, ClickerConfig, MouseButton } from "../lib/types";
 
 interface Props {
@@ -233,7 +234,7 @@ export function AutoClickerPage({ settings, onSettingsChange }: Props) {
 
         <Field
           label="Position"
-          hint="Click at the current cursor position, or at fixed screen coordinates."
+          hint="Click at the cursor, at fixed physical-screen coordinates, or inside the locked target's client area."
         >
           <div className="flex flex-wrap items-center gap-3">
             <select
@@ -250,28 +251,38 @@ export function AutoClickerPage({ settings, onSettingsChange }: Props) {
               data-testid="clicker-position-mode"
             >
               <option value="current">Current cursor</option>
-              <option value="fixed">Fixed coordinates</option>
+              <option value="fixed">Screen absolute</option>
+              <option value="window">Window client relative</option>
             </select>
-            {config.positionMode === "fixed" && (
+            {config.positionMode !== "current" && (
               <>
                 <NumberInput
                   testId="clicker-x"
                   value={config.x}
                   disabled={running}
                   onChange={(v) => set("x", v)}
-                  label="X coordinate"
+                  label={
+                    config.positionMode === "window"
+                      ? "Client X coordinate"
+                      : "Screen X coordinate"
+                  }
                 />
                 <NumberInput
                   testId="clicker-y"
                   value={config.y}
                   disabled={running}
                   onChange={(v) => set("y", v)}
-                  label="Y coordinate"
+                  label={
+                    config.positionMode === "window"
+                      ? "Client Y coordinate"
+                      : "Screen Y coordinate"
+                  }
                 />
               </>
             )}
             <Crosshair size={16} className="text-muted" aria-hidden="true" />
           </div>
+          {config.positionMode === "window" && <TargetWindowStatus />}
         </Field>
       </section>
 

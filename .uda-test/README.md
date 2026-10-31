@@ -1248,12 +1248,39 @@ own memory was stable across 50 runs.
 ### MCP suite and limits
 
 `cd tools/uda-dev-mcp && npm test` passes **38** unit/security tests with no app. The full project
-suite is **284 Rust tests**, **149 frontend tests** and 38 MCP tests.
+suite after Phase 4A is **298 Rust tests**, **153 frontend tests** and 38 MCP tests.
 
 Limitations: the MCP is Windows-only, debug-build-only for test runs, and does not launch or close
 its own app or target. A running Freebuff Desktop session must be restarted to pick up the project
 MCP entry. The real-input scenario is one fixed branch fixture on one approved target, not a general
 desktop driver. Evidence is retained until pruned manually and is excluded from git.
+
+## Phase 4A: window-relative acceptance (Windows)
+
+Run against the debug build from the Phase 4A working tree, a fresh synthetic profile, the approved
+`UDA Key Target (test)` window and the existing preflight gate. Every counted case below was
+preceded by `PREFLIGHT OK`; the target logged the clicks, not the app counter.
+
+| Check                        | Observation                                                                                                                                                                                                                                                                                                                            |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Window-relative click        | Target at `L300 T250`; client `(100,100)` resolved to physical `(409,388)`; the target logged `MOUSE Left 100 100` exactly once.                                                                                                                                                                                                       |
+| Moving target                | Target moved to `L500 T350` (physical). Preflight at `(609,488)` passed and the target logged client `(100,100)` again. The same stored offset followed the window.                                                                                                                                                                    |
+| Relative macro playback      | A macro with a `window` MouseMove at `(100,100)` replayed; the target logged a click at client `(97,100)` on the first attempt immediately after moving the window. A repeat attempt after further window movement produced no target click and is not counted. Exact macro landing under rapid post-move playback remains unverified. |
+| Five-click relative workflow | A Start → MouseClick (`window`, count 5) → End workflow completed in 48 ms; the target log gained exactly five clicks at client `(100,100)`.                                                                                                                                                                                           |
+| Resize refusal               | After shrinking the target to `250×120`, a window point at `(350,180)` was refused with `The client point (350, 180) is outside the target's 232×73 client area.` No click reached the target (`MOUSE` count unchanged), state `error`, counters `0/0`.                                                                                |
+| Legacy behavior              | Existing screen-mode tests, settings fixtures and schema-1 macro/workflow files still pass; missing mode fields deserialize to `screen`.                                                                                                                                                                                               |
+
+The desktop was being used by other applications during this run. After the counted cases, a
+follow-up macro was started even though a separate preflight for its planned point had failed; the
+target moved during the case and the target log gained no click. That run is **not** counted as
+acceptance evidence. Real-input work was stopped at that point. The accepted moving-window case had
+already passed twice with valid preflights, and the five-click workflow completed under a valid
+preflight.
+
+Not run in this pass: mixed-DPI and multi-monitor matrices, target replacement/disappearance,
+emergency-stop/cancellation while a window-relative hold is active, nested relative macro inside a
+workflow, and a restart round-trip of a newly saved relative document. These remain documented
+gaps rather than claimed passes.
 
 ## Still manual
 

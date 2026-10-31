@@ -2,31 +2,31 @@
 
 A free, open-source, lightweight desktop automation utility for Windows, macOS and Linux. Built with Tauri 2 (Rust backend) and React + TypeScript. No Electron, no account, no telemetry, no cloud, no AI features.
 
-## Status: Phase 3C release hardening plus the Phase 3D development MCP — ready for personal beta (Windows)
+## Status: Phase 4A window-relative automation — implemented, built and desktop-tested (Windows)
 
-| Area                    | State                                                                                                                          | Verified on Windows |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ------------------- |
-| Dashboard               | Working: real status for both tools, active indicator, emergency-stop control, no fabricated history                           | Desktop-tested      |
-| Auto Clicker            | Working: left/right/middle, interval, fixed count or continuous, start delay, current or fixed position, live counters         | Desktop-tested      |
-| Key Presser             | Working: single keys and modifier combinations, interval, hold, start delay, fixed count or continuous, live counters          | Desktop-tested      |
-| Global hotkeys          | Start, Stop and Toggle for each tool, selected macro/workflow, recording and emergency stop; validated and persisted           | Desktop-tested      |
-| Input safety            | Shortcut-release barrier before hotkey starts; optional session-only target-window lock checked before every action            | Desktop-tested      |
-| Shared input lease      | Only one automation may send input at a time; a conflicting start is rejected with an explanation                              | Desktop-tested      |
-| Settings                | `schemaVersion` 4 with migration from Phase 1, 2A and 3A; hotkeys, selections, tool defaults, reduced motion                   | Desktop-tested      |
-| Safety Center           | Informational                                                                                                                  | Desktop-tested      |
-| Macro Recorder          | Record real mouse and keyboard input, edit the timeline, save locally, replay with speed, repeats and pause/resume             | Desktop-tested      |
-| Macro library           | Save, open, rename, duplicate, delete, export and import versioned macro JSON files                                            | Desktop-tested      |
-| Windows installer       | NSIS per-user installer and standalone release executable, unsigned; final package hash-verified and install/uninstall checked | Desktop-tested      |
-| Visual workflow builder | Drag-and-drop canvas, palette, inspector, local library, import/export, Fit view, Center selected and bounded Undo/Redo        | Desktop-tested      |
-| Workflow templates      | Four local templates create new, editable schema-2 workflows; nothing runs or overwrites an existing workflow                  | Desktop-tested      |
-| Workflow variables      | Number, Boolean and String variables with initial values, Set/Increment nodes and type-checked comparisons                     | Desktop-tested      |
-| Workflow branches/loops | Condition nodes with True/False ports; counted and while loops with a structured body; bounded nesting and iterations          | Desktop-tested      |
-| Workflow execution      | Linear and graph runs of clicks, key presses, delays and saved macros; live values, current branch/loop and bounded trace      | Desktop-tested      |
-| Workflow simulation     | Dry run of the real graph engine: conditions, loops, variables and trace, with no OS input and no input lease                  | Desktop-tested      |
-| Workflow issues         | Authoritative pre-run checks with severity, node name, explanation, suggested fix and jump-to-node                             | Desktop-tested      |
-| Release hardening       | Single instance, corrupt-settings recovery, built-in emergency fallback, accessible shell; uninstall retains user data         | Desktop-tested      |
-| Release readiness       | Final installer installed and exercised; payload matches the tested release executable; user data retained                     | Personal beta       |
-| Development MCP         | Local stdio server with six bounded tools; debug-only, disposable profile, no input injection of its own                       | Desktop-tested      |
+| Area                    | State                                                                                                                            | Verified on Windows |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
+| Dashboard               | Working: real status for both tools, active indicator, emergency-stop control, no fabricated history                             | Desktop-tested      |
+| Auto Clicker            | Working: left/right/middle, interval, fixed count or continuous, start delay, current, screen-absolute or window-client position | Desktop-tested      |
+| Key Presser             | Working: single keys and modifier combinations, interval, hold, start delay, fixed count or continuous, live counters            | Desktop-tested      |
+| Global hotkeys          | Start, Stop and Toggle for each tool, selected macro/workflow, recording and emergency stop; validated and persisted             | Desktop-tested      |
+| Input safety            | Shortcut-release barrier; optional session target lock with client-area resolution checked before every action                   | Desktop-tested      |
+| Shared input lease      | Only one automation may send input at a time; a conflicting start is rejected with an explanation                                | Desktop-tested      |
+| Settings                | `schemaVersion` 4 with migration from Phase 1, 2A and 3A; hotkeys, selections, tool defaults, reduced motion                     | Desktop-tested      |
+| Safety Center           | Informational                                                                                                                    | Desktop-tested      |
+| Macro Recorder          | Record real mouse and keyboard input, edit the timeline, save locally, replay with speed, repeats and pause/resume               | Desktop-tested      |
+| Macro library           | Save, open, rename, duplicate, delete, export and import versioned macro JSON files                                              | Desktop-tested      |
+| Windows installer       | NSIS per-user installer and standalone release executable, unsigned; final package hash-verified and install/uninstall checked   | Desktop-tested      |
+| Visual workflow builder | Drag-and-drop canvas, palette, inspector, local library, import/export, Fit view, Center selected and bounded Undo/Redo          | Desktop-tested      |
+| Workflow templates      | Four local templates create new, editable schema-2 workflows; nothing runs or overwrites an existing workflow                    | Desktop-tested      |
+| Workflow variables      | Number, Boolean and String variables with initial values, Set/Increment nodes and type-checked comparisons                       | Desktop-tested      |
+| Workflow branches/loops | Condition nodes with True/False ports; counted and while loops with a structured body; bounded nesting and iterations            | Desktop-tested      |
+| Workflow execution      | Linear and graph runs of clicks, key presses, delays and saved macros; live values, current branch/loop and bounded trace        | Desktop-tested      |
+| Workflow simulation     | Dry run of the real graph engine: conditions, loops, variables and trace, with no OS input and no input lease                    | Desktop-tested      |
+| Workflow issues         | Authoritative pre-run checks with severity, node name, explanation, suggested fix and jump-to-node                               | Desktop-tested      |
+| Release hardening       | Single instance, corrupt-settings recovery, built-in emergency fallback, accessible shell; uninstall retains user data           | Desktop-tested      |
+| Release readiness       | Final installer installed and exercised; payload matches the tested release executable; user data retained                       | Personal beta       |
+| Development MCP         | Local stdio server with six bounded tools; debug-only, disposable profile, no input injection of its own                         | Desktop-tested      |
 
 Terminology used in this repository:
 
@@ -37,6 +37,8 @@ Terminology used in this repository:
 Phase 3B.1 added schema-2 workflows: typed variables, Condition nodes and bounded Loop nodes. Phase 3B.2 adds four local templates, bounded Undo/Redo, a Workflow Issues panel, Fit view/Center selected, and a dry-run mode that uses the same Rust graph engine without sending input. Phase 3C hardens the installed release: one instance per session, recovery of a corrupt settings file, an emergency-stop fallback when the configured shortcut is refused, an accessible app shell, and an installer lifecycle that leaves every saved file untouched. The final package was built from commit `aa80503`, installed, exercised against controlled Windows targets, uninstalled and reinstalled; all 52 saved-data hashes were unchanged after the restored test selection. Real-Windows acceptance is recorded in [.uda-test/README.md](.uda-test/README.md), including exact target-side input counts, simulation cancellation, deterministic timeout tests, 50/100-node measurements, restart persistence, installer retention, the final installer gate and the resource runs.
 
 Phase 3D adds a **development-only MCP server** under [`tools/uda-dev-mcp/`](tools/uda-dev-mcp/README.md). It is a separate private Node package, not part of the app or installer. It exposes six fixed tools for inspecting the debug app, validating a workflow with the Rust planner, running bounded acceptance scenarios, reading evidence and resource measurements, and cleaning up its own run. It never launches or kills the app, accepts no shell command or screen coordinate, and refuses the real profile. Freebuff discovers it from [`.agents/mcp.json`](.agents/mcp.json) in a new trusted session. The MCP's own tests and measurements are recorded in its developer guide; the live acceptance results are in [.uda-test/README.md](.uda-test/README.md).
+
+Phase 4A adds one shared, fall-closed coordinate resolver for the Auto Clicker, macro player and workflow Mouse Click nodes. Existing saved automations keep their physical screen pixels (the missing mode defaults to `screen`); new automations can store a `window` mode whose X/Y are offsets from the locked target's client-area origin. The resolver re-reads the client rectangle and foreground identity immediately before every move, rejects out-of-bounds or overflowing points, and never falls back to absolute input when the target is missing. The desktop acceptance run moved the approved target and observed the same client `(100,100)` click at both physical positions, then completed a five-click relative workflow; see [.uda-test/README.md](.uda-test/README.md#phase-4a-window-relative-acceptance-windows).
 
 See [ROADMAP.md](ROADMAP.md) for what comes next, [ARCHITECTURE.md](ARCHITECTURE.md) for the code layout, [DESIGN.md](DESIGN.md) for the HUD design tokens and component rules, [PLATFORM_SUPPORT.md](PLATFORM_SUPPORT.md) for per-OS behaviour, and [SECURITY.md](SECURITY.md) for what the app does and does not touch.
 
@@ -80,8 +82,8 @@ cd tools/uda-dev-mcp && npm test   # 38 unit/security tests, no app needed
 
 It needs Vite, the debug build on a disposable profile, and (for real-input scenarios) the approved
 `KeyTarget`. Setup, the tool and scenario catalog, evidence locations and the trust boundary are in
-[`tools/uda-dev-mcp/README.md`](tools/uda-dev-mcp/README.md). The current suite is 284 Rust tests,
-149 frontend tests and 38 MCP tests.
+[`tools/uda-dev-mcp/README.md`](tools/uda-dev-mcp/README.md). The current suite is 298 Rust tests,
+153 frontend tests and 38 MCP tests.
 
 ## Install on Windows
 

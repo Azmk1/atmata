@@ -136,6 +136,18 @@ Backend state per tool: `Idle`, `Running`, `Stopping`, `Finished { stats }`, `St
 - Stop checks run in 10 ms slices during delays, holds and intervals, so a stop takes effect within about 10 ms.
 - Limits: interval ≥ 10 ms (rejects values that would flood the OS input queue), key hold 0–3000 ms, start delay ≤ 60 s. These are enforced in both the UI and Rust.
 
+## Window-relative coordinates
+
+One policy resolves every mouse point: `input/coordinates.rs` defines the typed `CoordinateMode` (`screen` or `window`) and `CoordinateSpec`, and `InputSafety::resolve` turns it into physical pixels immediately before dispatch. `screen` is the legacy physical-desktop space. `window` is an offset from the current client-area origin of the session target lock.
+
+- **Target required.** A `window` point with no locked target is refused. There is deliberately no absolute fallback, so an unavailable target cannot turn a relative automation into a screen click.
+- **Identity and geometry together.** The resolver verifies the target HWND, owning PID and process creation time, requires foreground ownership, reads `GetClientRect` plus `ClientToScreen`, and rejects an empty client area, an integer overflow, a point outside the client rectangle, or a point covered by another window.
+- **Dispatch-time resolution.** `GuardedMouse` and `GuardedMacro` resolve each move immediately before the input call. Moving or resizing the target after saving therefore changes the physical point while preserving the stored client offset. The click guard rechecks the actual cursor owner.
+- **All three engines share it.** The clicker calls `move_to_coordinate` for screen and window fixed modes, macro `MouseMove` events carry a mode, and workflow `mouseClick` nodes carry `coordinateMode`. None of them converts coordinates itself.
+- **Compatibility.** Missing `mode`/`coordinateMode` fields deserialize to `screen`. Existing macro and workflow files are readable without a migration and are not rewritten on load; new documents write the explicit field. Clicker settings keep their existing schema and add a `window` position mode.
+- **Recording.** In window mode the recorder converts each captured physical point to a client offset against the live target. If the target loses foreground, disappears or the pointer leaves its client area, the session fails closed instead of recording absolute fallbacks.
+- **Simulation.** A simulated workflow never resolves a real window and never sends input. A window click is still represented by its typed node and coordinates; the trace does not claim a target-side check occurred.
+
 ## Macro schema and timing
 
 ```json
@@ -146,7 +158,7 @@ Backend state per tool: `Idle`, `Running`, `Stopping`, `Finished { stats }`, `St
   "createdAt": "2026-10-27T09:41:07Z",
   "modifiedAt": "2026-10-27T09:41:07Z",
   "events": [
-    { "delayMs": 0, "type": "mouseMove", "x": 640, "y": 480 },
+    { "delayMs": 0, "type": "mouseMove", "mode": "screen", "x": 640, "y": 480 },
     { "delayMs": 120, "type": "mouseDown", "button": "left" },
     { "delayMs": 40, "type": "mouseUp", "button": "left" },
     { "delayMs": 200, "type": "keyDown", "key": "Ctrl" },
@@ -159,7 +171,7 @@ Backend state per tool: `Idle`, `Running`, `Stopping`, `Finished { stats }`, `St
 
 - `delayMs` is the wait **before** the event, measured from the end of the previous event (or from playback start for the first). The absolute position is the running sum, so editing one delay does not renumber the rest.
 - `key` is a single canonical key name (`A`, `F5`, `Space`, `Ctrl`). Modifiers are their own events, in the order they were pressed, which is what preserves chord order without a chord data type.
-- `x`/`y` are physical screen pixels, the same space the Auto Clicker uses. The values are signed: a monitor left of or above the primary display has a negative origin, and a negative point inside the locked window rect is valid. Rect bounds are half-open, and coordinates are never clamped.
+- `mode` is `screen` or `window`; a missing field means `screen` for older files. In `window` mode `x`/`y` are offsets from the locked target's client-area origin. The values are signed 32-bit integers: a monitor left of or above the primary display has a negative screen origin, and a client offset must lie inside the current client rectangle. Bounds are half-open, coordinates are never clamped, and addition overflow is refused.
 - Limits: 20 000 events per macro, 10 minutes between events, 4 MiB per file, 30 minutes per recording session and 1000 playback repetitions.
 - Validation requires a balanced, properly nested press/release sequence. An invalid macro is refused by `macro_play`, never partially replayed.
 
@@ -183,6 +195,7 @@ Backend state per tool: `Idle`, `Running`, `Stopping`, `Finished { stats }`, `St
       "id": "n-click",
       "type": "mouseClick",
       "button": "left",
+      "coordinateMode": "window",
       "x": 400,
       "y": 400,
       "count": 1,
@@ -210,7 +223,7 @@ Backend state per tool: `Idle`, `Running`, `Stopping`, `Finished { stats }`, `St
 
 Schema 2 adds `variables` and optional `sourcePort`/`targetPort` fields on edges. A branch edge looks like `{ "id": "e-true", "source": "n-if", "sourcePort": "true", "target": "n-yes" }`; a loop body returns to its Loop with `"targetPort": "body"`, while its Exit edge continues after the loop.
 
-- **Ten node kinds including the endpoints.** `mouseClick` (button, physical x/y, count, interval), `keyPress` (combination, hold, count, interval), `delay` (ms), `runMacro` (saved macro id, repeat, speed), `setVariable` (declared name, typed value), `incrementVariable` (Number name, amount), `condition` (a typed comparison), `loop` (fixed count or while condition), `start`, `end`. Unknown `type` values fail to deserialise, so a workflow cannot smuggle in a node the engine does not know.
+- **Ten node kinds including the endpoints.** `mouseClick` (button, coordinate mode and x/y, count, interval), `keyPress` (combination, hold, count, interval), `delay` (ms), `runMacro` (saved macro id, repeat, speed), `setVariable` (declared name, typed value), `incrementVariable` (Number name, amount), `condition` (a typed comparison), `loop` (fixed count or while condition), `start`, `end`. Unknown `type` values fail to deserialise, so a workflow cannot smuggle in a node the engine does not know. A missing `coordinateMode` is legacy physical-screen behaviour; a window-click workflow is refused before its first action when no target is locked.
 - **Variables are data, never expressions.** A schema-2 document declares up to 16 Number, Boolean or String variables with an initial value. The executor starts each run with those values in a map, and Set/Increment/Condition nodes are type-checked before any input is sent. No value is evaluated as code, and a variable cannot name a file, process or network endpoint.
 - **Presentation is separate.** `position` and `viewport` are stored so the canvas can restore its layout; the executor never reads them. Moving a node cannot change behaviour, and the frontend can redraw without touching the plan.
 - **Named ports and a bounded graph.** Schema 2 edges carry `sourcePort` and `targetPort` (`next`, `true`, `false`, `body`, `exit`). Validation requires exactly one Start and one End, at most one outgoing edge per named output, no self-connections, no duplicate endpoint pairs and no unreachable nodes. Joins are allowed. Only a Loop body back-edge may form a cycle; every loop has exactly one Body entry, one Body back-edge and one Exit, an exit may not re-enter the body, and nesting is capped at 8. Schema 1 documents still load unchanged; new kinds and variables require schema 2, and saving upgrades the file.

@@ -8,6 +8,7 @@
 //! rewriting every later event.
 
 use crate::clicker::config::MouseButton;
+use crate::input::coordinates::CoordinateMode;
 use serde::{Deserialize, Serialize};
 
 /// On-disk schema version for a single macro file.
@@ -36,8 +37,11 @@ pub const MAX_START_DELAY_MS: u64 = 60_000;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum EventKind {
-    /// Move the cursor to an absolute, physical screen coordinate.
+    /// Move the cursor. `Screen` is the legacy physical-desktop space; `Window` is an
+    /// offset inside the selected target's client area, resolved at playback time.
     MouseMove {
+        #[serde(default)]
+        mode: CoordinateMode,
         x: i32,
         y: i32,
     },
@@ -71,7 +75,10 @@ impl EventKind {
     /// Human-readable description, used as the timeline's default label.
     pub fn describe(&self) -> String {
         match self {
-            EventKind::MouseMove { x, y } => format!("Move to {x}, {y}"),
+            EventKind::MouseMove { mode, x, y } => match mode {
+                CoordinateMode::Screen => format!("Move to {x}, {y}"),
+                CoordinateMode::Window => format!("Move to client {x}, {y}"),
+            },
             EventKind::MouseDown { button } => format!("{} down", button_name(*button)),
             EventKind::MouseUp { button } => format!("{} up", button_name(*button)),
             EventKind::KeyDown { key } => format!("{key} down"),
@@ -237,7 +244,14 @@ mod tests {
     fn sample() -> MacroDocument {
         let mut doc = MacroDocument::new("Demo", "m-1-abc");
         doc.events = vec![
-            MacroEvent::new(0, EventKind::MouseMove { x: 10, y: 20 }),
+            MacroEvent::new(
+                0,
+                EventKind::MouseMove {
+                    mode: CoordinateMode::Screen,
+                    x: 10,
+                    y: 20,
+                },
+            ),
             MacroEvent::new(
                 120,
                 EventKind::MouseDown {
@@ -306,6 +320,36 @@ mod tests {
         let parsed: MacroEvent =
             serde_json::from_str(r#"{"delayMs":0,"type":"keyUp","key":"A"}"#).unwrap();
         assert_eq!(parsed.label, None);
+    }
+
+    #[test]
+    fn a_legacy_mouse_move_without_a_mode_is_screen_absolute() {
+        let parsed: MacroEvent =
+            serde_json::from_str(r#"{"delayMs":0,"type":"mouseMove","x":1,"y":2}"#).unwrap();
+        assert_eq!(
+            parsed.kind,
+            EventKind::MouseMove {
+                mode: CoordinateMode::Screen,
+                x: 1,
+                y: 2,
+            }
+        );
+    }
+
+    #[test]
+    fn a_window_mouse_move_round_trips_with_explicit_metadata() {
+        let event = MacroEvent::new(
+            7,
+            EventKind::MouseMove {
+                mode: CoordinateMode::Window,
+                x: 100,
+                y: 40,
+            },
+        );
+        let text = serde_json::to_string(&event).unwrap();
+        assert!(text.contains(r#""mode":"window""#), "{text}");
+        let back: MacroEvent = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, event);
     }
 
     #[test]

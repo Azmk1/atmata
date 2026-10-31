@@ -21,6 +21,8 @@
 //!   a recording can never end in a stuck key or button.
 
 use crate::clicker::config::MouseButton;
+use crate::input::coordinates::CoordinateMode;
+use crate::input::safety::InputSafety;
 use crate::macros::model::{EventKind, MacroEvent, MAX_EVENTS};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -141,6 +143,14 @@ pub struct RecorderCore {
     /// False for a mouse-only session. Defence in depth: the hook is not installed for
     /// keys in that mode either.
     record_keys: bool,
+    /// Coordinate space recorded into each MouseMove event.
+    coordinate_mode: CoordinateMode,
+    /// Present for window-relative recording. Each physical point is converted against
+    /// the target's current client rect, so moving the window mid-recording is handled.
+    safety: Option<InputSafety>,
+    /// First target failure during a relative recording. The controller stops the
+    /// session instead of silently falling back to absolute coordinates.
+    failure: Option<String>,
 }
 
 impl RecorderCore {
@@ -149,6 +159,16 @@ impl RecorderCore {
     }
 
     pub fn with_keyboard(started: Instant, excluded: ExcludedKeys, record_keys: bool) -> Self {
+        Self::with_mode(started, excluded, record_keys, CoordinateMode::Screen, None)
+    }
+
+    pub fn with_mode(
+        started: Instant,
+        excluded: ExcludedKeys,
+        record_keys: bool,
+        coordinate_mode: CoordinateMode,
+        safety: Option<InputSafety>,
+    ) -> Self {
         Self {
             events: Vec::new(),
             held_keys: Vec::new(),
@@ -160,6 +180,9 @@ impl RecorderCore {
             empty: true,
             at_limit: false,
             record_keys,
+            coordinate_mode,
+            safety,
+            failure: None,
         }
     }
 
@@ -176,6 +199,11 @@ impl RecorderCore {
         self.at_limit
     }
 
+    /// The first target failure that should end a relative recording.
+    pub fn failure(&self) -> Option<&str> {
+        self.failure.as_deref()
+    }
+
     /// Feeds one captured event. Returns true when it became a macro event.
     pub fn push(&mut self, event: CaptureEvent) -> bool {
         if self.at_limit {
@@ -188,11 +216,30 @@ impl RecorderCore {
         }
         match event.kind {
             CapturedKind::MouseMove { x, y } => {
+                let (mode, x, y) = match self.coordinate_mode {
+                    CoordinateMode::Screen => (CoordinateMode::Screen, x, y),
+                    CoordinateMode::Window => {
+                        let Some(safety) = self.safety.as_ref() else {
+                            self.failure =
+                                Some("Window-relative recording has no target.".to_string());
+                            return false;
+                        };
+                        match safety.client_point(x, y) {
+                            Ok((client_x, client_y)) => {
+                                (CoordinateMode::Window, client_x, client_y)
+                            }
+                            Err(message) => {
+                                self.failure = Some(message);
+                                return false;
+                            }
+                        }
+                    }
+                };
                 if !self.should_keep_move(event.at, x, y) {
                     return false;
                 }
                 self.last_move = Some((event.at, x, y));
-                self.record(event.at, EventKind::MouseMove { x, y })
+                self.record(event.at, EventKind::MouseMove { mode, x, y })
             }
             CapturedKind::MouseDown { button } => {
                 if self.held_buttons.contains(&button) {

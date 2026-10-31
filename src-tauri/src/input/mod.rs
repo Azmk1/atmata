@@ -5,6 +5,7 @@
 //! the optional target-window lock.
 
 use crate::clicker::config::MouseButton;
+use coordinates::CoordinateSpec;
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -21,6 +22,11 @@ pub enum InputError {
 pub trait MouseInput: Send {
     /// Moves the cursor to absolute screen coordinates.
     fn move_to(&mut self, x: i32, y: i32) -> Result<(), InputError>;
+    /// Resolves a typed point and moves there. Unlocked devices and test fakes treat
+    /// every mode as its raw coordinates; the guarded device performs the real check.
+    fn move_to_coordinate(&mut self, spec: CoordinateSpec) -> Result<(), InputError> {
+        self.move_to(spec.x, spec.y)
+    }
     /// Sends a complete press-and-release of one button.
     fn click(&mut self, button: MouseButton) -> Result<(), InputError>;
     /// Releases a button in case a press was sent without its release.
@@ -32,6 +38,7 @@ pub trait MouseInput: Send {
     }
 }
 
+pub mod coordinates;
 pub mod enigo_backend;
 pub mod lease;
 pub mod safety;
