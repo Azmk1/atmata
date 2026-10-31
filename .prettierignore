@@ -7,3 +7,7 @@
 .uda-test/evidence/
 .uda-test/3c-backup/
 .uda-test/3d-backup/
+.uda-test/3d-synth-fresh/
+.uda-test/3d-synth-fresh-store/
+.uda-test/profile-synthetic/
+.uda-test/profile-store-test/

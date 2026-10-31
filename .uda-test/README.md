@@ -1005,27 +1005,31 @@ installed session lost 40 workflow files (see the anomaly note below); the whole
 restored from the pre-test backup, and the original `settings.json` was restored after the two
 disposable test selections (clicker mode and workflow hotkey).
 
-| Step                                      | Files | State                                                                                                |
-| ----------------------------------------- | ----- | ---------------------------------------------------------------------------------------------------- |
-| Before install                            | 52    | hash list A                                                                                          |
-| After install                             | 52    | identical                                                                                            |
-| After first installed run, before restore | 12    | 9 macros, 2 workflows and settings present; 40 workflows missing; settings differed (test selection) |
-| After restoring the backup and settings   | 52    | identical                                                                                            |
-| After uninstall                           | 52    | identical                                                                                            |
-| After reinstall                           | 52    | identical                                                                                            |
-| After plain launch (no CDP)               | 52    | identical                                                                                            |
-| Final check                               | 52    | identical                                                                                            |
+| Step                                      | Files | State                                                                                                                                             |
+| ----------------------------------------- | ----- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Before install                            | 52    | hash list A                                                                                                                                       |
+| After install                             | 52    | identical                                                                                                                                         |
+| After first installed run, before restore | 12    | 9 macros, 2 workflows and settings present; 40 workflows were mid-move during the harness restore (partial view), not deleted; see the P0 section |
+| After restoring the backup and settings   | 52    | identical                                                                                                                                         |
+| After uninstall                           | 52    | identical                                                                                                                                         |
+| After reinstall                           | 52    | identical                                                                                                                                         |
+| After plain launch (no CDP)               | 52    | identical                                                                                                                                         |
+| Final check                               | 52    | identical                                                                                                                                         |
 
 No macro or workflow content changed. Uninstall retained the data folder by design; deleting
 `%APPDATA%\dev.uda.desktop` by hand is still the only removal path.
 
-**Data anomaly, recorded honestly.** During the first installed session, 40 of the 42 workflow
-JSON files disappeared from the live folder between the pre-test snapshot and the first workflow
-selection. The app had no workflow-delete action performed against it, no workflow input had run,
-and the installed build has no directory-wide delete path (only an explicit single-id delete). A
-concurrent process or session is the likely cause, but it was not identified. The folder was
-restored from `.uda-test/3d-backup`; all 52 hashes then matched list A and stayed stable for the
-rest of the gate. This remains an unexplained environmental event, not accepted app behaviour.
+**Data anomaly, now explained.** During the first installed session, 40 of the 42 workflow JSON
+files were briefly absent from the live folder. The NTFS USN journal shows **renames, not deletes**:
+42 files were renamed out at `18:29:45`, 40 were renamed back between `18:33:55` and `18:36:17`,
+and at `18:39:31` the same 40 were renamed/overwritten while the two newest were truncated in place;
+there were **zero `FILE_DELETE` records**. The 12-file observation fell inside that move, and the
+two newest files were the ones still visible.
+The timestamps coincide with the acceptance backup/restore, not the app's startup, save, delete or
+migration paths. The app has no directory-wide delete: the only delete is one validated workflow id
+and one `remove_file`. The folder was restored from `.uda-test/3d-backup`; all 52 hashes then
+matched list A. See [P0 data-integrity investigation](#p0-data-integrity-investigation) for the
+journal evidence, the copy-only profile helper and the 42-file synthetic acceptance.
 
 ### Installed-run results
 
@@ -1065,6 +1069,91 @@ development tooling, exercises all four automation paths, preserves the 52-file 
 releases held input on stop, emergency stop and normal shutdown. It is **not** a general-availability
 claim: a clean machine without WebView2 or an existing data folder, a second physical monitor,
 mixed-DPI setups, a real screen reader and code signing remain untested or unavailable.
+
+## P0 data-integrity investigation
+
+Investigated on 2026-10-30/31 after the installed gate observed 12 files where 52 were expected. The
+real profile was preserved; all reproduction used a disposable synthetic profile.
+
+### Finding
+
+The 40 workflow files were **not deleted**. The read-only NTFS USN journal for `18:25–18:45` local
+contains 376 records for the 42 saved workflow names and **zero `FILE_DELETE` records**:
+
+| Time (local)      | Records | Meaning                                                                                 |
+| ----------------- | ------: | --------------------------------------------------------------------------------------- |
+| 18:29:45          |     168 | 42 files renamed out of the live folder (`RENAME_OLD_NAME`)                             |
+| 18:33:55–18:36:17 |      40 | 40 files renamed back into the live folder (`RENAME_NEW_NAME`)                          |
+| 18:39:31          |     168 | 40 renamed/overwritten plus 2 truncated in place; the two files that had stayed visible |
+
+The new-name records point at the live `workflows` directory. The timestamps coincide with the
+acceptance backup/restore, and the two newest files were the two visible during the partial snapshot.
+The exact shell process that issued the renames cannot be named: USN records carry no PID, and file
+access auditing / process ETW was not enabled before the event. The evidence is still sufficient to
+reject an application delete: `WorkflowStore::delete` validates one id and calls `remove_file`, the
+list path only reads, saves use a temp file plus rename, and there is no startup, shutdown or
+migration bulk deletion. No app path loops over the library.
+
+Qualified conclusion: this was a **backup/restore move made while the app was running**, not an app
+data-loss defect. The previous "unexplained disappearance" wording was wrong; it has been replaced
+with the journal result above. The residual risk is procedural: an ad hoc backup command can still
+produce a partial view, and the app has no automatic backup of its own.
+
+### Prevention
+
+- [Profile.ps1](Profile.ps1) is the supported backup/restore helper. `Backup` copies a stopped
+  profile to a new store; `Restore` copies only files named by the store manifest and deletes
+  nothing; `Verify` is read-only. Every action writes or checks a SHA-256 manifest.
+- `Profile.ps1` refuses `Backup` and `Restore` while `universal-desktop-automation` is running. A
+  test while the debug app was open exited 1 with the PID in the message.
+- `UDA_TEST_DATA_DIR` is a **debug-build-only** seam for acceptance. A release build does not
+  compile it. The shipped NSIS package remains the tested `aa80503` artifact; this seam and its
+  regression test are the only production-source additions after that build, and they do not change
+  release behaviour. Release rebuilds can differ byte-wise from PE/build metadata, so compare the
+  tested artifact, not a later rebuild hash.
+- [make-synthetic-profile.js](scripts/make-synthetic-profile.js) creates 42 fresh Start → Delay →
+  End schema-2 workflows without copying personal data.
+
+### Regression coverage
+
+`a_forty_two_workflow_library_only_changes_the_intended_document` in
+`src-tauri/src/workflows/store.rs` saves 42 workflows, then proves:
+
+- a malformed file is skipped by the list view and never removed;
+- a failed import leaves all 42 and the malformed file alone;
+- a failed overwrite leaves the previous file byte-for-byte intact;
+- one explicit delete removes exactly one file;
+- rename keeps the id, duplicate adds one, and every unrelated file remains;
+- the broken file still exists after all of those operations.
+
+Current suite after this regression: **283 Rust tests**, **149 frontend tests**; formatting, Clippy,
+typecheck, lint, production build and the Tauri release build pass.
+
+### Synthetic acceptance
+
+Fresh profile generated by the synthetic script, debug app pointed at it with `UDA_TEST_DATA_DIR`:
+
+| Check                              | Result                                                                                                                |
+| ---------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| Initial library                    | 42 workflows; UI library 42 buttons, `Synthetic workflow 000` … `041`                                                 |
+| Save / rename / duplicate / delete | 42 → 43 → 43 (same id) → 44 → 42; probe and copy gone                                                                 |
+| Simulation                         | `completed`; mode `simulation`; 1 step; trace 2                                                                       |
+| Real input                         | target lock `available`; preflight OK; exactly one `E` DOWN/UP pair; status `completed`, mode `real`, 1 step, trace 2 |
+| After normal close                 | 42 files; manifest verified; all 42 hashes byte-identical; 0 `.tmp` files                                             |
+| Backup / restore probe             | delete one + corrupt one → restore → 42 files, byte-identical                                                         |
+| Real profile                       | 52 files, hashes identical to the pre-test manifest                                                                   |
+
+No unrelated window received input. The target was the verified `UDA Key Target (test)` window; the
+real-input step was preceded by a passing foreground/geometry preflight and a target lock.
+
+### Remaining risk
+
+- The moving process is inferred from timing and directory identity, not attributed by PID. Keep the
+  qualified conclusion unless process-level file auditing is enabled for a future reproduction.
+- `Profile.ps1` prevents the known harness mistake; it cannot stop a user or another tool from
+  moving files while the app is open. Continue backups during personal beta.
+- The app does not keep an automatic library backup. A true external delete with auditing disabled
+  would look like missing files; the single-id delete API is not a bulk-delete path.
 
 ## Still manual
 

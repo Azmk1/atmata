@@ -118,7 +118,7 @@ Known limits after 3A.2: target lock is Windows-only and session-only, it requir
 - Emergency-stop fallback: a refused configured shortcut falls back to the emergency stop alone, then to the built-in `Ctrl+Alt+Shift+Pause`, with the failure chain shown in Settings
 - Corrupt settings are preserved as `settings.json.corrupt` before defaults are used, instead of being silently replaced
 - Accessible shell: a skip link and a page-name-only live region replace the whole scrolling area as a live region; the unimplemented "My Automations" placeholder was removed
-- Regression tests for negative multi-monitor coordinates, the emergency fallback, corrupt-settings recovery and the app shell; 282 Rust and 149 frontend tests pass
+- Regression tests for negative multi-monitor coordinates, the emergency fallback, corrupt-settings recovery, the app shell and 42-workflow data integrity; 283 Rust and 149 frontend tests pass
 - Real-Windows measurements: 69 ms emergency key release, 4 ms focus-loss release, 39 ms close release, 24 ms fallback-emergency release, and bounded 50-open and action-soak resource runs recorded in [.uda-test/README.md](.uda-test/README.md)
 - Final package gate: the NSIS installer from `aa80503` was hash-recorded, installed, launched without development tooling, exercised through all four tools plus hotkeys/emergency stop, uninstalled and reinstalled; its payload is byte-identical to the tested release executable apart from the three-byte Tauri bundle marker, and all 52 saved-data hashes matched after the test-selection restore. Classified **ready for personal beta**; clean-machine, multi-monitor, mixed-DPI and screen-reader testing remain outstanding.
 

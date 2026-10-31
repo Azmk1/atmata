@@ -8,3 +8,9 @@ tauri-dev.log
 # Pre-test copy of the real user data folder; may contain personal macros and settings.
 3c-backup/
 3d-backup/
+
+# Disposable synthetic profiles and copy stores used by the data-integrity tests.
+3d-synth-fresh/
+3d-synth-fresh-store/
+profile-synthetic/
+profile-store-test/

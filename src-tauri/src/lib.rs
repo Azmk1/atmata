@@ -1043,6 +1043,22 @@ fn toggle_recording(state: &AppState) {
     }
 }
 
+/// Test-only data root. This function exists only in debug builds, so the release
+/// binary has the original config-dir call site and no extra data-root switch.
+#[cfg(debug_assertions)]
+fn selected_data_dir(app: &tauri::App) -> Result<PathBuf, String> {
+    if let Some(value) = std::env::var_os("UDA_TEST_DATA_DIR") {
+        if !value.is_empty() {
+            let path = PathBuf::from(value);
+            if !path.is_absolute() {
+                return Err("UDA_TEST_DATA_DIR must be an absolute path".into());
+            }
+            return Ok(path);
+        }
+    }
+    app.path().app_config_dir().map_err(|e| e.to_string())
+}
+
 pub fn run() {
     if !claim_single_instance() {
         return;
@@ -1050,6 +1066,9 @@ pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(|app| {
+            #[cfg(debug_assertions)]
+            let dir = selected_data_dir(app)?;
+            #[cfg(not(debug_assertions))]
             let dir = app.path().app_config_dir().map_err(|e| e.to_string())?;
             let settings_path = dir.join("settings.json");
             let loaded = settings::load(&settings_path);

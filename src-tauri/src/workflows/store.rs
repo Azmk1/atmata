@@ -358,4 +358,65 @@ mod tests {
         assert_eq!(store.list().unwrap().len(), 1);
         let _ = fs::remove_dir_all(root);
     }
+
+    #[test]
+    fn a_forty_two_workflow_library_only_changes_the_intended_document() {
+        let root = temp_root("library");
+        let store = WorkflowStore::new(root.clone());
+        let ids: Vec<String> = (0..42).map(|i| format!("w-library-{i:02}")).collect();
+        for (i, id) in ids.iter().enumerate() {
+            let mut doc = sample(id);
+            doc.name = format!("Library workflow {i:02}");
+            store.save(&doc).unwrap();
+        }
+        assert_eq!(store.list().unwrap().len(), 42);
+
+        // A malformed file is skipped by the library view and is never removed.
+        let broken = root.join("broken.json");
+        fs::write(&broken, "{ not json").unwrap();
+        assert_eq!(store.list().unwrap().len(), 42);
+        assert_eq!(fs::read_to_string(&broken).unwrap(), "{ not json");
+
+        // A failed import leaves every saved document and the broken file alone.
+        assert!(store.import("{ not json").is_err());
+        assert_eq!(store.list().unwrap().len(), 42);
+        assert_eq!(fs::read_to_string(&broken).unwrap(), "{ not json");
+
+        // A failed overwrite must leave the previous file byte-for-byte intact.
+        let id = "w-library-00";
+        let path = root.join(format!("{id}.json"));
+        let original = fs::read(&path).unwrap();
+        let mut invalid = store.load(id).unwrap();
+        invalid.nodes.push(WorkflowNode::new(
+            "start-1",
+            NodeKind::Delay { duration_ms: 1 },
+        ));
+        assert!(store.save(&invalid).is_err());
+        assert_eq!(fs::read(&path).unwrap(), original);
+
+        // One explicit delete removes exactly one file.
+        store.delete(id).unwrap();
+        assert_eq!(store.list().unwrap().len(), 41);
+        assert!(!path.exists());
+        assert_eq!(fs::read_to_string(&broken).unwrap(), "{ not json");
+        for other in ids.iter().skip(1) {
+            assert!(
+                root.join(format!("{other}.json")).exists(),
+                "{other} disappeared"
+            );
+        }
+
+        // Rename and duplicate keep every other document in place.
+        let renamed = store.rename("w-library-01", "Renamed one").unwrap();
+        assert_eq!(renamed.id, "w-library-01");
+        assert_eq!(store.list().unwrap().len(), 41);
+        let copy = store.duplicate("w-library-01", "Copy one").unwrap();
+        assert_eq!(store.list().unwrap().len(), 42);
+        let disk_files = fs::read_dir(&root).unwrap().flatten().count();
+        assert_eq!(disk_files, 43, "41 workflows + copy + broken.json");
+        store.delete(&copy.id).unwrap();
+        assert_eq!(store.list().unwrap().len(), 41);
+        assert_eq!(fs::read_to_string(&broken).unwrap(), "{ not json");
+        let _ = fs::remove_dir_all(root);
+    }
 }
