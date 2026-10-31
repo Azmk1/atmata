@@ -1155,6 +1155,106 @@ real-input step was preceded by a passing foreground/geometry preflight and a ta
 - The app does not keep an automatic library backup. A true external delete with auditing disabled
   would look like missing files; the single-id delete API is not a bulk-delete path.
 
+## Phase 3D development MCP acceptance
+
+Run on 2026-10-31 against the debug build on a disposable 42-workflow profile, with the approved
+`UDA Key Target (test)` window. The MCP server is a separate development package; the installed
+release and the real profile were not used. Raw evidence is under
+`tools/uda-dev-mcp/evidence/` (ignored by git).
+
+### Freebuff discovery and live invocation
+
+A fresh Freebuff CLI session started at the repository root with `--trust-agents` discovered the
+repository MCP entry and invoked `uda_get_state` once:
+
+```text
+▸ Uda-Dev  Uda Get State
+outcome: ok
+pid: 14880, debug: true
+dataRoot: ...\tools\uda-dev-mcp\work\profiles\acceptance
+```
+
+The same session was not used to change files or run commands. The already-open Freebuff Desktop
+session kept its startup tool list; a new Desktop session is required to see `Uda-Dev`. Protocol
+discovery with `scripts/probe.mjs` listed exactly the six tools and their schemas. This is a real
+Freebuff invocation, not only an in-memory SDK test.
+
+### Live scenarios
+
+`scripts/run-acceptance.mjs` runs the input-free set; `real-branch-true` was run separately with the
+target foreground. All twelve fixed scenarios passed on the final run:
+
+| Scenario                | Observed result                                                         |
+| ----------------------- | ----------------------------------------------------------------------- |
+| `state`                 | debug app pid reported, mode `completed`, lease `null`, target unlocked |
+| `validate-good`         | valid, 4 nodes / 4 edges, 5.2 ms                                        |
+| `validate-bad`          | invalid, `Add an End node: the workflow needs one.`                     |
+| `schema-migration`      | schema 1 valid; no rewrite                                              |
+| `dry-run-condition`     | 3 steps, branches `[true]`, one simulated key press, mode `simulation`  |
+| `dry-run-counted-loop`  | iterations `[1,2,3]`, three body completions, 7 steps                   |
+| `dry-run-variable-loop` | counter 3, three simulated key rows                                     |
+| `dry-run-nested-loop`   | outer `[1,2]`, inner `[1,2,1,2]`, four delay completions                |
+| `dry-run-macro`         | three `Run Macro` completions, counter 3, trace 41 rows                 |
+| `profile-integrity`     | 44 files; digest `5bc0eae…b9b04` before and after                       |     | `resource-soak` | 50/50 simulations completed; lease `null`; main 4.80→4.78 MB private, 32.46→32.45 MB working set |
+| `real-branch-true`      | target log 13→16 lines; exactly 1 `E` down/up; 0 `Q`; mode `real`       |
+
+No simulation or dry run held the input lease. The real run acquired the target lock, passed the
+foreground/geometry preflight and released both the lease and the lock after completion. No
+unrelated window was the target of an event.
+
+### Tool and safety checks
+
+| Check                                       | Result                                                                                                                        |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| Six-tool discovery and schemas              | exactly `uda_get_state`, `uda_validate_workflow`, `uda_run_test`, `uda_get_evidence`, `uda_get_resources`, `uda_cleanup_test` |
+| Unknown scenario / parameters               | structured `INVALID_SCENARIO` / `INVALID_ARGUMENT`, no app call                                                               |
+| Real profile and release build              | `REAL_PROFILE_WRITE_REFUSED` and `UNSUPPORTED_PLATFORM`, no scenario run                                                      |
+| Path traversal, symlink and junction escape | `PATH_REFUSED`; real-path checks confined to evidence/profile roots                                                           |
+| Unrelated PID                               | `UNRELATED_PROCESS`                                                                                                           |
+| Restarted MCP session                       | earlier run cannot be claimed for cleanup                                                                                     |
+| `closeApp` on an unowned app                | `CLEANUP_REFUSED`; app remains running                                                                                        |
+| Active run cleanup                          | stops the workflow and clears the session's active-run slot                                                                   |
+| Oversized result                            | text and structured content bounded, run ID retained                                                                          |
+
+### Resource and latency measurements
+
+`scripts/bench.mjs` ran 50 state queries, 20 validations and 20 input-free counted-loop runs against
+the same debug app:
+
+| Measure                 | Result                                                          |
+| ----------------------- | --------------------------------------------------------------- |
+| MCP connect / discovery | 482.7 ms / 8.6 ms                                               |
+| State query (50)        | median 185.6 ms, p95 191.5 ms, 3 671-byte result                |
+| Validation (20)         | median 172.7 ms, p95 190.3 ms, 375-byte result                  |
+| Input-free run (20)     | 20/20 passed; median 719.9 ms, p95 769.3 ms, 1 450 B            |
+| Idle MCP after the run  | 11 threads, 196 handles, 32.77 MB private, 64.30 MB working set |
+| Idle CPU (5.5 s)        | below process CPU resolution; reported 0.0%                     |
+
+No MCP child process remained after the client closed; the Windows process table was checked for a
+surviving `uda-dev-mcp` Node child. The app resource soak above separately shows the debug app's
+own memory was stable across 50 runs.
+
+### Harness fixes found by this acceptance
+
+- `Preflight.ps1` and `FocusAfterHold.ps1` invoked a nested PowerShell through a bare `powershell`
+  or `Process.MainModule`; under the MCP SDK's minimal environment the former could not resolve
+  and the latter could not start, so the target was never raised. Both now use `$PSHOME` and
+  `ProcessStartInfo`/`Start-Process`, and the failure no longer hides its exit code. Re-run under
+  the sanitized environment: `PREFLIGHT OK hwnd=10159948 pid=16032 title='UDA Key Target (test)'`.
+- The first MCP scenario assertions counted both `started` and `completed` trace rows and treated
+  the non-branch `started` condition row as a branch. They now count `completed` events and only
+  rows whose event starts with `branch`; the live results above are from the corrected assertions.
+
+### MCP suite and limits
+
+`cd tools/uda-dev-mcp && npm test` passes **38** unit/security tests with no app. The full project
+suite is **284 Rust tests**, **149 frontend tests** and 38 MCP tests.
+
+Limitations: the MCP is Windows-only, debug-build-only for test runs, and does not launch or close
+its own app or target. A running Freebuff Desktop session must be restarted to pick up the project
+MCP entry. The real-input scenario is one fixed branch fixture on one approved target, not a general
+desktop driver. Evidence is retained until pruned manually and is excluded from git.
+
 ## Still manual
 
 - Nothing in the Phase 2A list requires a human at the keyboard, but the following remain

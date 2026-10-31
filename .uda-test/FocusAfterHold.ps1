@@ -36,6 +36,8 @@ if (-not $trigger) { Write-Output "FOCUS AFTER HOLD FAILED: no $Key hold observe
 Write-Output "TRIGGER SEEN: $trigger"
 
 $raiseAt = [DateTime]::UtcNow
-& powershell -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot\RaiseTarget.ps1" -ReadyFile $ForeignReady
-if ($LASTEXITCODE -ne 0) { Write-Output "FOCUS AFTER HOLD FAILED: raise exited $LASTEXITCODE"; exit 5 }
+$selfPowerShell = Join-Path $PSHOME "powershell.exe"
+if (-not (Test-Path $selfPowerShell)) { $selfPowerShell = (Get-Process -Id $PID).Path }
+$raise = Start-Process -FilePath $selfPowerShell -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "$PSScriptRoot\RaiseTarget.ps1", "-ReadyFile", $ForeignReady) -PassThru -Wait -NoNewWindow
+if ($raise.ExitCode -ne 0) { Write-Output "FOCUS AFTER HOLD FAILED: raise exited $($raise.ExitCode)"; exit 5 }
 Write-Output ("FOREIGN FOCUSED at {0:HH:mm:ss.fff}" -f $raiseAt)

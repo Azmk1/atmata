@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "id": "w-uda-schema-one",
+  "name": "MCP schema one",
+  "createdAt": "2026-10-30T00:00:00Z",
+  "modifiedAt": "2026-10-30T00:00:00Z",
+  "nodes": [
+    {
+      "id": "start-1",
+      "type": "start",
+      "position": {
+        "x": 80,
+        "y": 160
+      }
+    },
+    {
+      "id": "n-delay",
+      "type": "delay",
+      "position": {
+        "x": 260,
+        "y": 160
+      },
+      "durationMs": 10
+    },
+    {
+      "id": "end-1",
+      "type": "end",
+      "position": {
+        "x": 440,
+        "y": 160
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e-1",
+      "source": "start-1",
+      "target": "n-delay"
+    },
+    {
+      "id": "e-2",
+      "source": "n-delay",
+      "target": "end-1"
+    }
+  ]
+}

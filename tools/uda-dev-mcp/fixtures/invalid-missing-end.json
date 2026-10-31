@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 2,
+  "id": "w-uda-invalid-missing-end",
+  "name": "Invalid missing End",
+  "createdAt": "2026-10-30T00:00:00Z",
+  "modifiedAt": "2026-10-30T00:00:00Z",
+  "variables": [],
+  "nodes": [
+    {
+      "id": "start-1",
+      "type": "start",
+      "position": {
+        "x": 80,
+        "y": 160
+      }
+    },
+    {
+      "id": "n-delay",
+      "type": "delay",
+      "position": {
+        "x": 260,
+        "y": 160
+      },
+      "durationMs": 1
+    }
+  ],
+  "edges": [
+    {
+      "id": "e-1",
+      "source": "start-1",
+      "target": "n-delay",
+      "sourcePort": "next",
+      "targetPort": "next"
+    }
+  ]
+}

@@ -1,0 +1,53 @@
+{
+  "schemaVersion": 2,
+  "id": "w-uda-invalid-macro",
+  "name": "Invalid missing macro",
+  "createdAt": "2026-10-30T00:00:00Z",
+  "modifiedAt": "2026-10-30T00:00:00Z",
+  "variables": [],
+  "nodes": [
+    {
+      "id": "start-1",
+      "type": "start",
+      "position": {
+        "x": 80,
+        "y": 160
+      }
+    },
+    {
+      "id": "macro-1",
+      "type": "runMacro",
+      "position": {
+        "x": 260,
+        "y": 160
+      },
+      "macroId": "m-does-not-exist",
+      "repeatCount": 1,
+      "speed": 1
+    },
+    {
+      "id": "end-1",
+      "type": "end",
+      "position": {
+        "x": 440,
+        "y": 160
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e-start",
+      "source": "start-1",
+      "target": "macro-1",
+      "sourcePort": "next",
+      "targetPort": "next"
+    },
+    {
+      "id": "e-end",
+      "source": "macro-1",
+      "target": "end-1",
+      "sourcePort": "next",
+      "targetPort": "next"
+    }
+  ]
+}

@@ -1,0 +1,139 @@
+{
+  "schemaVersion": 2,
+  "id": "w-uda-variable",
+  "name": "MCP variable loop",
+  "createdAt": "2026-10-30T00:00:00Z",
+  "modifiedAt": "2026-10-30T00:00:00Z",
+  "variables": [
+    {
+      "name": "counter",
+      "kind": "number",
+      "initial": {
+        "type": "number",
+        "value": 0
+      }
+    }
+  ],
+  "nodes": [
+    {
+      "id": "start-1",
+      "type": "start",
+      "position": {
+        "x": 80,
+        "y": 160
+      }
+    },
+    {
+      "id": "set-counter",
+      "type": "setVariable",
+      "position": {
+        "x": 260,
+        "y": 160
+      },
+      "name": "counter",
+      "value": {
+        "type": "number",
+        "value": 0
+      }
+    },
+    {
+      "id": "loop-1",
+      "type": "loop",
+      "position": {
+        "x": 440,
+        "y": 160
+      },
+      "mode": {
+        "type": "while",
+        "condition": {
+          "left": {
+            "source": "variable",
+            "name": "counter"
+          },
+          "op": "lt",
+          "right": {
+            "source": "literal",
+            "value": {
+              "type": "number",
+              "value": 3
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "key-e",
+      "type": "keyPress",
+      "position": {
+        "x": 620,
+        "y": 160
+      },
+      "combo": "E",
+      "holdMs": 10,
+      "count": 1,
+      "intervalMs": 0
+    },
+    {
+      "id": "inc-counter",
+      "type": "incrementVariable",
+      "position": {
+        "x": 800,
+        "y": 160
+      },
+      "name": "counter",
+      "by": 1
+    },
+    {
+      "id": "end-1",
+      "type": "end",
+      "position": {
+        "x": 980,
+        "y": 160
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e-start-set",
+      "source": "start-1",
+      "target": "set-counter",
+      "sourcePort": "next",
+      "targetPort": "next"
+    },
+    {
+      "id": "e-set-loop",
+      "source": "set-counter",
+      "target": "loop-1",
+      "sourcePort": "next",
+      "targetPort": "next"
+    },
+    {
+      "id": "e-body",
+      "source": "loop-1",
+      "target": "key-e",
+      "sourcePort": "body",
+      "targetPort": "next"
+    },
+    {
+      "id": "e-key-inc",
+      "source": "key-e",
+      "target": "inc-counter",
+      "sourcePort": "next",
+      "targetPort": "next"
+    },
+    {
+      "id": "e-back",
+      "source": "inc-counter",
+      "target": "loop-1",
+      "sourcePort": "next",
+      "targetPort": "body"
+    },
+    {
+      "id": "e-exit",
+      "source": "loop-1",
+      "target": "end-1",
+      "sourcePort": "exit",
+      "targetPort": "next"
+    }
+  ]
+}

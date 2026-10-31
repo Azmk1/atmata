@@ -22,6 +22,7 @@ Status legend: **Tested** = exercised on real hardware with real OS input; **Com
 | Workflow execution (clicks, keys, delays, macros)         | Tested (linear and graph, real input)                                   | Unverified                         | Unverified         | Not supported                                              |
 | Workflow variables, conditions and loops                  | Tested (real Windows input)                                             | Unverified (platform-neutral code) | Unverified         | Unverified (input nodes need X11 support)                  |
 | Workflow dry run / simulation                             | Tested (no target-side input; same Rust engine)                         | Unverified (platform-neutral code) | Unverified         | Unverified (no input is sent)                              |
+| Development MCP (inspect, validate, bounded scenarios)    | Tested (debug app, disposable profile, real target preflight)           | Not implemented                    | Not implemented    | Not implemented                                            |
 
 ## Windows
 
@@ -45,6 +46,7 @@ Status legend: **Tested** = exercised on real hardware with real OS input; **Com
 - A key auto-repeat is recorded as one press, not as repeated presses.
 - **Workflows** run on one worker thread and compose the same input paths. Click coordinates are physical; keyboard and mouse input go to the focused window, and Key Press nodes are subject to UIPI like every other key press. Variables, conditions and loop control are platform-neutral data handled by the same engine on every OS; only the click and key nodes reach platform code. A Run Macro node inherits the workflow's target policy, so a nested macro cannot bypass the lock. Pause is honoured at node boundaries; a Key Press hold finishes before pausing. Delay nodes are scheduled in 10 ms slices and recheck the target, so timing is best-effort rather than real-time. Running a workflow holds the input lease, which refuses the other tools (and vice versa).
 - **Dry run** uses the same plan and cursor interpreter but never creates an input device, takes the lease, or runs the target preflight. Mouse/key nodes and Run Macro are simulated; Delay advances a simulated clock. It is a graph-logic check, not a test of another application's reactions. The production execution limit remains one hour; deterministic tests use the simulated clock instead of sleeping. Only the Windows build was exercised.
+- **Development MCP** is Windows-only because it depends on `Preflight.ps1`, the WinForms targets and WebView2 process measurements. It is a separate development package, not in the installer. It requires a debug build on an absolute synthetic data root, or it refuses the test. A release build can still be inspected by `uda_get_state`, but `uda_run_test` requires the debug build's `app_info` and synthetic-profile guarantee.
 
 ## macOS
 

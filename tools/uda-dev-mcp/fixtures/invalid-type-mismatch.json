@@ -1,0 +1,112 @@
+{
+  "schemaVersion": 2,
+  "id": "w-uda-invalid-type",
+  "name": "Invalid type mismatch",
+  "createdAt": "2026-10-30T00:00:00Z",
+  "modifiedAt": "2026-10-30T00:00:00Z",
+  "variables": [
+    {
+      "name": "count",
+      "kind": "number",
+      "initial": {
+        "type": "number",
+        "value": 0
+      }
+    }
+  ],
+  "nodes": [
+    {
+      "id": "start-1",
+      "type": "start",
+      "position": {
+        "x": 80,
+        "y": 160
+      }
+    },
+    {
+      "id": "cond-1",
+      "type": "condition",
+      "position": {
+        "x": 260,
+        "y": 160
+      },
+      "condition": {
+        "left": {
+          "source": "variable",
+          "name": "count"
+        },
+        "op": "eq",
+        "right": {
+          "source": "literal",
+          "value": {
+            "type": "string",
+            "value": "three"
+          }
+        }
+      }
+    },
+    {
+      "id": "delay-true",
+      "type": "delay",
+      "position": {
+        "x": 440,
+        "y": 160
+      },
+      "durationMs": 1
+    },
+    {
+      "id": "delay-false",
+      "type": "delay",
+      "position": {
+        "x": 440,
+        "y": 160
+      },
+      "durationMs": 1
+    },
+    {
+      "id": "end-1",
+      "type": "end",
+      "position": {
+        "x": 620,
+        "y": 160
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e-start",
+      "source": "start-1",
+      "target": "cond-1",
+      "sourcePort": "next",
+      "targetPort": "next"
+    },
+    {
+      "id": "e-true",
+      "source": "cond-1",
+      "target": "delay-true",
+      "sourcePort": "true",
+      "targetPort": "next"
+    },
+    {
+      "id": "e-false",
+      "source": "cond-1",
+      "target": "delay-false",
+      "sourcePort": "false",
+      "targetPort": "next"
+    },
+    {
+      "id": "e-true-end",
+      "source": "delay-true",
+      "target": "end-1",
+      "sourcePort": "next",
+      "targetPort": "next"
+    },
+    {
+      "id": "e-false-end",
+      "source": "delay-false",
+      "target": "end-1",
+      "sourcePort": "next",
+      "targetPort": "next"
+    }
+  ]
+}

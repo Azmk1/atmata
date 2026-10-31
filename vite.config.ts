@@ -16,6 +16,8 @@ export default defineConfig({
     target: "es2021",
   },
   test: {
+    // The development MCP has its own node:test suite under tools/uda-dev-mcp.
+    include: ["src/**/*.test.{ts,tsx}"],
     environment: "jsdom",
     setupFiles: ["./src/test/setup.ts"],
     css: false,

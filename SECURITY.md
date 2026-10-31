@@ -81,6 +81,41 @@ The harness may also set `UDA_TEST_RECORD_INJECTED=1`, which makes the recorder 
 
 The harness sends real synthetic input to its own test windows. Never point it at other applications, games or windows containing sensitive data.
 
+## Development MCP
+
+`tools/uda-dev-mcp/` is a local, development-only MCP server. It is a separate Node package and is
+not included in the application, the installer or the user profile.
+
+- **stdio only, no listener.** Freebuff starts it as a child process and speaks MCP over stdin/stdout.
+  There is no HTTP endpoint, no remote access and no background daemon.
+- **Six fixed tools, no shell.** The tools can read app status, validate a bounded workflow, run an
+  allowlisted scenario, read evidence by run ID, measure the app process and stop its own run. There
+  is deliberately no command runner, arbitrary CDP evaluation, file browser, process killer or
+  input-injection tool.
+- **The app must already be running.** The MCP does not launch or terminate the app or the target,
+  and it does not accept a PID, HWND or screen coordinate. It refuses to attach to a process whose
+  executable or creation time does not match the app's own `app_info` report.
+- **Synthetic profile only.** A test run is refused unless the app reports a data root inside
+  `.uda-test/` or `tools/uda-dev-mcp/work/`. The real `%APPDATA%\dev.uda.desktop` profile is refused
+  before a scenario starts. `UDA_TEST_DATA_DIR` is compiled into debug builds only.
+- **Paths are checked by real identity.** Evidence and profiles are written only under the MCP's own
+  roots. Traversal, absolute paths, symlinks and junctions that escape those roots are rejected.
+  Evidence is limited to 256 KiB per run and is ignored by git. The MCP never reads private backups
+  or user macro contents.
+- **Bounded output.** Text and structured results are limited to 64 000 characters; an oversized
+  result becomes a short preview with the run ID. A workflow document is limited to 512 KiB.
+- **No process ownership is assumed.** Cleanup stops only the active MCP workflow and releases the
+  lock recorded in that MCP session. It refuses to close the app because the MCP did not launch it.
+  A restarted MCP cannot claim an earlier process or run.
+- **Real input still uses the app's guards.** The one real-input scenario runs through
+  `workflow_run`, so it takes the shared input lease and must pass the existing DPI-aware target
+  preflight and target lock. The MCP does not bypass either.
+
+This is still a debug surface: the devtools port lets a local process drive the debug app, and the
+MCP tools let a trusted MCP client run bounded scenarios. Do not install this package into a
+production environment, expose its stdio transport over a network, or point the harness at private
+windows. The production installer contains none of it.
+
 ## Reporting
 
 This is a local-only utility with no server component. If you find a security issue, open an issue describing the impact and reproduction steps without including personal data.

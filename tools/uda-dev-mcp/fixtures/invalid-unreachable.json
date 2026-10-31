@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 2,
+  "id": "w-uda-invalid-unreachable",
+  "name": "Invalid unreachable node",
+  "createdAt": "2026-10-30T00:00:00Z",
+  "modifiedAt": "2026-10-30T00:00:00Z",
+  "variables": [],
+  "nodes": [
+    {
+      "id": "start-1",
+      "type": "start",
+      "position": {
+        "x": 80,
+        "y": 160
+      }
+    },
+    {
+      "id": "end-1",
+      "type": "end",
+      "position": {
+        "x": 260,
+        "y": 160
+      }
+    },
+    {
+      "id": "n-orphan",
+      "type": "delay",
+      "position": {
+        "x": 440,
+        "y": 160
+      },
+      "durationMs": 1
+    }
+  ],
+  "edges": [
+    {
+      "id": "e-start",
+      "source": "start-1",
+      "target": "end-1",
+      "sourcePort": "next",
+      "targetPort": "next"
+    }
+  ]
+}

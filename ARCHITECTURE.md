@@ -48,6 +48,43 @@ Workflows (workflows/)
 
 Persistence (`settings.rs`), the macro store (`macros/store.rs`), the workflow store (`workflows/store.rs`), hotkey registration (`hotkeys.rs`) and Start/Stop/Toggle dispatch (`shortcuts.rs`) are independent of the engines. `input/lease.rs` is the only shared state between the five things that can act on input; `input/safety.rs` is the one policy every one of them consults before a press.
 
+## Development MCP
+
+`tools/uda-dev-mcp/` is a separate private Node package, not a Tauri module and not part of the
+production build. It talks to the running debug webview over the existing devtools harness and to
+the same acceptance scripts the Windows tests use:
+
+```
+Freebuff
+  │ MCP stdio (six validated tools)
+  ▼
+uda-dev-mcp
+  │ Tauri invoke through cdp.mjs / existing harness scripts
+  ▼
+debug app with a disposable UDA_TEST_DATA_DIR
+  │ workflow_run or workflow_simulate
+  ▼
+approved WinForms target (real input only)
+```
+
+- **No second automation engine.** Validation is `workflow_validate`/`workflow_check`, simulation is
+  `workflow_simulate`, and real input is `workflow_run`. The MCP never calls an input device itself.
+- **Two read-only Rust commands support it.** `app_info` returns version, PID, debug flag, data root
+  (debug builds only) and start time. `input_lease_status` returns the current lease owner. Neither
+  can take, release or change anything.
+- **The development seam is debug-only.** `UDA_TEST_DATA_DIR` is compiled under
+  `#[cfg(debug_assertions)]`; a release build keeps the original config-dir call site. The installer
+  is not modified.
+- **Input safety stays in the app.** A real-input scenario must pass `Preflight.ps1`, find exactly
+  one foreground approved target, and acquire the app's existing target lock. The MCP never accepts
+  a PID, HWND or coordinate.
+- **Evidence and profiles are MCP-owned directories.** `tools/uda-dev-mcp/evidence/` and
+  `work/` are ignored by git. Paths are resolved by real path, symlinks that escape are rejected,
+  and the app's reported data root must be under `.uda-test/` or the MCP work root.
+- **No process ownership is invented.** The MCP does not launch the app or target. Cleanup stops
+  only the active workflow and releases the lock recorded in the current session; a restarted MCP
+  cannot claim an earlier process or evidence.
+
 ## Release packaging
 
 `npm run dev` and a packaged build differ only in how the frontend is loaded:
@@ -85,6 +122,7 @@ Persistence (`settings.rs`), the macro store (`macros/store.rs`), the workflow s
 - **Hotkeys are validated before registration.** `hotkeys::register_all` parses every non-empty shortcut, rejects duplicates among the app's own bindings, then registers in safety order: emergency stop, every Stop action, then toggles and Start actions. Empty optional bindings are skipped. Any OS failure unregisters only this call's registrations and the caller restores the previous set; if even that set no longer registers, it falls back to the emergency stop alone, then to the built-in `Ctrl+Alt+Shift+Pause`, and reports every failure in the chain, so an edit cannot silently leave no global stop.
 - **Start/Stop/Toggle semantics live in one place.** `shortcuts::apply` is the whole rule set: Start only when idle, Stop only when active, Toggle is exactly "stop if active, otherwise start". Everything goes through the existing controllers, so the input lease, duplicate-run guard and cooperative cancellation are unchanged; a hotkey callback never clicks the app's UI and never runs work on the callback thread.
 - **Selection is by saved id, never by name.** `shortcuts::load_selected_macro` and `load_selected_workflow` read exactly the id stored in settings and return a named error when it is absent. A missing or invalid selection therefore injects no input and cannot silently run the previously opened item. Workflow shortcuts build the same validated plan as the editor's Run button before the controller takes the lease.
+- **The MCP is a test client, not a product feature.** It has no input device of its own, no shell tool and no arbitrary process control. Its six tools map to existing Tauri commands or fixed acceptance scenarios, and the production installer contains none of it. This keeps the development surface from becoming a second, unreviewed automation path.
 - **Status polling follows the run.** The shared status hook polls every 150 ms while a run is running or stopping, and once a second otherwise. Polling only while active was not enough: a run started by a global hotkey left the mounted page and the Dashboard reporting the previous state (measured: five real key presses delivered while the Dashboard still showed "Ready"), which is the same defect class as the Phase 1 UI staying Idle after Start. The idle poll is the smallest fix that also covers a run started by the Dashboard's emergency stop or by another window; it is deliberately one shared hook rather than per-tool loops.
 
 ## Lifecycle

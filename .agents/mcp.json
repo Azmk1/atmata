@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "uda-dev": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["tools/uda-dev-mcp/src/index.mjs"]
+    }
+  }
+}

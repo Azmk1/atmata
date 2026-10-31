@@ -1,0 +1,131 @@
+{
+  "schemaVersion": 2,
+  "id": "w-uda-branch",
+  "name": "MCP true branch presses E",
+  "createdAt": "2026-10-30T00:00:00Z",
+  "modifiedAt": "2026-10-30T00:00:00Z",
+  "variables": [
+    {
+      "name": "flag",
+      "kind": "boolean",
+      "initial": {
+        "type": "boolean",
+        "value": true
+      }
+    }
+  ],
+  "nodes": [
+    {
+      "id": "start-1",
+      "type": "start",
+      "position": {
+        "x": 80,
+        "y": 160
+      }
+    },
+    {
+      "id": "set-flag",
+      "type": "setVariable",
+      "position": {
+        "x": 260,
+        "y": 160
+      },
+      "name": "flag",
+      "value": {
+        "type": "boolean",
+        "value": true
+      }
+    },
+    {
+      "id": "cond-1",
+      "type": "condition",
+      "position": {
+        "x": 440,
+        "y": 160
+      },
+      "condition": {
+        "left": {
+          "source": "variable",
+          "name": "flag"
+        },
+        "op": "isTrue"
+      }
+    },
+    {
+      "id": "key-e",
+      "type": "keyPress",
+      "position": {
+        "x": 620,
+        "y": 160
+      },
+      "combo": "E",
+      "holdMs": 40,
+      "count": 1,
+      "intervalMs": 0
+    },
+    {
+      "id": "key-q",
+      "type": "keyPress",
+      "position": {
+        "x": 620,
+        "y": 160
+      },
+      "combo": "Q",
+      "holdMs": 40,
+      "count": 1,
+      "intervalMs": 0
+    },
+    {
+      "id": "end-1",
+      "type": "end",
+      "position": {
+        "x": 800,
+        "y": 160
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e-start-set",
+      "source": "start-1",
+      "target": "set-flag",
+      "sourcePort": "next",
+      "targetPort": "next"
+    },
+    {
+      "id": "e-set-cond",
+      "source": "set-flag",
+      "target": "cond-1",
+      "sourcePort": "next",
+      "targetPort": "next"
+    },
+    {
+      "id": "e-true",
+      "source": "cond-1",
+      "target": "key-e",
+      "sourcePort": "true",
+      "targetPort": "next"
+    },
+    {
+      "id": "e-false",
+      "source": "cond-1",
+      "target": "key-q",
+      "sourcePort": "false",
+      "targetPort": "next"
+    },
+    {
+      "id": "e-e-end",
+      "source": "key-e",
+      "target": "end-1",
+      "sourcePort": "next",
+      "targetPort": "next"
+    },
+    {
+      "id": "e-q-end",
+      "source": "key-q",
+      "target": "end-1",
+      "sourcePort": "next",
+      "targetPort": "next"
+    }
+  ]
+}

@@ -11,3 +11,7 @@
 .uda-test/3d-synth-fresh-store/
 .uda-test/profile-synthetic/
 .uda-test/profile-store-test/
+# Development MCP runtime output.
+tools/uda-dev-mcp/evidence/
+tools/uda-dev-mcp/work/
+tools/uda-dev-mcp/node_modules/

@@ -202,6 +202,30 @@ mod tests {
     }
 
     #[test]
+    fn owner_names_are_stable_for_diagnostics() {
+        assert_eq!(
+            serde_json::to_string(&Owner::AutoClicker).unwrap(),
+            "\"autoclicker\""
+        );
+        assert_eq!(
+            serde_json::to_string(&Owner::KeyPresser).unwrap(),
+            "\"keypresser\""
+        );
+        assert_eq!(
+            serde_json::to_string(&Owner::MacroRecorder).unwrap(),
+            "\"macrorecorder\""
+        );
+        assert_eq!(
+            serde_json::to_string(&Owner::MacroPlayback).unwrap(),
+            "\"macroplayback\""
+        );
+        assert_eq!(
+            serde_json::to_string(&Owner::Workflow).unwrap(),
+            "\"workflow\""
+        );
+    }
+
+    #[test]
     fn lease_is_released_when_worker_panics() {
         let lease = InputLease::new();
         let moved = lease.clone();

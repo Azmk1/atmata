@@ -37,7 +37,7 @@ use shortcuts::ShortcutTarget;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager, State};
 use workflows::controller::WorkflowController;
 use workflows::model::{WorkflowDocument, WorkflowSummary};
@@ -52,6 +52,12 @@ pub struct AppState {
     pub macros: MacroStore,
     pub workflow_runner: WorkflowController,
     pub workflows: WorkflowStore,
+    /// Shared foreground-input owner. Exposed read-only for diagnostics.
+    pub input_lease: InputLease,
+    /// Directory the stores were opened against. Used by test diagnostics only.
+    pub data_dir: PathBuf,
+    /// Process start time in Unix milliseconds, so a reused PID is detectable.
+    pub started_at_ms: u64,
     /// Macro the playback hotkey plays. Set when the user opens or saves one.
     pub active_macro: Mutex<Option<String>>,
     pub settings: Mutex<AppSettings>,
@@ -583,6 +589,47 @@ fn workflow_status(state: State<'_, AppState>) -> workflows::controller::Workflo
     state.workflow_runner.status()
 }
 
+/// Read-only process identity for the development MCP. `dataRoot` is deliberately
+/// present only in debug builds: a release build has no alternate data root.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AppInfo {
+    version: &'static str,
+    pid: u32,
+    debug: bool,
+    data_root: Option<String>,
+    started_at_ms: u64,
+}
+
+#[tauri::command]
+fn app_info(state: State<'_, AppState>) -> AppInfo {
+    AppInfo {
+        version: env!("CARGO_PKG_VERSION"),
+        pid: std::process::id(),
+        debug: cfg!(debug_assertions),
+        data_root: if cfg!(debug_assertions) {
+            Some(state.data_dir.to_string_lossy().into_owned())
+        } else {
+            None
+        },
+        started_at_ms: state.started_at_ms,
+    }
+}
+
+/// Read-only view of the single shared input lease. Nothing here can take or release it.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct InputLeaseStatus {
+    owner: Option<input::lease::Owner>,
+}
+
+#[tauri::command]
+fn input_lease_status(state: State<'_, AppState>) -> InputLeaseStatus {
+    InputLeaseStatus {
+        owner: state.input_lease.current(),
+    }
+}
+
 #[tauri::command]
 fn settings_get(state: State<'_, AppState>) -> AppSettings {
     state
@@ -1074,6 +1121,10 @@ pub fn run() {
             let loaded = settings::load(&settings_path);
             let hotkey_set = HotkeySet::from_settings(&loaded);
             let lease = InputLease::new();
+            let started_at_ms = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|elapsed| elapsed.as_millis().min(u64::MAX as u128) as u64)
+                .unwrap_or(0);
             let safety = InputSafety::system();
             app.manage(AppState {
                 clicker: ClickerController::new(
@@ -1095,10 +1146,13 @@ pub fn run() {
                 macros: MacroStore::new(dir.join("macros")),
                 workflow_runner: WorkflowController::new(
                     default_macro_factory(safety.clone()),
-                    lease,
+                    lease.clone(),
                 )
                 .with_safety(safety.clone()),
                 workflows: WorkflowStore::new(dir.join("workflows")),
+                input_lease: lease,
+                data_dir: dir,
+                started_at_ms,
                 active_macro: Mutex::new(None),
                 settings: Mutex::new(loaded),
                 settings_path,
@@ -1166,6 +1220,8 @@ pub fn run() {
             workflow_pause,
             workflow_resume,
             workflow_status,
+            app_info,
+            input_lease_status,
             settings_get,
             settings_save,
             hotkey_status,

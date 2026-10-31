@@ -19,7 +19,6 @@ param(
 
 . "$PSScriptRoot\Dpi.ps1"
 Enable-DpiAwareness
-
 Add-Type -TypeDefinition @"
 using System;
 using System.Runtime.InteropServices;
@@ -76,8 +75,25 @@ for ($i = 0; $i -lt $ClickX.Count; $i++) {
 # 4. Raise the verified target only (window management, no injected input), so the
 #    click point can be proven to belong to it. A background fullscreen window can
 #    otherwise cover the point even though the target is the intended destination.
-& powershell -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot\RaiseTarget.ps1" -Hwnd ([int64]$ready.hwnd) -ReadyFile $ReadyFile | Out-Null
-if ($LASTEXITCODE -ne 0) { Fail "could not raise the verified target (exit $LASTEXITCODE)" }
+# Invoke the running PowerShell by its install path. MCP clients launch this script
+# with a minimal environment where PATH may not resolve a bare `powershell`, and
+# Process.MainModule can be unavailable under some sandboxes.
+$selfPowerShell = Join-Path $PSHOME "powershell.exe"
+if (-not (Test-Path $selfPowerShell)) { $selfPowerShell = (Get-Process -Id $PID).Path }
+# ProcessStartInfo rather than `&`: under a minimal MCP-launched environment the
+# call operator can fail without setting LASTEXITCODE, hiding the real error.
+$raiseInfo = New-Object System.Diagnostics.ProcessStartInfo
+$raiseInfo.FileName = $selfPowerShell
+$raiseInfo.Arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$PSScriptRoot\RaiseTarget.ps1`" -Hwnd $([int64]$ready.hwnd) -ReadyFile `"$ReadyFile`""
+$raiseInfo.UseShellExecute = $false
+$raiseInfo.RedirectStandardOutput = $true
+$raiseInfo.RedirectStandardError = $true
+$raiseProc = [System.Diagnostics.Process]::Start($raiseInfo)
+$raiseOutput = $raiseProc.StandardOutput.ReadToEnd() + $raiseProc.StandardError.ReadToEnd()
+$raiseProc.WaitForExit()
+if ($raiseProc.ExitCode -ne 0) {
+  Fail "could not raise the verified target (exit $($raiseProc.ExitCode)): $($raiseOutput.Trim())"
+}
 
 # 5. Ownership after raising: foreground, and the top-most window at every click point.
 if ([Pf]::GetForegroundWindow() -ne $hwnd) { Fail "target does not hold the foreground after raising" }

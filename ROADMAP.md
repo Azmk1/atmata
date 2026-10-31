@@ -122,6 +122,17 @@ Known limits after 3A.2: target lock is Windows-only and session-only, it requir
 - Real-Windows measurements: 69 ms emergency key release, 4 ms focus-loss release, 39 ms close release, 24 ms fallback-emergency release, and bounded 50-open and action-soak resource runs recorded in [.uda-test/README.md](.uda-test/README.md)
 - Final package gate: the NSIS installer from `aa80503` was hash-recorded, installed, launched without development tooling, exercised through all four tools plus hotkeys/emergency stop, uninstalled and reinstalled; its payload is byte-identical to the tested release executable apart from the three-byte Tauri bundle marker, and all 52 saved-data hashes matched after the test-selection restore. Classified **ready for personal beta**; clean-machine, multi-monitor, mixed-DPI and screen-reader testing remain outstanding.
 
+## Phase 3D (done, Windows desktop-tested)
+
+- Development-only MCP server at `tools/uda-dev-mcp/`: stdio transport, official MCP TypeScript SDK, separate private dependency tree, no production or installer changes
+- Six bounded tools: `uda_get_state`, `uda_validate_workflow`, `uda_run_test`, `uda_get_evidence`, `uda_get_resources`, `uda_cleanup_test`
+- Twelve fixed scenarios covering app identity, good/bad validation, schema-1 compatibility, condition/counted/variable/nested-loop/macro dry runs, profile integrity, a 50-simulation soak and one controlled real-input branch
+- Two read-only Tauri status commands (`app_info`, `input_lease_status`) so the MCP never infers app identity, debug mode, synthetic root or lease ownership
+- Disposable 42-workflow profile, fixed fixture allowlist, 512 KiB document bound, 64 000-character result bound, 256 KiB evidence bound
+- Refusal tests for traversal, junction escape, real-profile writes, unrelated PIDs, cleanup of unknown processes, release builds, overlapping runs and restarted sessions
+- Freebuff discovery and live invocation verified through the CLI's trusted repository configuration; the current Desktop session needs a restart to load the new server
+- Measurements: 8.6 ms tool discovery, 185.6 ms median state query, 172.7 ms median validation, 719.9 ms median input-free run, 20/20 dry runs passed, idle MCP 32.77 MB private / 64.30 MB working set
+
 ## Phase 3B: Richer workflows (remaining)
 
 - Simple triggers, still as data rather than scripts

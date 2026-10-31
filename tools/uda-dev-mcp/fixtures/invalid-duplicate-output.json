@@ -1,0 +1,106 @@
+{
+  "schemaVersion": 2,
+  "id": "w-uda-invalid-duplicate",
+  "name": "Invalid duplicate output",
+  "createdAt": "2026-10-30T00:00:00Z",
+  "modifiedAt": "2026-10-30T00:00:00Z",
+  "variables": [],
+  "nodes": [
+    {
+      "id": "start-1",
+      "type": "start",
+      "position": {
+        "x": 80,
+        "y": 160
+      }
+    },
+    {
+      "id": "cond-1",
+      "type": "condition",
+      "position": {
+        "x": 260,
+        "y": 160
+      },
+      "condition": {
+        "left": {
+          "source": "literal",
+          "value": {
+            "type": "boolean",
+            "value": true
+          }
+        },
+        "op": "isTrue"
+      }
+    },
+    {
+      "id": "delay-a",
+      "type": "delay",
+      "position": {
+        "x": 440,
+        "y": 160
+      },
+      "durationMs": 1
+    },
+    {
+      "id": "delay-b",
+      "type": "delay",
+      "position": {
+        "x": 440,
+        "y": 160
+      },
+      "durationMs": 1
+    },
+    {
+      "id": "end-1",
+      "type": "end",
+      "position": {
+        "x": 620,
+        "y": 160
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e-start",
+      "source": "start-1",
+      "target": "cond-1",
+      "sourcePort": "next",
+      "targetPort": "next"
+    },
+    {
+      "id": "e-true-a",
+      "source": "cond-1",
+      "target": "delay-a",
+      "sourcePort": "true",
+      "targetPort": "next"
+    },
+    {
+      "id": "e-true-b",
+      "source": "cond-1",
+      "target": "delay-b",
+      "sourcePort": "true",
+      "targetPort": "next"
+    },
+    {
+      "id": "e-false",
+      "source": "cond-1",
+      "target": "end-1",
+      "sourcePort": "false",
+      "targetPort": "next"
+    },
+    {
+      "id": "e-a-end",
+      "source": "delay-a",
+      "target": "end-1",
+      "sourcePort": "next",
+      "targetPort": "next"
+    },
+    {
+      "id": "e-b-end",
+      "source": "delay-b",
+      "target": "end-1",
+      "sourcePort": "next",
+      "targetPort": "next"
+    }
+  ]
+}

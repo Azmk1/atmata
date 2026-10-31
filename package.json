@@ -12,7 +12,9 @@
     "lint": "eslint src --max-warnings 0",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:mcp": "node --test tools/uda-dev-mcp/test/*.test.mjs",
+    "mcp": "node tools/uda-dev-mcp/src/index.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.12.4",

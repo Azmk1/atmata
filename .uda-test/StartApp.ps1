@@ -3,7 +3,9 @@
 # launch can never create the duplicate-instance situation the app now blocks.
 param(
   [string]$Exe = "",
-  [int]$TimeoutSeconds = 25
+  [int]$TimeoutSeconds = 25,
+  # Debug build only: point the app at a disposable synthetic profile.
+  [string]$DataRoot = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -18,6 +20,13 @@ if (-not (Test-Path $Exe)) {
 if (Get-Process universal-desktop-automation -ErrorAction SilentlyContinue) {
   Write-Output "ERROR: Universal Desktop Automation is already running; close it first"
   exit 3
+}
+if ($DataRoot) {
+  if (-not [System.IO.Path]::IsPathRooted($DataRoot)) {
+    Write-Output "ERROR: -DataRoot must be an absolute path"
+    exit 5
+  }
+  $env:UDA_TEST_DATA_DIR = $DataRoot
 }
 
 $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=9222"

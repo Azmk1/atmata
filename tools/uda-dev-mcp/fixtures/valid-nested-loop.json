@@ -1,0 +1,119 @@
+{
+  "schemaVersion": 2,
+  "id": "w-uda-nested",
+  "name": "MCP nested loops",
+  "createdAt": "2026-10-30T00:00:00Z",
+  "modifiedAt": "2026-10-30T00:00:00Z",
+  "variables": [],
+  "nodes": [
+    {
+      "id": "start-1",
+      "type": "start",
+      "position": {
+        "x": 80,
+        "y": 160
+      }
+    },
+    {
+      "id": "loop-outer",
+      "type": "loop",
+      "position": {
+        "x": 260,
+        "y": 160
+      },
+      "mode": {
+        "type": "count",
+        "count": 2
+      }
+    },
+    {
+      "id": "loop-inner",
+      "type": "loop",
+      "position": {
+        "x": 440,
+        "y": 160
+      },
+      "mode": {
+        "type": "count",
+        "count": 2
+      }
+    },
+    {
+      "id": "delay-inner",
+      "type": "delay",
+      "position": {
+        "x": 620,
+        "y": 160
+      },
+      "durationMs": 1
+    },
+    {
+      "id": "delay-outer",
+      "type": "delay",
+      "position": {
+        "x": 800,
+        "y": 160
+      },
+      "durationMs": 1
+    },
+    {
+      "id": "end-1",
+      "type": "end",
+      "position": {
+        "x": 980,
+        "y": 160
+      }
+    }
+  ],
+  "edges": [
+    {
+      "id": "e-start-outer",
+      "source": "start-1",
+      "target": "loop-outer",
+      "sourcePort": "next",
+      "targetPort": "next"
+    },
+    {
+      "id": "e-outer-body",
+      "source": "loop-outer",
+      "target": "loop-inner",
+      "sourcePort": "body",
+      "targetPort": "next"
+    },
+    {
+      "id": "e-inner-body",
+      "source": "loop-inner",
+      "target": "delay-inner",
+      "sourcePort": "body",
+      "targetPort": "next"
+    },
+    {
+      "id": "e-inner-back",
+      "source": "delay-inner",
+      "target": "loop-inner",
+      "sourcePort": "next",
+      "targetPort": "body"
+    },
+    {
+      "id": "e-inner-exit",
+      "source": "loop-inner",
+      "target": "delay-outer",
+      "sourcePort": "exit",
+      "targetPort": "next"
+    },
+    {
+      "id": "e-outer-back",
+      "source": "delay-outer",
+      "target": "loop-outer",
+      "sourcePort": "next",
+      "targetPort": "body"
+    },
+    {
+      "id": "e-outer-exit",
+      "source": "loop-outer",
+      "target": "end-1",
+      "sourcePort": "exit",
+      "targetPort": "next"
+    }
+  ]
+}

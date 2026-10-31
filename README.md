@@ -2,7 +2,7 @@
 
 A free, open-source, lightweight desktop automation utility for Windows, macOS and Linux. Built with Tauri 2 (Rust backend) and React + TypeScript. No Electron, no account, no telemetry, no cloud, no AI features.
 
-## Status: Phase 3B.2 with Phase 3C release hardening — ready for personal beta (Windows)
+## Status: Phase 3C release hardening plus the Phase 3D development MCP — ready for personal beta (Windows)
 
 | Area                    | State                                                                                                                          | Verified on Windows |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------ | ------------------- |
@@ -26,6 +26,7 @@ A free, open-source, lightweight desktop automation utility for Windows, macOS a
 | Workflow issues         | Authoritative pre-run checks with severity, node name, explanation, suggested fix and jump-to-node                             | Desktop-tested      |
 | Release hardening       | Single instance, corrupt-settings recovery, built-in emergency fallback, accessible shell; uninstall retains user data         | Desktop-tested      |
 | Release readiness       | Final installer installed and exercised; payload matches the tested release executable; user data retained                     | Personal beta       |
+| Development MCP         | Local stdio server with six bounded tools; debug-only, disposable profile, no input injection of its own                       | Desktop-tested      |
 
 Terminology used in this repository:
 
@@ -34,6 +35,8 @@ Terminology used in this repository:
 - **Unverified** — implemented but not exercised on hardware.
 
 Phase 3B.1 added schema-2 workflows: typed variables, Condition nodes and bounded Loop nodes. Phase 3B.2 adds four local templates, bounded Undo/Redo, a Workflow Issues panel, Fit view/Center selected, and a dry-run mode that uses the same Rust graph engine without sending input. Phase 3C hardens the installed release: one instance per session, recovery of a corrupt settings file, an emergency-stop fallback when the configured shortcut is refused, an accessible app shell, and an installer lifecycle that leaves every saved file untouched. The final package was built from commit `aa80503`, installed, exercised against controlled Windows targets, uninstalled and reinstalled; all 52 saved-data hashes were unchanged after the restored test selection. Real-Windows acceptance is recorded in [.uda-test/README.md](.uda-test/README.md), including exact target-side input counts, simulation cancellation, deterministic timeout tests, 50/100-node measurements, restart persistence, installer retention, the final installer gate and the resource runs.
+
+Phase 3D adds a **development-only MCP server** under [`tools/uda-dev-mcp/`](tools/uda-dev-mcp/README.md). It is a separate private Node package, not part of the app or installer. It exposes six fixed tools for inspecting the debug app, validating a workflow with the Rust planner, running bounded acceptance scenarios, reading evidence and resource measurements, and cleaning up its own run. It never launches or kills the app, accepts no shell command or screen coordinate, and refuses the real profile. Freebuff discovers it from [`.agents/mcp.json`](.agents/mcp.json) in a new trusted session. The MCP's own tests and measurements are recorded in its developer guide; the live acceptance results are in [.uda-test/README.md](.uda-test/README.md).
 
 See [ROADMAP.md](ROADMAP.md) for what comes next, [ARCHITECTURE.md](ARCHITECTURE.md) for the code layout, [PLATFORM_SUPPORT.md](PLATFORM_SUPPORT.md) for per-OS behaviour, and [SECURITY.md](SECURITY.md) for what the app does and does not touch.
 
@@ -65,6 +68,20 @@ cd src-tauri && cargo test && cargo clippy --all-targets -- -D warnings
 ```
 
 Real-OS tests and the desktop acceptance harness live in [`.uda-test/`](.uda-test/README.md).
+
+### Development MCP
+
+The MCP is a separate private package and does not affect the production frontend:
+
+```bash
+npm install --prefix tools/uda-dev-mcp
+cd tools/uda-dev-mcp && npm test   # 38 unit/security tests, no app needed
+```
+
+It needs Vite, the debug build on a disposable profile, and (for real-input scenarios) the approved
+`KeyTarget`. Setup, the tool and scenario catalog, evidence locations and the trust boundary are in
+[`tools/uda-dev-mcp/README.md`](tools/uda-dev-mcp/README.md). The current suite is 284 Rust tests,
+149 frontend tests and 38 MCP tests.
 
 ## Install on Windows
 

@@ -4,3 +4,7 @@ src-tauri/target/
 src-tauri/gen/
 *.log
 .DS_Store
+
+# Development MCP runtime output; evidence is intentionally disposable.
+tools/uda-dev-mcp/evidence/
+tools/uda-dev-mcp/work/
