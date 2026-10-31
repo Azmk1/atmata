@@ -9,6 +9,7 @@ import {
   writeEvidence,
 } from "./paths.mjs";
 import { targetKeyCounts, readTargetLog } from "./app.mjs";
+import { createPreflightGate } from "./preflight-gate.mjs";
 
 const MAX_REAL_RUN_MS = 30_000;
 const MAX_SIMULATION_MS = 30_000;
@@ -87,8 +88,27 @@ async function runReal(ctx, fixtureName) {
       title: watch.target.title,
     },
   };
+  const ticket = ctx.gate.authorize({
+    scenarioId: ctx.scenarioId,
+    target: {
+      hwnd: watch.target.hwnd,
+      pid: watch.target.pid,
+      title: watch.target.title,
+    },
+    coordinate: null,
+    preflight: watch.preflight,
+  });
   ctx.started = true;
-  const status = await ctx.app.runReal(document, MAX_REAL_RUN_MS);
+  const status = await ctx.gate.run(ticket, {
+    scenarioId: ctx.scenarioId,
+    target: {
+      hwnd: watch.target.hwnd,
+      pid: watch.target.pid,
+      title: watch.target.title,
+    },
+    coordinate: null,
+    action: () => ctx.app.runReal(document, MAX_REAL_RUN_MS),
+  });
   terminalOk(status, "real");
   const snapshot = await ctx.app.state();
   check(
@@ -570,6 +590,8 @@ export function createScenarioRunner({
       app,
       session,
       params,
+      scenarioId,
+      gate: createPreflightGate(),
       info: null,
       document: null,
       started: false,

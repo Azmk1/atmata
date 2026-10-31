@@ -317,3 +317,12 @@ This is a personal-beta classification, not a general-availability claim. Still 
 ## License
 
 MIT. Third-party licenses are listed in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
+
+## Phase 4A.1 coordinate precision
+
+Window-relative mouse presses now re-resolve the stored client point immediately before the button
+goes down, reposition if the target moved, verify the actual cursor, and only then dispatch. This
+closes the Phase 4A case where a target shift between a macro's move and press produced a stale
+physical click. The target lock and foreground/ownership checks remain mandatory. Acceptance is
+recorded honestly in `.uda-test/README.md`; mixed-DPI/multi-monitor, recording, hotkey, disappearance,
+occlusion, emergency-stop, restart and soak cases remain **not run** on this host.

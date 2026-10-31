@@ -161,3 +161,12 @@ Known limits after 4A: real acceptance covers one 1920×1080 display at 125%; mi
 - Image-recognition triggers
 - Background-window targeting, only where the OS officially supports it
 - Position picker that reports physical coordinates, removing the DPI manual-entry trap
+
+## Phase 4A.1: precision and acceptance closure
+
+Completed in this pass: press-time window re-resolution, cursor verification, client-point
+preflight, one-use expiring preflight tickets with negative tests, and target-side proof under
+stationary, moved-during-gap and resized conditions. Open before declaring the whole matrix closed:
+relative recording, hotkey start, target disappearance/occlusion, emergency stop during a relative
+hold, restart persistence, resource soak, and mixed-DPI/multi-monitor hardware. Phase 4B has not
+started.

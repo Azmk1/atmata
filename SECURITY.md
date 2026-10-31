@@ -121,3 +121,13 @@ windows. The production installer contains none of it.
 ## Reporting
 
 This is a local-only utility with no server component. If you find a security issue, open an issue describing the impact and reproduction steps without including personal data.
+
+## 4A.1 preflight tickets and press-time checks
+
+Real-input acceptance now requires a one-use ticket bound to the successful preflight's scenario,
+target HWND/PID/title and intended client coordinate. Tickets expire after 15 seconds and are
+consumed before the action; failed, stale, mismatched and reused tickets are refused. This is
+separate from the application's own immediate foreground, identity, cursor and point-ownership
+checks, which remain active before every dispatch. A successful preflight is never standing
+authorization. The remaining race between the final user-mode check and OS input delivery is
+unavoidable and is called out in the acceptance record.

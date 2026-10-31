@@ -12,6 +12,11 @@ param(
   [string]$ReadyFile = "keytarget.ready.json",
   [int[]]$ClickX = @(320),
   [int[]]$ClickY = @(300),
+  # Client-relative points. When supplied, these are converted through the live
+  # client-area origin and checked exactly like physical points. Use this for
+  # window-relative scenarios so the gate can bind the intended client coordinate.
+  [int[]]$ClientX = @(),
+  [int[]]$ClientY = @(),
   # Derive the point from the target's current rectangle instead of a fixed coordinate.
   # Useful when a shared desktop can move the test window between commands.
   [switch]$ClickCenter
@@ -25,6 +30,8 @@ using System.Runtime.InteropServices;
 using System.Text;
 public static class Pf {
   [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h, ref POINT p);
   [DllImport("user32.dll")] public static extern IntPtr WindowFromPoint(POINT p);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
@@ -61,6 +68,29 @@ if ($owner -ne [uint32]$ready.pid) { Fail "hwnd $hwnd belongs to process $owner,
 # 3. Geometry: every click point must lie inside the target's window rect.
 $r = New-Object Pf+RECT
 [Pf]::GetWindowRect($hwnd, [ref]$r) | Out-Null
+$cr = New-Object Pf+RECT
+[Pf]::GetClientRect($hwnd, [ref]$cr) | Out-Null
+$origin = New-Object Pf+POINT
+$origin.X = 0; $origin.Y = 0
+[Pf]::ClientToScreen($hwnd, [ref]$origin) | Out-Null
+$clientWidth = $cr.R - $cr.L
+$clientHeight = $cr.B - $cr.T
+if ($PSBoundParameters.ContainsKey("ClientX")) {
+  if ($ClientX.Count -ne $ClientY.Count -or $ClientX.Count -eq 0) {
+    Fail "ClientX and ClientY need the same non-zero number of points"
+  }
+  $screenX = @(); $screenY = @()
+  for ($i = 0; $i -lt $ClientX.Count; $i++) {
+    if ($ClientX[$i] -lt 0 -or $ClientX[$i] -ge $clientWidth -or
+        $ClientY[$i] -lt 0 -or $ClientY[$i] -ge $clientHeight) {
+      Fail "client point ($($ClientX[$i]),$($ClientY[$i])) is outside the ${clientWidth}x${clientHeight} client area"
+    }
+    $screenX += $origin.X + $ClientX[$i]
+    $screenY += $origin.Y + $ClientY[$i]
+  }
+  $ClickX = $screenX
+  $ClickY = $screenY
+}
 if ($ClickCenter) {
   $ClickX = @([int]($r.L + ($r.R - $r.L) / 2))
   $ClickY = @([int]($r.T + ($r.B - $r.T) / 2))
@@ -110,5 +140,5 @@ if ($r2.L -ne $r.L -or $r2.T -ne $r.T -or $r2.R -ne $r.R -or $r2.B -ne $r.B) {
   Fail "target moved while raising (L$($r2.L) T$($r2.T) R$($r2.R) B$($r2.B))"
 }
 
-Write-Output ("PREFLIGHT OK hwnd={0} pid={1} title='{2}' rect=L{3} T{4} R{5} B{6} clicks={7}" -f `
-  $hwnd, $ready.pid, $title, $r.L, $r.T, $r.R, $r.B, (($ClickX | ForEach-Object -Begin {$s=@()} -Process {$s += "$_"} -End {$s}) -join ';'))
+Write-Output ("PREFLIGHT OK hwnd={0} pid={1} title='{2}' rect=L{3} T{4} R{5} B{6} client=L{7} T{8} {9}x{10} clicks={11}" -f `
+  $hwnd, $ready.pid, $title, $r.L, $r.T, $r.R, $r.B, $origin.X, $origin.Y, $clientWidth, $clientHeight, (($ClickX | ForEach-Object -Begin {$s=@()} -Process {$s += "$_"} -End {$s}) -join ';'))

@@ -262,3 +262,13 @@ Phase 3B.2 keeps that projection and adds a small editor layer around it:
 - New workflow node kinds belong in `workflows/model.rs` (with a default and an inspector panel) and `workflows/validate.rs` (with a resolved `PlannedAction`), not in the executor's match as an afterthought. The executor switch is exhaustive, so adding a kind forces every decision to be made.
 - Triggers, node duplication and multi-select are editor and validation work; they should extend the existing cursor program rather than add a second executor.
 - Recording is behind `InputCapture`/`CaptureFactory`. Adding macOS or Linux capture means one new implementation of that trait; nothing in the recorder core imports a platform API.
+
+## 4A.1 press-time coordinate revalidation
+
+`GuardedMouse` and `GuardedMacro` retain the last `CoordinateSpec::Window` for a run. `click` and
+`mouse_down` resolve it again against the current client origin, reposition the cursor, verify the
+observed cursor equals the resolved physical point, and repeat the target foreground/ownership
+checks immediately before `SendInput`. The earlier move is still useful for path semantics, but it
+is no longer trusted as the press location. Screen-relative and current-cursor paths are unchanged.
+A target that moves after the final check can still change where the OS delivers the press; that
+user-mode race is documented rather than hidden by a sleep or offset.

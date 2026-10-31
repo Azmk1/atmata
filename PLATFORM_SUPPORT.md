@@ -70,3 +70,10 @@ The Key Presser maps `A`–`Z`, `0`–`9` and named keys to virtual keys, then t
 ## What "tested" means here
 
 Shared Rust and TypeScript code compiles everywhere it is built, but that does not mean a platform is tested. Only the Windows rows marked Tested were exercised on hardware; see [.uda-test/README.md](.uda-test/README.md) for the observations.
+
+## 4A.1 precision boundary
+
+Press-time re-resolution and the preflight gate are Windows-only, matching the existing target-lock
+implementation. Hardware verification in Phase 4A.1 used one 1920×1080 display at 125%; negative
+virtual-desktop origins, half-open bounds and overflow are deterministic tests, not claims about a
+second physical monitor or other scaling levels.

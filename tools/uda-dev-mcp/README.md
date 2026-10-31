@@ -233,3 +233,10 @@ queries, not by the MCP process. The dry-run latency includes app-side polling u
   desktop automation driver.
 - A Freebuff Desktop session that was already running when the project MCP entry was added must be
   restarted before its tool list includes `Uda-Dev`.
+
+## Real-input authorization
+
+A real-input scenario now authorizes one action through an in-memory, one-use, 15-second ticket
+bound to the preflight's scenario, target HWND/PID/title and coordinate. The gate has its own tests
+for failed, stale, target-mismatched, coordinate-mismatched, superseded and interrupted runs. It
+does not add a general-purpose input or shell tool.

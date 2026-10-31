@@ -470,6 +470,29 @@ impl InputSafety {
         self.ensure_target(&target)
     }
 
+    /// Verifies that the cursor is exactly where the resolver placed it, then rechecks
+    /// foreground and point ownership. A window press calls the resolver again first, so
+    /// geometry that changed after the move event cannot leave the press at a stale
+    /// physical point.
+    fn verify_cursor_at(&self, resolved: &ResolvedPoint) -> Result<(), String> {
+        let (x, y) = self.inner.probe.cursor_position().ok_or_else(|| {
+            "The cursor position could not be read, so the resolved point cannot be verified."
+                .to_string()
+        })?;
+        if (x, y) != (resolved.screen_x, resolved.screen_y) {
+            return Err(format!(
+                "The cursor did not reach the resolved client point ({}, {}). Expected physical ({}, {}), found ({} {}). No input was sent.",
+                resolved.client_x.unwrap_or_default(),
+                resolved.client_y.unwrap_or_default(),
+                resolved.screen_x,
+                resolved.screen_y,
+                x,
+                y
+            ));
+        }
+        self.check(SafetyAction::Cursor)
+    }
+
     fn resolve_window(
         &self,
         target: &Target,
@@ -572,6 +595,7 @@ impl InputSafety {
         Box::new(GuardedMouse {
             safety: self.clone(),
             inner,
+            window_point: None,
         })
     }
 
@@ -586,6 +610,7 @@ impl InputSafety {
         Box::new(GuardedMacro {
             safety: self.clone(),
             inner,
+            window_point: None,
         })
     }
 }
@@ -593,6 +618,9 @@ impl InputSafety {
 struct GuardedMouse {
     safety: InputSafety,
     inner: Box<dyn MouseInput>,
+    /// Last window-relative point this run moved to. A press re-resolves it so a window
+    /// that moved between the move and the click cannot receive the click at an offset.
+    window_point: Option<CoordinateSpec>,
 }
 
 impl MouseInput for GuardedMouse {
@@ -605,15 +633,30 @@ impl MouseInput for GuardedMouse {
 
     fn move_to_coordinate(&mut self, spec: CoordinateSpec) -> Result<(), InputError> {
         let resolved = self.safety.resolve(spec).map_err(InputError::Safety)?;
-        self.inner.move_to(resolved.screen_x, resolved.screen_y)
+        self.inner.move_to(resolved.screen_x, resolved.screen_y)?;
+        self.safety
+            .verify_cursor_at(&resolved)
+            .map_err(InputError::Safety)?;
+        self.window_point = (spec.mode == CoordinateMode::Window).then_some(spec);
+        Ok(())
     }
 
     fn click(&mut self, button: MouseButton) -> Result<(), InputError> {
-        // Recheck the actual cursor immediately before the press: the cursor may have
-        // been moved by something else, or a foreign window may now cover the point.
-        self.safety
-            .check(SafetyAction::Cursor)
-            .map_err(InputError::Safety)?;
+        if let Some(spec) = self.window_point {
+            // Resolve and reposition immediately before the press. This closes the gap
+            // where the window moved after the move event but before the button went down.
+            let resolved = self.safety.resolve(spec).map_err(InputError::Safety)?;
+            self.inner.move_to(resolved.screen_x, resolved.screen_y)?;
+            self.safety
+                .verify_cursor_at(&resolved)
+                .map_err(InputError::Safety)?;
+        } else {
+            // Recheck the actual cursor immediately before the press: the cursor may have
+            // been moved by something else, or a foreign window may now cover the point.
+            self.safety
+                .check(SafetyAction::Cursor)
+                .map_err(InputError::Safety)?;
+        }
         self.inner.click(button)
     }
 
@@ -655,6 +698,9 @@ impl KeyboardInput for GuardedKeyboard {
 struct GuardedMacro {
     safety: InputSafety,
     inner: Box<dyn MacroInput>,
+    /// Last window-relative move in this macro. A press re-resolves it so a target that
+    /// moved during the event delay is still clicked at the stored client point.
+    window_point: Option<CoordinateSpec>,
 }
 
 impl MacroInput for GuardedMacro {
@@ -667,13 +713,26 @@ impl MacroInput for GuardedMacro {
 
     fn move_to_coordinate(&mut self, spec: CoordinateSpec) -> Result<(), InputError> {
         let resolved = self.safety.resolve(spec).map_err(InputError::Safety)?;
-        self.inner.move_to(resolved.screen_x, resolved.screen_y)
+        self.inner.move_to(resolved.screen_x, resolved.screen_y)?;
+        self.safety
+            .verify_cursor_at(&resolved)
+            .map_err(InputError::Safety)?;
+        self.window_point = (spec.mode == CoordinateMode::Window).then_some(spec);
+        Ok(())
     }
 
     fn mouse_down(&mut self, button: MouseButton) -> Result<(), InputError> {
-        self.safety
-            .check(SafetyAction::Cursor)
-            .map_err(InputError::Safety)?;
+        if let Some(spec) = self.window_point {
+            let resolved = self.safety.resolve(spec).map_err(InputError::Safety)?;
+            self.inner.move_to(resolved.screen_x, resolved.screen_y)?;
+            self.safety
+                .verify_cursor_at(&resolved)
+                .map_err(InputError::Safety)?;
+        } else {
+            self.safety
+                .check(SafetyAction::Cursor)
+                .map_err(InputError::Safety)?;
+        }
         self.inner.mouse_down(button)
     }
 
@@ -1083,29 +1142,150 @@ mod tests {
         );
     }
 
+    #[derive(Clone)]
+    struct PointerDevice {
+        probe: Arc<FakeProbe>,
+        moves: Arc<Mutex<Vec<(i32, i32)>>>,
+        clicks: Arc<Mutex<usize>>,
+        downs: Arc<Mutex<usize>>,
+    }
+
+    impl PointerDevice {
+        fn new(probe: Arc<FakeProbe>) -> Self {
+            Self {
+                probe,
+                moves: Arc::new(Mutex::new(Vec::new())),
+                clicks: Arc::new(Mutex::new(0)),
+                downs: Arc::new(Mutex::new(0)),
+            }
+        }
+    }
+
+    impl MouseInput for PointerDevice {
+        fn move_to(&mut self, x: i32, y: i32) -> Result<(), InputError> {
+            self.probe.state.lock().unwrap().cursor = (x, y);
+            self.moves.lock().unwrap().push((x, y));
+            Ok(())
+        }
+        fn click(&mut self, _: MouseButton) -> Result<(), InputError> {
+            *self.clicks.lock().unwrap() += 1;
+            Ok(())
+        }
+        fn release(&mut self, _: MouseButton) -> Result<(), InputError> {
+            Ok(())
+        }
+    }
+
+    impl MacroInput for PointerDevice {
+        fn move_to(&mut self, x: i32, y: i32) -> Result<(), InputError> {
+            MouseInput::move_to(self, x, y)
+        }
+        fn mouse_down(&mut self, _: MouseButton) -> Result<(), InputError> {
+            *self.downs.lock().unwrap() += 1;
+            Ok(())
+        }
+        fn mouse_up(&mut self, _: MouseButton) -> Result<(), InputError> {
+            Ok(())
+        }
+        fn key_down(&mut self, _: &KeyRef) -> Result<(), InputError> {
+            Ok(())
+        }
+        fn key_up(&mut self, _: &KeyRef) -> Result<(), InputError> {
+            Ok(())
+        }
+    }
+
+    fn move_target_by(state: &mut FakeState, dx: i32, dy: i32) {
+        state.client = Rect {
+            left: state.client.left + dx,
+            top: state.client.top + dy,
+            right: state.client.right + dx,
+            bottom: state.client.bottom + dy,
+        };
+        if let Some((_, _, _, rect)) = state.windows.get_mut(&10) {
+            *rect = Rect {
+                left: rect.left + dx,
+                top: rect.top + dy,
+                right: rect.right + dx,
+                bottom: rect.bottom + dy,
+            };
+        }
+    }
+
     #[test]
     fn a_guarded_device_moves_to_the_resolved_physical_point() {
         let probe = Arc::new(FakeProbe::default());
-        let safety = locked(probe);
-        let log = Arc::new(Mutex::new(Vec::new()));
-        struct Logged(Arc<Mutex<Vec<(i32, i32)>>>);
-        impl MouseInput for Logged {
-            fn move_to(&mut self, x: i32, y: i32) -> Result<(), InputError> {
-                self.0.lock().unwrap().push((x, y));
+        let safety = locked(probe.clone());
+        let device = PointerDevice::new(probe);
+        let moves = Arc::clone(&device.moves);
+        let mut device = safety.guard_mouse(Box::new(device));
+        device
+            .move_to_coordinate(CoordinateSpec::window(100, 100))
+            .unwrap();
+        assert_eq!(*moves.lock().unwrap(), vec![(120, 130)]);
+    }
+
+    #[test]
+    fn a_window_click_re_resolves_after_the_target_moves() {
+        let probe = Arc::new(FakeProbe::default());
+        let safety = locked(probe.clone());
+        let device = PointerDevice::new(probe.clone());
+        let moves = Arc::clone(&device.moves);
+        let clicks = Arc::clone(&device.clicks);
+        let mut device = safety.guard_mouse(Box::new(device));
+
+        device
+            .move_to_coordinate(CoordinateSpec::window(100, 100))
+            .unwrap();
+        move_target_by(&mut probe.state.lock().unwrap(), 3, 8);
+        device.click(MouseButton::Left).unwrap();
+
+        assert_eq!(*moves.lock().unwrap(), vec![(120, 130), (123, 138)]);
+        assert_eq!(*clicks.lock().unwrap(), 1);
+        assert_eq!(probe.state.lock().unwrap().cursor, (123, 138));
+    }
+
+    #[test]
+    fn a_window_macro_press_re_resolves_after_the_target_moves() {
+        let probe = Arc::new(FakeProbe::default());
+        let safety = locked(probe.clone());
+        let device = PointerDevice::new(probe.clone());
+        let moves = Arc::clone(&device.moves);
+        let downs = Arc::clone(&device.downs);
+        let mut device = safety.guard_macro(Box::new(device));
+
+        device
+            .move_to_coordinate(CoordinateSpec::window(100, 100))
+            .unwrap();
+        move_target_by(&mut probe.state.lock().unwrap(), 3, 8);
+        device.mouse_down(MouseButton::Left).unwrap();
+
+        assert_eq!(*moves.lock().unwrap(), vec![(120, 130), (123, 138)]);
+        assert_eq!(*downs.lock().unwrap(), 1);
+    }
+
+    #[test]
+    fn a_pointer_that_cannot_reach_the_point_fails_closed() {
+        struct Stuck;
+        impl MouseInput for Stuck {
+            fn move_to(&mut self, _: i32, _: i32) -> Result<(), InputError> {
                 Ok(())
             }
             fn click(&mut self, _: MouseButton) -> Result<(), InputError> {
-                Ok(())
+                panic!("a failed move must not click")
             }
             fn release(&mut self, _: MouseButton) -> Result<(), InputError> {
                 Ok(())
             }
         }
-        let mut device = safety.guard_mouse(Box::new(Logged(Arc::clone(&log))));
-        device
+        let probe = Arc::new(FakeProbe::default());
+        let safety = locked(probe);
+        let mut device = safety.guard_mouse(Box::new(Stuck));
+        let message = device
             .move_to_coordinate(CoordinateSpec::window(100, 100))
-            .unwrap();
-        assert_eq!(*log.lock().unwrap(), vec![(120, 130)]);
+            .unwrap_err()
+            .to_string();
+        assert!(message.contains("did not reach"), "{message}");
     }
 
     #[test]
@@ -1310,5 +1490,31 @@ mod tests {
         assert_eq!(windows[0].pid, 4242);
         assert!(windows[0].foreground);
         assert!(windows[0].available);
+    }
+
+    /// Bounded resolver sample. Ignored by default because it prints a measurement
+    /// rather than making a timing assertion that would be flaky on a busy CI host.
+    /// Run with `cargo test --lib measure_coordinate_resolution -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "prints a latency sample; run explicitly for performance evidence"]
+    fn measure_coordinate_resolution() {
+        let probe = Arc::new(FakeProbe::default());
+        let safety = locked(probe);
+        let spec = CoordinateSpec::window(100, 100);
+        let samples = 2_000usize;
+        let mut micros = Vec::with_capacity(samples);
+        for _ in 0..samples {
+            let started = Instant::now();
+            let resolved = safety.resolve(spec).unwrap();
+            assert_eq!((resolved.screen_x, resolved.screen_y), (120, 130));
+            micros.push(started.elapsed().as_secs_f64() * 1_000_000.0);
+        }
+        micros.sort_by(|a, b| a.total_cmp(b));
+        let median = micros[samples / 2];
+        let p95 = micros[(samples * 95) / 100];
+        let max = *micros.last().unwrap();
+        println!(
+            "coordinate-resolution samples={samples} median_us={median:.2} p95_us={p95:.2} max_us={max:.2}"
+        );
     }
 }

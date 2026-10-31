@@ -1291,3 +1291,53 @@ gaps rather than claimed passes.
 
 Test logs (`clicks.log`, `keys.log`, `keytarget.ready.json`, `*.out`, `*.err`, `tauri-dev.log`) are
 generated artifacts and are ignored by git.
+
+## Phase 4A.1: coordinate precision and preflight closure
+
+Acceptance ran on the same Windows 11 host, 1920×1080 at 125%, one display. The controlled target
+was `UDA Key Target (test)` HWND 7801174, pid 19332. `Preflight.ps1` now resolves and validates
+client-relative points against the live `GetClientRect`/`ClientToScreen` origin, and `MoveTarget.ps1`
+moves or resizes only that target with `SWP_NOACTIVATE`.
+
+### Root cause and fix
+
+The Phase 4A failure was a stale physical point, not DPI or rounding. Window mode resolved the stored
+client point and moved the cursor; the later press only checked that the cursor was still _inside_
+the target. If the window shifted between the move and the press, the press was accepted at the old
+physical point and the target observed a different client point. The original 3 px event was not
+instrumented, so its exact timing is inferred from the `97` observation and the subsequent exact
+workflow; the class is reproducible deterministically.
+
+The guarded mouse and macro devices now retain the last window-relative point. Every window press
+re-resolves that point, moves the cursor if needed, verifies the cursor is at the resolved physical
+point, and then rechecks foreground and point ownership immediately before the OS button call. A
+pointer that cannot reach the point fails closed. Screen mode is unchanged. The unavoidable
+Windows user-mode race between that final check and `SendInput` remains.
+
+| Check                                            | Result                                                                                                                                                                                                          |
+| ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Stationary relative macro (move, click, `E`)     | **Pass**: target logged one click at client `(100,100)`, then `E` down/up; backend `finished`, 5 sent.                                                                                                          |
+| Target moved between macro move and press        | **Pass**: target client origin moved `(309,288)` → `(329,298)` during a 1.5 s event gap; target logged exactly one click at `(100,100)`, not the stale physical point.                                          |
+| Resized target                                   | **Pass**: target resized to 380×230 (362×183 client); preflight at client `(100,100)` passed and the macro logged exactly `(100,100)`.                                                                          |
+| Nested relative macro in workflow                | **Pass**: `Run Macro` completed in 41 ms; target logged one click at `(100,100)` and one `E` down/up.                                                                                                           |
+| Cancellation during a held relative macro        | **Pass**: `H` up 5 ms after the stop request, backend `stopped` 12 ms after the request, no later input.                                                                                                        |
+| Failed preflight sequencing                      | **Pass (negative)**: the failed `-ClientX/-ClickY` invocation exited the shell chain before the action; the gate unit tests also prove failed, stale, mismatched and reused preflights cannot invoke an action. |
+| Relative recording                               | Not run in this pass.                                                                                                                                                                                           |
+| Hotkey-started relative automation               | Not run in this pass.                                                                                                                                                                                           |
+| Target disappearance, occlusion, foreground loss | Not run in this pass.                                                                                                                                                                                           |
+| Emergency Stop during a relative hold            | Not run in this pass.                                                                                                                                                                                           |
+| Restart persistence of relative documents        | Not run in this pass.                                                                                                                                                                                           |
+| 30-scenario resource soak                        | Not run in this pass.                                                                                                                                                                                           |
+| Mixed DPI / multi-monitor hardware               | Not run: only one display at 125% is available. Deterministic geometry tests cover negative origins and bounds.                                                                                                 |
+
+The preflight gate ([`tools/uda-dev-mcp/src/preflight-gate.mjs`](../tools/uda-dev-mcp/src/preflight-gate.mjs))
+binds a successful preflight to one scenario, target identity and coordinate, expires it after 15 s,
+and consumes it before the action. Seven negative/positive tests cover failed, stale, mismatched,
+reused and interrupted authorization. The direct harness has the same helper in `lib/scenario.mjs`;
+MCP real-run scenarios authorize through the gate before `runReal`.
+
+Resolver sample: 2,000 window-point resolutions against the deterministic probe, median **0.90 µs**,
+p95 **1.00 µs**, max **93.80 µs** on this host. This is resolver overhead only, not OS input latency.
+The sample is an ignored Rust test run explicitly; no production safety check was removed.
+
+Evidence: `.uda-test/phase4a1-*.out` and `.uda-test/phase4a1-keys.log` (untracked).
