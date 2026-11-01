@@ -7,12 +7,18 @@ param(
   [string]$LogFile = "lock-keys.log",
   [string]$Key = "E",
   [int]$TimeoutMs = 5000,
-  [string]$Ticket = ""
+  [string]$Ticket = "",
+  [string]$Scenario = ""
 )
 
+$ErrorActionPreference = "Stop"
 . "$PSScriptRoot\Dpi.ps1"
 Enable-DpiAwareness
 . "$PSScriptRoot\AcceptanceTicket.ps1"
+
+# Authenticate before any target inspection. Direct use is always refused.
+Use-AcceptanceTicket -Ticket $Ticket -Action "emergency" -Scenario $Scenario -ReadyFile $ReadyFile | Out-Null
+if ($env:UDA_ACCEPTANCE_NEGATIVE_TEST -eq "1") { [Console]::Error.WriteLine("TICKET FAILED: negative-test interlock"); exit 23 }
 
 Add-Type -TypeDefinition @"
 using System;
@@ -57,9 +63,6 @@ while ([DateTime]::UtcNow -lt $deadline) {
 if (-not $trigger) { Write-Output "EMERGENCY TEST FAILED: no $Key hold observed"; exit 4 }
 Write-Output "TRIGGER SEEN: $trigger"
 if (-not (TargetIsForeground)) { Write-Output "EMERGENCY TEST FAILED: focus changed before sending"; exit 5 }
-
-# Consume the gate ticket immediately before the emergency chord.
-Use-AcceptanceTicket -Ticket $Ticket -Action "emergency" -ReadyFile $ReadyFile | Out-Null
 
 [EmergencyHold]::keybd_event($VK_CONTROL, 0, 0, [UIntPtr]::Zero)
 [EmergencyHold]::keybd_event($VK_MENU, 0, 0, [UIntPtr]::Zero)

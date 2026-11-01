@@ -1,3 +1,9 @@
+// Phase 4A.3: historical driver retired. It dispatched real input directly through
+// the WebView and could not be bound to the canonical PowerShell ticket. Simulation
+// and validation drivers remain available. Use Invoke-GatedInput.ps1 for real input.
+throw new Error(
+  "REAL-INPUT DRIVER RETIRED (Phase 4A.3): use Invoke-GatedInput.ps1",
+);
 (async () => {
   const $ = (id) => document.querySelector('[data-testid="' + id + '"]');
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

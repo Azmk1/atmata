@@ -1252,8 +1252,9 @@ suite after Phase 4A is **298 Rust tests**, **153 frontend tests** and 38 MCP te
 
 Limitations: the MCP is Windows-only, debug-build-only for test runs, and does not launch or close
 its own app or target. A running Freebuff Desktop session must be restarted to pick up the project
-MCP entry. The real-input scenario is one fixed branch fixture on one approved target, not a general
-desktop driver. Evidence is retained until pruned manually and is excluded from git.
+MCP entry. The MCP no longer exposes a real-input scenario; Phase 4A.3 retired it because it was a
+second, weaker gate. Real input belongs to the canonical PowerShell ticket boundary. Evidence is
+retained until pruned manually and is excluded from git.
 
 ## Phase 4A: window-relative acceptance (Windows)
 
@@ -1330,11 +1331,8 @@ Windows user-mode race between that final check and `SendInput` remains.
 | 30-scenario resource soak                        | Not run in this pass.                                                                                                                                                                                           |
 | Mixed DPI / multi-monitor hardware               | Not run: only one display at 125% is available. Deterministic geometry tests cover negative origins and bounds.                                                                                                 |
 
-The preflight gate ([`tools/uda-dev-mcp/src/preflight-gate.mjs`](../tools/uda-dev-mcp/src/preflight-gate.mjs))
-binds a successful preflight to one scenario, target identity and coordinate, expires it after 15 s,
-and consumes it before the action. Seven negative/positive tests cover failed, stale, mismatched,
-reused and interrupted authorization. The direct harness has the same helper in `lib/scenario.mjs`;
-MCP real-run scenarios authorize through the gate before `runReal`.
+The original in-memory JavaScript gate was retired in Phase 4A.3. The canonical ticket
+implementation is now `AcceptanceTicket.ps1`; see the Phase 4A.3 section below.
 
 Resolver sample: 2,000 window-point resolutions against the deterministic probe, median **0.90 µs**,
 p95 **1.00 µs**, max **93.80 µs** on this host. This is resolver overhead only, not OS input latency.
@@ -1380,3 +1378,78 @@ hold the foreground without touching that application. Automated checks remain v
 
 Direct no-ticket refusal evidence: `SendClick.ps1` and `SendCombo.ps1` both exited 11 before
 any target input. Invalid client point `(999,999)` failed preflight with no input.
+
+## Phase 4A.3: unified authorization and positive-attempt status
+
+### One boundary
+
+`AcceptanceTicket.ps1` is the only ticket implementation. It mints a version-1 ticket bound to
+scenario, allowlisted action, HWND, PID, process creation identity, title, optional window client
+point, issue time and expiry. `Invoke-GatedInput.ps1` performs the existing preflight and mints the
+ticket. Each sender rechecks the live target and foreground, validates the exact binding, then
+atomically renames the ticket to a unique consumed name before calling an OS input API. The rename
+is the one-use operation, so two concurrent consumers can produce only one winner. A `CANCELLED`
+marker in `.uda-test/.tickets` blocks minting and consumption.
+
+### Input-capable entrypoint inventory
+
+| Entrypoint                                                        | Caller / role                        | Authorization                                                               | Bypass status                                                           |
+| ----------------------------------------------------------------- | ------------------------------------ | --------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `Invoke-GatedInput.ps1`                                           | Canonical real-input entrypoint      | Runs preflight, mints ticket                                                | Authorized boundary                                                     |
+| `SendClick.ps1`                                                   | Low-level mouse sender               | `Use-AcceptanceTicket` before native code                                   | Direct call exits 11                                                    |
+| `SendCombo.ps1`, `SendShortcut.ps1`                               | Keyboard chord senders               | Ticket before native code                                                   | Direct call exits 11                                                    |
+| `HoldShortcut.ps1`, `BarrierCancel.ps1`, `EmergencyAfterHold.ps1` | Hotkey/emergency helpers             | Ticket before target inspection and input                                   | Direct call exits 11                                                    |
+| `Activate.ps1`                                                    | Window activation helper             | Ticket unless both `-NoClick` and `-NoAlt` are set                          | Read-only diagnostic path only; injected path exits 11 without a ticket |
+| `EmergencyBurst.ps1`                                              | Legacy emergency soak                | Retired at source                                                           | Exits 11; cannot inject                                                 |
+| `HeldKeyTest.ps1`                                                 | Legacy held-key orchestration        | Retired at source                                                           | Exits 11; cannot start or inject                                        |
+| `ReleaseKeys.ps1`                                                 | Interrupted-run recovery             | Fixed key-up allowlist only                                                 | Deliberate recovery exception; sends no key down or pointer input       |
+| `lib/gate.mjs`                                                    | Node adapter                         | Calls `Invoke-GatedInput.ps1` only                                          | No local ticket rules or injection                                      |
+| `PositiveClick.ps1`                                               | Bounded positive procedure           | Refuses unless target is already foreground, then uses the canonical sender | No raise/launch on refusal                                              |
+| 28 historical `scripts/*.js` drivers                              | Phase 3B/4A.1 evidence drivers       | Retired at their source                                                     | Throw before any app call; untracked 3D helper untouched                |
+| MCP `real-branch-true`                                            | MCP compatibility scenario           | Retired before target access                                                | Returns a harness error, sends no input                                 |
+| `acceptance.mjs`                                                  | Input-free release runner            | No ticket needed                                                            | Simulation/read-only only                                               |
+| `cdp.mjs`                                                         | Generic test-only devtools transport | Not a ticket boundary                                                       | Debug-only escape hatch; documented limitation, never exposed by MCP    |
+| `RaiseTarget.ps1`, `FocusAndMeasure.ps1`, `SnapWindow.ps1`        | Window management or screenshot      | No injected key/mouse events                                                | Not input senders                                                       |
+
+`ForegroundStatus.ps1` is a separate read-only diagnostic. It reports the foreground HWND,
+PID/process/title, whether the approved target exists, is visible/minimized, still matches its
+process identity, is foreground, and whether the intended client point is in bounds. It never
+activates, raises, moves or screenshots a window and prints no window contents.
+
+### Automated authorization tests
+
+`npm run test:auth` runs the canonical ticket tests, sender-refusal tests and the Node adapter
+tests. The ticket suite covers creation, expiry, future issue time, one-use consumption, duplicate
+consumption, scenario/action/HWND/PID/creation-time/title/coordinate binding, malformed tickets,
+path escape, cancellation, interrupted-read cleanup and concurrent consumption. The sender suite
+invokes all seven low-level senders with no ticket, plus malformed/outside tickets and the two
+retired helpers; every case exits 11 without input.
+
+### Positive click: Blocked
+
+The required positive scenario is one left click at client `(100,100)`, verified by exactly one
+target-side `MOUSE Left 100 100` line. On 2026-11-01 the approved target was not running and the
+foreground was an unrelated **RobloxPlayerBeta** window (HWND 329986, PID 2420). No target or app
+was launched, no window was raised, and `PositiveClick.ps1` exited 20 at the read-only diagnostic.
+Evidence is in `evidence/phase4a3-positive-click.json` (untracked). The positive test is **Blocked**,
+not passed. Do not select or activate the Roblox window as part of acceptance.
+
+Safe recovery: close only the controlled test session; remove stale files under `.uda-test/.tickets`
+or run the documented recovery release, bring the approved KeyTarget to the foreground yourself,
+launch the debug app on a synthetic profile, then rerun `PositiveClick.ps1`. Never force focus or
+inject into the unrelated foreground application.
+
+### Negative-test incident and fail-closed repair
+
+During test development, making `-Scenario` mandatory caused a PowerShell parameter-binding error
+that was non-terminating. The senders continued past the gate: `SendCombo.ps1` and
+`SendShortcut.ps1` injected three chord sequences into the unrelated Roblox foreground window
+(`Ctrl+Alt+F2` twice and `Ctrl+Alt+Shift+Pause` once). No mouse click was sent; `SendClick.ps1`
+refused at its own title check. All modifiers were verified up afterwards. The preserved log is
+`evidence/phase4a3-negative-test-incident.log` (untracked).
+
+This was a real harness safety defect and a violation of the no-unrelated-input rule. The repair
+makes the scenario optional at PowerShell binding time, refuses a missing/invalid scenario inside
+the function, sets `$ErrorActionPreference = 'Stop'` in every sender, and adds a negative-test
+interlock after authorization but before any native input declaration. The interlock exits 23; it
+can only refuse, never authorize. The corrected suite now passes without dispatching input.

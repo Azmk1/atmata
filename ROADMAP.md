@@ -178,3 +178,15 @@ direct-injection bypass. The real Windows rerun was blocked because an unrelated
 window owned the foreground and the approved target could not be raised; no input was sent.
 Recorder, hotkey, disappearance/occlusion, Emergency Stop, restart and soak acceptance remain
 open, so Phase 4A is not signed off. Phase 4B has not started.
+
+## Phase 4A.3: unified gate, positive attempt blocked
+
+The PowerShell ticket is now the only authorization implementation. It binds process creation
+identity and consumes atomically; the duplicate JavaScript gate was deleted. Twenty-nine historical
+JavaScript real-input drivers and the MCP real-input scenario are retired at source, and a thin Node
+adapter calls the PowerShell boundary. Authorization, sender-refusal and adapter tests pass.
+
+The positive window-relative click remains **blocked**: the approved target was not running and an
+unrelated Roblox window held the foreground. No target was raised and no input was sent. Recorder,
+hotkey, disappearance/occlusion, Emergency Stop, restart persistence and soak acceptance remain
+open, so Phase 4A is still not signed off. Phase 4B has not started.

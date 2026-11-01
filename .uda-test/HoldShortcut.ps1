@@ -9,12 +9,18 @@ param(
   [int]$HoldMs = 700,
   [int]$Repeats = 1,
   [string]$ReadyFile = "keytarget.ready.json",
-  [string]$Ticket = ""
+  [string]$Ticket = "",
+  [string]$Scenario = ""
 )
 
+$ErrorActionPreference = "Stop"
 . "$PSScriptRoot\Dpi.ps1"
 Enable-DpiAwareness
 . "$PSScriptRoot\AcceptanceTicket.ps1"
+
+# Authenticate before any target inspection. Direct use is always refused.
+Use-AcceptanceTicket -Ticket $Ticket -Action "hold" -Scenario $Scenario -ReadyFile $ReadyFile | Out-Null
+if ($env:UDA_ACCEPTANCE_NEGATIVE_TEST -eq "1") { [Console]::Error.WriteLine("TICKET FAILED: negative-test interlock"); exit 23 }
 
 Add-Type -TypeDefinition @"
 using System;
@@ -77,9 +83,6 @@ foreach ($p in $parts) {
   if ($p -match "^(ctrl|control|alt|shift|win|meta)$") { $mods += $vk } else { $key = $vk }
 }
 if (-not $key) { Write-Output "HOLD FAILED: no main key in '$Combo'"; exit 6 }
-
-# Consume the gate ticket only after every local check, immediately before input.
-Use-AcceptanceTicket -Ticket $Ticket -Action "hold" -ReadyFile $ReadyFile | Out-Null
 
 $started = [DateTime]::UtcNow
 foreach ($m in $mods) { [HoldCombo]::keybd_event([byte]$m, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 25 }

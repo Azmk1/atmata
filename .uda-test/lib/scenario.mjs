@@ -9,7 +9,6 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { createPreflightGate } from "../../tools/uda-dev-mcp/src/preflight-gate.mjs";
 
 export const harnessRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 const repoRoot = dirname(harnessRoot);
@@ -70,47 +69,6 @@ export function preflight({
     const detail = `${error.stdout ?? ""}${error.stderr ?? ""}`.trim();
     return { performed: true, passed: false, detail: detail || String(error) };
   }
-}
-
-/**
- * Authorize one real-input action from a fresh target preflight. The ticket is tied to
- * the parsed HWND/PID/title and the intended client point, expires quickly, and is
- * consumed before the action starts. This is the direct-harness counterpart to the
- * MCP scenario gate; neither exposes a general-purpose input command.
- */
-export async function runGatedInput({
-  scenarioId,
-  readyFile = "keytarget.ready.json",
-  clientX,
-  clientY,
-  action,
-}) {
-  if (typeof action !== "function") throw new Error("action is required");
-  const checked = preflight({ readyFile, clientX, clientY });
-  if (!checked.passed) {
-    throw new Error(checked.detail || "target preflight failed");
-  }
-  const match = checked.detail.match(/hwnd=(\d+) pid=(\d+) title='([^']+)'/);
-  if (!match) throw new Error("preflight did not return a target identity");
-  const target = {
-    hwnd: Number(match[1]),
-    pid: Number(match[2]),
-    title: match[3],
-  };
-  const coordinate = { mode: "window", x: clientX, y: clientY };
-  const gate = createPreflightGate();
-  const ticket = gate.authorize({
-    scenarioId,
-    target,
-    coordinate,
-    preflight: checked,
-  });
-  return gate.run(ticket, {
-    scenarioId,
-    target,
-    coordinate,
-    action: () => action({ target, coordinate, preflight: checked }),
-  });
 }
 
 /** Main-process resource sample. WebView2 child memory is intentionally not summed. */

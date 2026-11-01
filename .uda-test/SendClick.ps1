@@ -5,12 +5,15 @@ param(
   [int]$ClientX = 0,
   [int]$ClientY = 0,
   [string]$Ticket = "",
+  [string]$Scenario = "",
   [string]$ReadyFile = "keytarget.ready.json"
 )
+$ErrorActionPreference = "Stop"
 . "$PSScriptRoot\Dpi.ps1"
 Enable-DpiAwareness
 . "$PSScriptRoot\AcceptanceTicket.ps1"
-Use-AcceptanceTicket -Ticket $Ticket -Action "click" -ReadyFile $ReadyFile -ClientX $ClientX -ClientY $ClientY -RequirePoint | Out-Null
+Use-AcceptanceTicket -Ticket $Ticket -Action "click" -Scenario $Scenario -ReadyFile $ReadyFile -ClientX $ClientX -ClientY $ClientY -RequirePoint | Out-Null
+if ($env:UDA_ACCEPTANCE_NEGATIVE_TEST -eq "1") { [Console]::Error.WriteLine("TICKET FAILED: negative-test interlock"); exit 23 }
 
 Add-Type -TypeDefinition @"
 using System;

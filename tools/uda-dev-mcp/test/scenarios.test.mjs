@@ -98,6 +98,21 @@ test("a real profile and a release build are refused before any scenario", async
   assert.equal(release.error.code, ERROR_CODES.UNSUPPORTED_PLATFORM);
 });
 
+test("the retired real-input scenario refuses before touching a target", async (t) => {
+  let prepared = 0;
+  const { run } = runnerFor(t, {
+    async prepareTarget() {
+      prepared += 1;
+      throw new Error("must not be called");
+    },
+  });
+  const result = await run("real-branch-true", {}, "run-retired-real");
+  assert.equal(result.passed, false);
+  assert.equal(result.error.code, ERROR_CODES.HARNESS_FAILED);
+  assert.match(result.error.message, /retired/);
+  assert.equal(prepared, 0);
+});
+
 test("the scenario runner records an evidence-write failure", async (t) => {
   const profile = makeProfile();
   t.after(() => removeProfile(profile));

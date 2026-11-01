@@ -1,9 +1,9 @@
 // Adapter to the existing desktop app and acceptance harness.
 //
 // There is deliberately no new automation engine here. State comes from the
-// app's own Tauri commands, validation from the app's Rust planner, simulation
-// from workflow_simulate, and real input from workflow_run after the existing
-// DPI-aware target preflight and target lock.
+// app's own Tauri commands, validation from the app's Rust planner, and simulation
+// from workflow_simulate. Real-input scenarios are deliberately absent: they are
+// owned by the ticket-gated PowerShell harness, not a second weaker gate here.
 
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -13,32 +13,12 @@ import { HARNESS_ROOT } from "./paths.mjs";
 import { ERROR_CODES, McpToolError, assertTool } from "./result.mjs";
 
 const APP_TITLE = "Universal Desktop Automation";
-const REAL_TARGET_TITLE = "UDA Key Target (test)";
-const READY_FILE = path.join(HARNESS_ROOT, "keytarget.ready.json");
-
 export function readJson(pathname) {
   try {
     return JSON.parse(fs.readFileSync(pathname, "utf8"));
   } catch {
     return null;
   }
-}
-
-export function targetReadyInfo() {
-  const info = readJson(READY_FILE);
-  if (!info) {
-    throw new McpToolError(
-      ERROR_CODES.PREFLIGHT_FAILED,
-      "the approved KeyTarget window is not running",
-    );
-  }
-  const logPath = path.resolve(String(info.logPath ?? ""));
-  assertTool(
-    logPath.startsWith(path.resolve(HARNESS_ROOT) + path.sep),
-    ERROR_CODES.PATH_REFUSED,
-    "target log path is outside the harness",
-  );
-  return { ...info, logPath };
 }
 
 /**
@@ -78,33 +58,6 @@ export function runTargetPreflight() {
   }
 }
 
-export function readTargetLog() {
-  const info = targetReadyInfo();
-  const lines = fs.existsSync(info.logPath)
-    ? fs
-        .readFileSync(info.logPath, "utf8")
-        .split(/\r?\n/)
-        .filter((line) => line.trim().length > 0)
-    : [];
-  return { info, lines };
-}
-
-/** Count key transitions by name. Raw log text is never returned to the client. */
-export function targetKeyCounts(lines) {
-  const counts = {};
-  for (const line of lines) {
-    const parts = line.split("\t");
-    if (parts.length < 3) continue;
-    const kind = parts[1];
-    if (kind !== "DOWN" && kind !== "UP") continue;
-    const key = parts[2];
-    const current = counts[key] ?? { down: 0, up: 0 };
-    current[kind.toLowerCase()] += 1;
-    counts[key] = current;
-  }
-  return counts;
-}
-
 function pageError(error) {
   if (error && typeof error === "object") {
     if (typeof error.message === "string") return error.message;
@@ -126,28 +79,6 @@ function invokeExpression(document) {
     } catch (error) {
       return JSON.stringify({
         startError: (error && (error.message || error.toString())) || "simulation refused"
-      });
-    }
-    let status = null;
-    const deadline = Date.now() + 30000;
-    while (Date.now() < deadline) {
-      status = await invoke("workflow_status", {});
-      if (!["running", "stopping"].includes(status.state)) break;
-      await new Promise((r) => setTimeout(r, 25));
-    }
-    return JSON.stringify({ status, timedOut: Date.now() >= deadline });
-  })()`;
-}
-
-function realExpression(document) {
-  return `(async () => {
-    const invoke = (cmd, args = {}) => window.__TAURI_INTERNALS__.invoke(cmd, args);
-    const doc = ${JSON.stringify(document)};
-    try {
-      await invoke("workflow_run", { document: doc });
-    } catch (error) {
-      return JSON.stringify({
-        startError: (error && (error.message || error.toString())) || "run refused"
       });
     }
     let status = null;
@@ -271,20 +202,6 @@ export function createAppClient({
     return result.status;
   }
 
-  async function runReal(document, timeoutMs = 30_000) {
-    const result = await call(realExpression(document), timeoutMs + 15_000);
-    if (result.startError) {
-      throw new McpToolError(ERROR_CODES.INVALID_WORKFLOW, result.startError);
-    }
-    if (result.timedOut) {
-      throw new McpToolError(
-        ERROR_CODES.TEST_TIMEOUT,
-        "real workflow did not finish",
-      );
-    }
-    return result.status;
-  }
-
   async function stop() {
     try {
       return await call(
@@ -303,64 +220,11 @@ export function createAppClient({
     );
   }
 
-  async function lockTarget(hwnd) {
-    return call(
-      `(async () => JSON.stringify(await window.__TAURI_INTERNALS__.invoke("input_safety_lock", { hwnd: ${JSON.stringify(hwnd)} })))()`,
-      15_000,
-    );
-  }
-
   async function unlockTarget() {
     return call(
       `(async () => JSON.stringify(await window.__TAURI_INTERNALS__.invoke("input_safety_unlock")))()`,
       15_000,
     );
-  }
-
-  async function findTarget() {
-    const targets = await call(
-      `(async () => JSON.stringify(await window.__TAURI_INTERNALS__.invoke("input_safety_list")))()`,
-      15_000,
-    );
-    const matches = targets.filter(
-      (target) =>
-        target.title === REAL_TARGET_TITLE &&
-        target.available === true &&
-        target.foreground === true,
-    );
-    assertTool(
-      matches.length === 1,
-      ERROR_CODES.TARGET_NOT_FOREGROUND,
-      "the approved KeyTarget must be the single foreground target",
-      { matches: matches.length, expected: REAL_TARGET_TITLE },
-    );
-    return matches[0];
-  }
-
-  function preflightTarget() {
-    const result = preflight();
-    assertTool(
-      result.passed,
-      ERROR_CODES.PREFLIGHT_FAILED,
-      result.detail || "target preflight failed",
-      { preflight: result.detail },
-    );
-    return result;
-  }
-
-  async function prepareTarget() {
-    const before = targetReadyInfo();
-    const preflightResult = preflightTarget();
-    const target = await findTarget();
-    const locked = await lockTarget(target.hwnd);
-    assertTool(
-      locked.locked === true &&
-        locked.target &&
-        locked.target.hwnd === target.hwnd,
-      ERROR_CODES.TARGET_NOT_FOREGROUND,
-      locked.error || "the app refused the target lock",
-    );
-    return { before, preflight: preflightResult, target, lock: locked };
   }
 
   async function resources({ includeWebView = true } = {}) {
@@ -453,13 +317,9 @@ $sumWorking = [math]::Round(($main.workingSetMB + (($children | Measure-Object w
     info,
     validate,
     simulate,
-    runReal,
     stop,
     safetyStatus,
-    lockTarget,
     unlockTarget,
-    findTarget,
-    prepareTarget,
     resources,
     appTitle: APP_TITLE,
   };

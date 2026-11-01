@@ -260,10 +260,6 @@ export function makeApp(profile = makeProfile(), overrides = {}) {
       current = statusFor(document);
       return current;
     },
-    async runReal(document) {
-      current = statusFor(document, "real");
-      return current;
-    },
     async stop() {
       calls.stop += 1;
       current = { ...current, state: "stopped" };
@@ -272,26 +268,6 @@ export function makeApp(profile = makeProfile(), overrides = {}) {
     async unlockTarget() {
       calls.unlock += 1;
       return { locked: false, target: null, error: null };
-    },
-    async lockTarget() {
-      calls.lock += 1;
-      return { locked: true, target: { hwnd: 99 }, error: null };
-    },
-    async findTarget() {
-      return {
-        hwnd: 99,
-        pid: 100,
-        title: "UDA Key Target (test)",
-        foreground: true,
-      };
-    },
-    async prepareTarget() {
-      return {
-        before: { pid: 100, hwnd: 99 },
-        preflight: { performed: true, passed: true, detail: "PREFLIGHT OK" },
-        target: { hwnd: 99, pid: 100, title: "UDA Key Target (test)" },
-        lock: { locked: true },
-      };
     },
     async resources() {
       return {

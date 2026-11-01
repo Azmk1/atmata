@@ -13,6 +13,12 @@ param(
   [int]$TimeoutMs = 8000
 )
 
+# Phase 4A.3: this legacy orchestration starts a real workflow directly through CDP and
+# injects an emergency chord without a ticket. Its input paths are retired. Use the
+# gated single-click scenario and Invoke-GatedInput.ps1 for the remaining matrix.
+Write-Output "GATE FAILED: HeldKeyTest.ps1 is retired; it has no shared ticket binding"
+exit 11
+
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 $LogPath = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot $LogPath))

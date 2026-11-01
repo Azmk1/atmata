@@ -6,6 +6,12 @@ param(
   [int]$GapMs = 45
 )
 
+# Phase 4A.3: this legacy helper targets the application window rather than the
+# approved KeyTarget and has no ticket binding. Disable its injection path instead of
+# maintaining a second authorization policy. Use Invoke-GatedInput.ps1 -Action emergency.
+Write-Output "GATE FAILED: EmergencyBurst.ps1 is retired; use Invoke-GatedInput.ps1 -Action emergency"
+exit 11
+
 Add-Type -TypeDefinition @"
 using System;
 using System.Runtime.InteropServices;

@@ -1,6 +1,6 @@
 # The only supported entrypoint for low-level real-input acceptance.
-# It runs the approved-target preflight, issues a one-use ticket, and invokes one
-# allowlisted sender. Low-level senders refuse to run without that ticket.
+# It runs the approved-target preflight, mints one use of the canonical ticket, and
+# invokes one allowlisted sender. Low-level senders refuse to run without that ticket.
 [CmdletBinding()]
 param(
   [Parameter(Mandatory)][string]$Scenario,
@@ -19,9 +19,17 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+. "$PSScriptRoot\AcceptanceTicket.ps1"
+
 if ($Scenario -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$') {
   Write-Output "GATE FAILED: scenario id is invalid"
   exit 2
+}
+try {
+  if (Test-AcceptanceCancelled) { throw "real-input authorization is cancelled" }
+} catch {
+  Write-Output "GATE FAILED: $($_.Exception.Message)"
+  exit 1
 }
 $ticketRoot = Join-Path $PSScriptRoot ".tickets"
 New-Item -ItemType Directory -Path $ticketRoot -Force | Out-Null
@@ -31,10 +39,8 @@ $preflightArgs = @(
   "-File", (Join-Path $PSScriptRoot "Preflight.ps1"),
   "-ReadyFile", $ReadyFile
 )
-$coordinate = $null
 if ($Action -eq "click") {
   $preflightArgs += @("-ClientX", "$ClientX", "-ClientY", "$ClientY")
-  $coordinate = @{ mode = "window"; x = $ClientX; y = $ClientY }
 } else {
   $preflightArgs += "-ClickCenter"
 }
@@ -49,24 +55,20 @@ if (-not $match.Success) {
   Write-Output "GATE FAILED: preflight did not return target identity"
   exit 1
 }
-$target = @{
-  hwnd = [int64]$match.Groups[1].Value
-  pid = [int64]$match.Groups[2].Value
-  title = $match.Groups[3].Value
-}
 
-$nonce = [Guid]::NewGuid().ToString("N")
-$ticketPath = Join-Path $ticketRoot "ticket-$nonce.json"
-$grant = @{
-  nonce = $nonce
-  scenario = $Scenario
-  action = $Action
-  target = $target
-  coordinate = $coordinate
-  issuedAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
-  expiresAt = [DateTimeOffset]::UtcNow.AddSeconds(15).ToUnixTimeMilliseconds()
+try {
+  $target = Get-AcceptanceTargetInfo $ReadyFile
+  if ([int64]$target.hwnd -ne [int64]$match.Groups[1].Value -or
+      [int64]$target.pid -ne [int64]$match.Groups[2].Value) {
+    throw "target identity changed between preflight and authorization"
+  }
+  $coordinate = if ($Action -eq "click") { @{ mode = "window"; x = $ClientX; y = $ClientY } } else { $null }
+  $minted = New-AcceptanceTicketGrant -Scenario $Scenario -Action $Action -Target $target -Coordinate $coordinate
+  $ticketPath = $minted.Path
+} catch {
+  Write-Output "GATE FAILED: $($_.Exception.Message)"
+  exit 1
 }
-[IO.File]::WriteAllText($ticketPath, ($grant | ConvertTo-Json -Depth 6 -Compress), [Text.UTF8Encoding]::new($false))
 
 try {
   switch ($Action) {
@@ -77,29 +79,29 @@ try {
       if (-not $client.Success) { throw "preflight did not return the client origin" }
       $screenX = [int]$client.Groups[1].Value + $ClientX
       $screenY = [int]$client.Groups[2].Value + $ClientY
-      & (Join-Path $PSScriptRoot "SendClick.ps1") -X $screenX -Y $screenY -Button $Button -ClientX $ClientX -ClientY $ClientY -Ticket $ticketPath -ReadyFile $ReadyFile
+      & (Join-Path $PSScriptRoot "SendClick.ps1") -X $screenX -Y $screenY -Button $Button -ClientX $ClientX -ClientY $ClientY -Ticket $ticketPath -Scenario $Scenario -ReadyFile $ReadyFile
     }
     "combo" {
-      & (Join-Path $PSScriptRoot "SendCombo.ps1") -Combo $Combo -Ticket $ticketPath -ReadyFile $ReadyFile
+      & (Join-Path $PSScriptRoot "SendCombo.ps1") -Combo $Combo -Ticket $ticketPath -Scenario $Scenario -ReadyFile $ReadyFile
     }
     "shortcut" {
-      & (Join-Path $PSScriptRoot "SendShortcut.ps1") -Ticket $ticketPath -ReadyFile $ReadyFile
+      & (Join-Path $PSScriptRoot "SendShortcut.ps1") -Ticket $ticketPath -Scenario $Scenario -ReadyFile $ReadyFile
     }
     "hold" {
-      & (Join-Path $PSScriptRoot "HoldShortcut.ps1") -Combo $Combo -HoldMs $HoldMs -Repeats $Repeats -Ticket $ticketPath -ReadyFile $ReadyFile
+      & (Join-Path $PSScriptRoot "HoldShortcut.ps1") -Combo $Combo -HoldMs $HoldMs -Repeats $Repeats -Ticket $ticketPath -Scenario $Scenario -ReadyFile $ReadyFile
     }
     "barrierCancel" {
-      & (Join-Path $PSScriptRoot "BarrierCancel.ps1") -Mode $Mode -Ticket $ticketPath -ReadyFile $ReadyFile
+      & (Join-Path $PSScriptRoot "BarrierCancel.ps1") -Mode $Mode -Ticket $ticketPath -Scenario $Scenario -ReadyFile $ReadyFile
     }
     "emergency" {
-      & (Join-Path $PSScriptRoot "EmergencyAfterHold.ps1") -LogFile $LogFile -TimeoutMs $TimeoutMs -Ticket $ticketPath -ReadyFile $ReadyFile
+      & (Join-Path $PSScriptRoot "EmergencyAfterHold.ps1") -LogFile $LogFile -TimeoutMs $TimeoutMs -Ticket $ticketPath -Scenario $Scenario -ReadyFile $ReadyFile
     }
     "activate" {
-      & (Join-Path $PSScriptRoot "Activate.ps1") -ReadyFile (Join-Path $PSScriptRoot $ReadyFile) -Ticket $ticketPath
+      & (Join-Path $PSScriptRoot "Activate.ps1") -ReadyFile (Join-Path $PSScriptRoot $ReadyFile) -Ticket $ticketPath -Scenario $Scenario
     }
   }
   $code = $LASTEXITCODE
 } finally {
-  if (Test-Path $ticketPath) { Remove-Item $ticketPath -Force -ErrorAction SilentlyContinue }
+  if ($ticketPath -and (Test-Path -LiteralPath $ticketPath)) { Remove-Item -LiteralPath $ticketPath -Force -ErrorAction SilentlyContinue }
 }
 exit $code

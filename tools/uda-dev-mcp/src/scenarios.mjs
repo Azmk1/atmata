@@ -8,10 +8,6 @@ import {
   loadFixture,
   writeEvidence,
 } from "./paths.mjs";
-import { targetKeyCounts, readTargetLog } from "./app.mjs";
-import { createPreflightGate } from "./preflight-gate.mjs";
-
-const MAX_REAL_RUN_MS = 30_000;
 const MAX_SIMULATION_MS = 30_000;
 const SOAK_RUNS = 50;
 
@@ -68,71 +64,6 @@ async function runSimulation(ctx, fixtureName) {
     `simulation left the input lease held by ${JSON.stringify(snapshot.lease?.owner)}`,
   );
   return { document, status };
-}
-
-async function runReal(ctx, fixtureName) {
-  const document = loadFixture(fixtureName);
-  ctx.document = document;
-  const before = readTargetLog();
-  const watch = await ctx.app.prepareTarget();
-  ctx.locked = true;
-  ctx.lockedHwnd = watch.target.hwnd;
-  ctx.session.markLocked(watch.target.hwnd);
-  ctx.target = {
-    performed: true,
-    passed: true,
-    detail: watch.preflight.detail,
-    target: {
-      hwnd: watch.target.hwnd,
-      pid: watch.target.pid,
-      title: watch.target.title,
-    },
-  };
-  const ticket = ctx.gate.authorize({
-    scenarioId: ctx.scenarioId,
-    target: {
-      hwnd: watch.target.hwnd,
-      pid: watch.target.pid,
-      title: watch.target.title,
-    },
-    coordinate: null,
-    preflight: watch.preflight,
-  });
-  ctx.started = true;
-  const status = await ctx.gate.run(ticket, {
-    scenarioId: ctx.scenarioId,
-    target: {
-      hwnd: watch.target.hwnd,
-      pid: watch.target.pid,
-      title: watch.target.title,
-    },
-    coordinate: null,
-    action: () => ctx.app.runReal(document, MAX_REAL_RUN_MS),
-  });
-  terminalOk(status, "real");
-  const snapshot = await ctx.app.state();
-  check(
-    snapshot.lease?.owner == null,
-    `real run left the input lease held by ${JSON.stringify(snapshot.lease?.owner)}`,
-  );
-  const after = readTargetLog();
-  const beforeCounts = targetKeyCounts(before.lines);
-  const afterCounts = targetKeyCounts(after.lines);
-  return {
-    document,
-    status,
-    beforeLines: before.lines.length,
-    afterLines: after.lines.length,
-    beforeCounts,
-    afterCounts,
-  };
-}
-
-function keyDelta(beforeCounts, afterCounts, key) {
-  return {
-    down: (afterCounts[key]?.down ?? 0) - (beforeCounts[key]?.down ?? 0),
-    up: (afterCounts[key]?.up ?? 0) - (beforeCounts[key]?.up ?? 0),
-  };
 }
 
 export const SCENARIOS = {
@@ -402,26 +333,14 @@ export const SCENARIOS = {
 
   "real-branch-true": {
     expected:
-      "the True branch sends exactly one E; the False branch sends nothing",
-    timeoutMs: 40_000,
-    realInput: true,
-    async run(ctx) {
-      const result = await runReal(ctx, "valid-branch-keys.json");
-      const e = keyDelta(result.beforeCounts, result.afterCounts, "E");
-      const q = keyDelta(result.beforeCounts, result.afterCounts, "Q");
-      check(e.down === 1 && e.up === 1, `E delta was ${JSON.stringify(e)}`);
-      check(q.down === 0 && q.up === 0, `Q delta was ${JSON.stringify(q)}`);
-      check(result.status.mode === "real", "the run was not a real run");
-      return {
-        actual: {
-          state: result.status.state,
-          mode: result.status.mode,
-          e,
-          q,
-          targetLinesBefore: result.beforeLines,
-          targetLinesAfter: result.afterLines,
-        },
-      };
+      "retired: MCP cannot dispatch real input outside the canonical gate",
+    timeoutMs: 10_000,
+    realInput: false,
+    async run() {
+      throw new McpToolError(
+        ERROR_CODES.HARNESS_FAILED,
+        "real-input scenarios are retired from MCP; use the ticket-gated PowerShell harness",
+      );
     },
   },
 
@@ -591,7 +510,6 @@ export function createScenarioRunner({
       session,
       params,
       scenarioId,
-      gate: createPreflightGate(),
       info: null,
       document: null,
       started: false,

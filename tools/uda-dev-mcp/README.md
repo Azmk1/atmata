@@ -19,9 +19,11 @@ existing Tauri commands, Rust workflow validator, target preflight and acceptanc
 | Measure the app and direct WebView2 children            | Attach to an unrelated process because its name matches          |
 | Stop its own workflow and release its own target lock   | Delete the real profile, recursive directories or evidence       |
 
-The MCP never sends input itself. Real-input scenarios reuse `workflow_run`, which takes the shared
-input lease and passes the existing DPI-aware target preflight and target lock. Simulation uses
-`workflow_simulate`, which creates no device and takes no lease.
+The MCP never sends input. Real-input scenarios were retired in Phase 4A.3 because an MCP-owned
+in-memory gate was a second, weaker authorization system. `real-branch-true` is retained only as a
+fixed compatibility id that fails before target access. Real input belongs to the canonical
+ticket-gated PowerShell harness. Simulation uses `workflow_simulate`, which creates no device and
+takes no lease.
 
 ## Prerequisites
 

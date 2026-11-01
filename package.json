@@ -14,7 +14,8 @@
     "format:check": "prettier --check .",
     "test": "vitest run",
     "test:mcp": "node --test tools/uda-dev-mcp/test/*.test.mjs",
-    "mcp": "node tools/uda-dev-mcp/src/index.mjs"
+    "mcp": "node tools/uda-dev-mcp/src/index.mjs",
+    "test:auth": "powershell -NoProfile -ExecutionPolicy Bypass -File .uda-test/tests/Authorization.Tests.ps1 && powershell -NoProfile -ExecutionPolicy Bypass -File .uda-test/tests/SenderRefusal.Tests.ps1 && node --test .uda-test/gate.test.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.12.4",

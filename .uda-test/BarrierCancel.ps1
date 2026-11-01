@@ -8,12 +8,18 @@
 param(
   [string]$ReadyFile = "keytarget.ready.json",
   [ValidateSet("stop", "emergency")][string]$Mode = "stop",
-  [string]$Ticket = ""
+  [string]$Ticket = "",
+  [string]$Scenario = ""
 )
 
+$ErrorActionPreference = "Stop"
 . "$PSScriptRoot\Dpi.ps1"
 Enable-DpiAwareness
 . "$PSScriptRoot\AcceptanceTicket.ps1"
+
+# Authenticate before any target inspection. Direct use is always refused.
+Use-AcceptanceTicket -Ticket $Ticket -Action "barrierCancel" -Scenario $Scenario -ReadyFile $ReadyFile | Out-Null
+if ($env:UDA_ACCEPTANCE_NEGATIVE_TEST -eq "1") { [Console]::Error.WriteLine("TICKET FAILED: negative-test interlock"); exit 23 }
 
 Add-Type -TypeDefinition @"
 using System;
@@ -49,8 +55,6 @@ if ($fore -ne [IntPtr][int64]$ready.hwnd) {
 if ([BarrierCancelNative]::Title($fore) -ne "UDA Key Target (test)") {
   Write-Output "CANCEL FAILED: unexpected foreground title"; exit 4
 }
-
-Use-AcceptanceTicket -Ticket $Ticket -Action "barrierCancel" -ReadyFile $ReadyFile | Out-Null
 
 [BarrierCancelNative]::keybd_event($VK_CONTROL, 0, 0, [UIntPtr]::Zero)
 [BarrierCancelNative]::keybd_event($VK_MENU, 0, 0, [UIntPtr]::Zero)

@@ -1,10 +1,13 @@
 param(
   [string]$Combo = "Ctrl+Alt+F2",
   [string]$Ticket = "",
+  [string]$Scenario = "",
   [string]$ReadyFile = "keytarget.ready.json"
 )
+$ErrorActionPreference = "Stop"
 . "$PSScriptRoot\AcceptanceTicket.ps1"
-Use-AcceptanceTicket -Ticket $Ticket -Action "combo" -ReadyFile $ReadyFile | Out-Null
+Use-AcceptanceTicket -Ticket $Ticket -Action "combo" -Scenario $Scenario -ReadyFile $ReadyFile | Out-Null
+if ($env:UDA_ACCEPTANCE_NEGATIVE_TEST -eq "1") { [Console]::Error.WriteLine("TICKET FAILED: negative-test interlock"); exit 23 }
 
 Add-Type -TypeDefinition @"
 using System;
