@@ -170,3 +170,11 @@ stationary, moved-during-gap and resized conditions. Open before declaring the w
 relative recording, hotkey start, target disappearance/occlusion, emergency stop during a relative
 hold, restart persistence, resource soak, and mixed-DPI/multi-monitor hardware. Phase 4B has not
 started.
+
+## Phase 4A.2: gate enforcement, real acceptance blocked
+
+Low-level senders now require the centralized `Invoke-GatedInput.ps1` ticket, closing the
+direct-injection bypass. The real Windows rerun was blocked because an unrelated Roblox
+window owned the foreground and the approved target could not be raised; no input was sent.
+Recorder, hotkey, disappearance/occlusion, Emergency Stop, restart and soak acceptance remain
+open, so Phase 4A is not signed off. Phase 4B has not started.

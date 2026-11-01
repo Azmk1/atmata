@@ -1,3 +1,10 @@
+param(
+  [string]$Ticket = "",
+  [string]$ReadyFile = "keytarget.ready.json"
+)
+. "$PSScriptRoot\AcceptanceTicket.ps1"
+Use-AcceptanceTicket -Ticket $Ticket -Action "shortcut" -ReadyFile $ReadyFile | Out-Null
+
 Add-Type -TypeDefinition @"
 using System;
 using System.Runtime.InteropServices;

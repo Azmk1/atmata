@@ -1,10 +1,16 @@
 param(
   [int]$X = 250,
   [int]$Y = 250,
-  [string]$Button = "left"
+  [string]$Button = "left",
+  [int]$ClientX = 0,
+  [int]$ClientY = 0,
+  [string]$Ticket = "",
+  [string]$ReadyFile = "keytarget.ready.json"
 )
 . "$PSScriptRoot\Dpi.ps1"
 Enable-DpiAwareness
+. "$PSScriptRoot\AcceptanceTicket.ps1"
+Use-AcceptanceTicket -Ticket $Ticket -Action "click" -ReadyFile $ReadyFile -ClientX $ClientX -ClientY $ClientY -RequirePoint | Out-Null
 
 Add-Type -TypeDefinition @"
 using System;

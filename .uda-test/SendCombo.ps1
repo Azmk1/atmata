@@ -1,4 +1,10 @@
-param([string]$Combo = "Ctrl+Alt+F2")
+param(
+  [string]$Combo = "Ctrl+Alt+F2",
+  [string]$Ticket = "",
+  [string]$ReadyFile = "keytarget.ready.json"
+)
+. "$PSScriptRoot\AcceptanceTicket.ps1"
+Use-AcceptanceTicket -Ticket $Ticket -Action "combo" -ReadyFile $ReadyFile | Out-Null
 
 Add-Type -TypeDefinition @"
 using System;

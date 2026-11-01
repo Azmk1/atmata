@@ -8,11 +8,13 @@ param(
   # Skip the click / ALT fallbacks, for diagnosis.
   [switch]$NoClick,
   [switch]$NoAlt,
-  [int]$Tries = 6
+  [int]$Tries = 6,
+  [string]$Ticket = ""
 )
 
 . "$PSScriptRoot\Dpi.ps1"
 Enable-DpiAwareness
+. "$PSScriptRoot\AcceptanceTicket.ps1"
 
 Add-Type -TypeDefinition @"
 using System;
@@ -122,6 +124,12 @@ if ($Hwnd -ne 0) {
 
 $title = [Win32Activate]::Title($target)
 if ($title.Length -eq 0) { Write-Output "ERROR: hwnd $target has no title (wrong or dead window)"; exit 4 }
+
+# No ticket means diagnostics only: allow the read-only path, but refuse any fallback
+# that could inject a click or ALT tap. Invoke-GatedInput.ps1 supplies the ticket.
+if (-not $NoClick -or -not $NoAlt) {
+  Use-AcceptanceTicket -Ticket $Ticket -Action "activate" -ReadyFile $ReadyFile | Out-Null
+}
 
 if ([Win32Activate]::IsIconic($target)) { [Win32Activate]::ShowWindow($target, 9) | Out-Null }
 

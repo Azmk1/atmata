@@ -1341,3 +1341,42 @@ p95 **1.00 µs**, max **93.80 µs** on this host. This is resolver overhead only
 The sample is an ignored Rust test run explicitly; no production safety check was removed.
 
 Evidence: `.uda-test/phase4a1-*.out` and `.uda-test/phase4a1-keys.log` (untracked).
+
+## Phase 4A.2: universal gate enforcement and blocked real acceptance
+
+### Gap inventory
+
+The MCP real-workflow path was gated, but the low-level PowerShell senders
+(`SendClick.ps1`, `SendCombo.ps1`, `SendShortcut.ps1`, `HoldShortcut.ps1`,
+`BarrierCancel.ps1`, `EmergencyAfterHold.ps1`) and `Activate.ps1` could inject input
+without a ticket. The Phase 4A.1 Node drivers also called the app directly after their
+own preflight rather than through the shared gate. This was a real enforcement gap.
+
+### Enforcement change
+
+`Invoke-GatedInput.ps1` is now the only supported entrypoint for those senders. It runs
+`Preflight.ps1`, binds a 15-second one-use ticket to the scenario id, action, HWND/PID/title
+and, for clicks, the client point, then invokes one allowlisted sender. The shared
+`AcceptanceTicket.ps1` consumes the ticket before injection and rechecks the live target
+process, identity, title and foreground ownership. Direct sender invocation exits 11.
+Tickets outside `.uda-test/.tickets`, expired, missing, reused, action-mismatched or
+target/coordinate-mismatched tickets are refused. Cleanup releases (`ReleaseKeys.ps1`)
+remain available without a ticket because they only release held input.
+
+### Real target result: Blocked
+
+The approved target (PID 16444, HWND 1443786) was running on the disposable profile. An
+unrelated **Roblox** window held the foreground throughout the attempted rerun, and the
+target could not be raised. `Invoke-GatedInput.ps1 -Scenario smoke-click -Action click
+-ClientX 100 -ClientY 100` refused during preflight with
+`RAISE FAILED: target is not foreground`; it issued no ticket and sent no input. The target
+log gained only focus metadata, no `MOUSE`/`DOWN`/`UP` events. The unrelated application was
+not activated, closed or automated.
+
+Consequently the Phase 4A.2 target-side matrix (recorder, hotkeys, disappearance/occlusion,
+Emergency Stop, restart execution and the 30-scenario soak) is **Blocked — foreground owned
+by an unrelated application**, not passed. It must be rerun when the approved target can
+hold the foreground without touching that application. Automated checks remain valid.
+
+Direct no-ticket refusal evidence: `SendClick.ps1` and `SendCombo.ps1` both exited 11 before
+any target input. Invalid client point `(999,999)` failed preflight with no input.
