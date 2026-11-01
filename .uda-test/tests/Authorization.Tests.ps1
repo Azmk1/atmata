@@ -64,56 +64,65 @@ Check "ticket creation writes the canonical schema" (
 $valid = Test-AcceptanceTicketGrant -Grant $created.Grant -Action "click" -Scenario "positive-window-click" -Target $target -Coordinate $point -RequirePoint
 Check "a valid ticket is accepted" $valid.Ok $valid.Reason
 
+$missingScenario = Test-AcceptanceTicketGrant -Grant $created.Grant -Action "click" -Scenario "" -Target $target -Coordinate $point -RequirePoint
+Check "a missing scenario is refused, never treated as a wildcard" ((-not $missingScenario.Ok) -and $missingScenario.Reason -match "scenario is missing")
+
+$missingAction = Test-AcceptanceTicketGrant -Grant $created.Grant -Action "" -Scenario "positive-window-click" -Target $target -Coordinate $point -RequirePoint
+Check "a missing action is refused" ((-not $missingAction.Ok) -and $missingAction.Reason -match "action is missing")
+
 $mismatchScenario = Test-AcceptanceTicketGrant -Grant $created.Grant -Action "click" -Scenario "other-scenario" -Target $target -Coordinate $point -RequirePoint
 Check "scenario binding is enforced" ((-not $mismatchScenario.Ok) -and $mismatchScenario.Reason -match "different scenario")
 
-$mismatchAction = Test-AcceptanceTicketGrant -Grant $created.Grant -Action "combo" -Target $target
+$mismatchAction = Test-AcceptanceTicketGrant -Grant $created.Grant -Action "combo" -Scenario "positive-window-click" -Target $target
 Check "action binding is enforced" ((-not $mismatchAction.Ok) -and $mismatchAction.Reason -match "not 'combo'")
 
-$mismatchPoint = Test-AcceptanceTicketGrant -Grant $created.Grant -Action "click" -Target $target -Coordinate @{ mode = "window"; x = 101; y = 100 } -RequirePoint
+$mismatchPoint = Test-AcceptanceTicketGrant -Grant $created.Grant -Action "click" -Scenario "positive-window-click" -Target $target -Coordinate @{ mode = "window"; x = 101; y = 100 } -RequirePoint
 Check "coordinate binding is enforced" ((-not $mismatchPoint.Ok) -and $mismatchPoint.Reason -match "coordinate")
 
-$missingPoint = Test-AcceptanceTicketGrant -Grant $created.Grant -Action "click" -Target $target -RequirePoint
+$missingPoint = Test-AcceptanceTicketGrant -Grant $created.Grant -Action "click" -Scenario "positive-window-click" -Target $target -RequirePoint
 Check "a click without its point is refused" ((-not $missingPoint.Ok) -and $missingPoint.Reason -match "coordinate")
 
-$mismatchHwnd = Test-AcceptanceTicketGrant -Grant $created.Grant -Action "click" -Target $otherTarget -Coordinate $point -RequirePoint
+$mismatchHwnd = Test-AcceptanceTicketGrant -Grant $created.Grant -Action "click" -Scenario "positive-window-click" -Target $otherTarget -Coordinate $point -RequirePoint
 Check "target hwnd binding is enforced" ((-not $mismatchHwnd.Ok) -and $mismatchHwnd.Reason -match "hwnd")
 
 $changedPid = [pscustomobject]@{ hwnd = $target.hwnd; pid = 4243; title = $target.title; creationTime = $target.creationTime }
-$mismatchPid = Test-AcceptanceTicketGrant -Grant $created.Grant -Action "click" -Target $changedPid -Coordinate $point -RequirePoint
+$mismatchPid = Test-AcceptanceTicketGrant -Grant $created.Grant -Action "click" -Scenario "positive-window-click" -Target $changedPid -Coordinate $point -RequirePoint
 Check "target pid binding is enforced" ((-not $mismatchPid.Ok) -and $mismatchPid.Reason -match "pid")
 
 $changedCreation = [pscustomobject]@{ hwnd = $target.hwnd; pid = $target.pid; title = $target.title; creationTime = 1700000000001 }
-$mismatchCreation = Test-AcceptanceTicketGrant -Grant $created.Grant -Action "click" -Target $changedCreation -Coordinate $point -RequirePoint
+$mismatchCreation = Test-AcceptanceTicketGrant -Grant $created.Grant -Action "click" -Scenario "positive-window-click" -Target $changedCreation -Coordinate $point -RequirePoint
 Check "process creation identity binding is enforced" ((-not $mismatchCreation.Ok) -and $mismatchCreation.Reason -match "creationTime")
 
 $changedTitle = [pscustomobject]@{ hwnd = $target.hwnd; pid = $target.pid; title = "Other (test)"; creationTime = $target.creationTime }
-$mismatchTitle = Test-AcceptanceTicketGrant -Grant $created.Grant -Action "click" -Target $changedTitle -Coordinate $point -RequirePoint
+$mismatchTitle = Test-AcceptanceTicketGrant -Grant $created.Grant -Action "click" -Scenario "positive-window-click" -Target $changedTitle -Coordinate $point -RequirePoint
 Check "target title binding is enforced" ((-not $mismatchTitle.Ok) -and $mismatchTitle.Reason -match "title")
 
 $expired = New-TestGrant
 $now = Get-AcceptanceNowMs
 $expired.Grant.issuedAt = $now - 10000
 $expired.Grant.expiresAt = $now - 1
-$expiredCheck = Test-AcceptanceTicketGrant -Grant $expired.Grant -Action "click" -Target $target -Coordinate $point -RequirePoint
+$expiredCheck = Test-AcceptanceTicketGrant -Grant $expired.Grant -Action "click" -Scenario "positive-window-click" -Target $target -Coordinate $point -RequirePoint
 Check "expired authorization is refused" ((-not $expiredCheck.Ok) -and $expiredCheck.Reason -match "expired")
 
 $future = New-TestGrant
 $future.Grant.issuedAt = $now + 5000
 $future.Grant.expiresAt = $now + 10000
-$futureCheck = Test-AcceptanceTicketGrant -Grant $future.Grant -Action "click" -Target $target -Coordinate $point -RequirePoint
+$futureCheck = Test-AcceptanceTicketGrant -Grant $future.Grant -Action "click" -Scenario "positive-window-click" -Target $target -Coordinate $point -RequirePoint
 Check "a ticket issued in the future is refused" ((-not $futureCheck.Ok) -and $futureCheck.Reason -match "future")
 
-$cancelledCheck = Test-AcceptanceTicketGrant -Grant $created.Grant -Action "click" -Target $target -Coordinate $point -RequirePoint -Cancelled $true
+$cancelledCheck = Test-AcceptanceTicketGrant -Grant $created.Grant -Action "click" -Scenario "positive-window-click" -Target $target -Coordinate $point -RequirePoint -Cancelled $true
 Check "cancellation state is enforced" ((-not $cancelledCheck.Ok) -and $cancelledCheck.Reason -match "cancelled")
 
+$missingGrant = Test-AcceptanceTicketGrant -Grant $null -Action "click" -Scenario "positive-window-click" -Target $target
+Check "a missing ticket object is refused" ((-not $missingGrant.Ok) -and $missingGrant.Reason -match "missing")
+
 $malformed = [pscustomobject]@{ version = 99 }
-$malformedCheck = Test-AcceptanceTicketGrant -Grant $malformed -Action "click" -Target $target
+$malformedCheck = Test-AcceptanceTicketGrant -Grant $malformed -Action "click" -Scenario "positive-window-click" -Target $target -Coordinate $point -RequirePoint
 Check "malformed and unsupported tickets are refused" ((-not $malformedCheck.Ok) -and $malformedCheck.Reason -match "version")
 
 $badNonce = Read-AcceptanceTicketFile $created.Path
 $badNonce.nonce = "../../escape"
-$badNonceCheck = Test-AcceptanceTicketGrant -Grant $badNonce -Action "click" -Target $target -Coordinate $point -RequirePoint
+$badNonceCheck = Test-AcceptanceTicketGrant -Grant $badNonce -Action "click" -Scenario "positive-window-click" -Target $target -Coordinate $point -RequirePoint
 Check "a malformed nonce is refused" ((-not $badNonceCheck.Ok) -and $badNonceCheck.Reason -match "nonce")
 
 Check "click creation requires a window point" (Invoke-Refused {
@@ -162,7 +171,7 @@ Check "concurrent consumers produce exactly one winner" ($wins -eq 1) "winners=$
 $cancelledFilePath = $script:AcceptanceCancelledFile
 try {
   [IO.File]::WriteAllText($cancelledFilePath, "cancelled")
-  $actualCancelled = Test-AcceptanceTicketGrant -Grant $created.Grant -Action "click" -Target $target -Coordinate $point -RequirePoint -Cancelled:(Test-AcceptanceCancelled)
+  $actualCancelled = Test-AcceptanceTicketGrant -Grant $created.Grant -Action "click" -Scenario "positive-window-click" -Target $target -Coordinate $point -RequirePoint -Cancelled:(Test-AcceptanceCancelled)
   Check "the cancellation file blocks authorization" ((-not $actualCancelled.Ok) -and $actualCancelled.Reason -match "cancelled")
   Check "ticket creation is refused while cancelled" (Invoke-Refused {
     New-AcceptanceTicketGrant -Scenario "positive" -Action "combo" -Target $target -Coordinate $null

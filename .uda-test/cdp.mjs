@@ -9,17 +9,25 @@
 // acceptance run. This driver is also the check that the data-testid identifiers are
 // addressable from an automated desktop client.
 //
+// Phase 4A.4: the supported transport is read-only. Commands that evaluate arbitrary
+// JavaScript, click controls or synthesize webview mouse/keys are disabled before they
+// can reach the page. Page navigation is limited to the fixed application pages.
+//
 // Usage: node cdp.mjs <command> [args...]
-//   eval <expression>              evaluate JS in the page, print the JSON result
 //   shot <path>                    save a PNG of the webview (visual review)
-//   click <testid>                 click the element with that data-testid
-//   set <testid> <value>           set a React-controlled input or select
 //   text <testid>                  print the element's text content
-//   nav <label>                    click the sidebar entry with that label
+//   nav <label>                    navigate to an allowlisted application page
 //   state                          print state, counters and any error text
+//   wf                             print the workflow-runner snapshot
 //   wait <testid> <text> [ms]      wait until the element's text equals <text>
+//   ready [ms]                     wait for the webview to mount
 
 import { readFileSync, writeFileSync } from "node:fs";
+import {
+  assertCommandAllowed,
+  assertNavLabel,
+  assertReadOnlyExpression,
+} from "./lib/cdp-policy.mjs";
 
 const ENDPOINT = "http://127.0.0.1:9222";
 const APP_TITLE = "Universal Desktop Automation";
@@ -105,7 +113,10 @@ async function connect() {
 const q = (id) => `document.querySelector('[data-testid="${id}"]')`;
 
 const COMMANDS = {
-  eval: async (cdp, [expression]) => cdp.evaluate(expression),
+  eval: async (cdp, [expression]) => {
+    assertReadOnlyExpression(expression);
+    return cdp.evaluate(expression);
+  },
 
   // Evaluates a script file in the page. Multi-step acceptance scenarios live in files,
   // which keeps their JSON and quoting out of the shell command line.
@@ -504,6 +515,13 @@ const COMMANDS = {
 };
 
 const [command, ...args] = process.argv.slice(2);
+try {
+  assertCommandAllowed(command);
+  if (command === "nav") assertNavLabel(args[0]);
+} catch (error) {
+  console.error(`ERROR: ${error.message}`);
+  process.exit(4);
+}
 const run = COMMANDS[command];
 if (!run) {
   console.error(`unknown command "${command}"`);

@@ -109,9 +109,9 @@ not included in the application, the installer or the user profile.
 - **No process ownership is assumed.** Cleanup stops only the active MCP workflow and releases the
   lock recorded in that MCP session. It refuses to close the app because the MCP did not launch it.
   A restarted MCP cannot claim an earlier process or run.
-- **Real input still uses the app's guards.** The one real-input scenario runs through
-  `workflow_run`, so it takes the shared input lease and must pass the existing DPI-aware target
-  preflight and target lock. The MCP does not bypass either.
+- **No real-input tool.** The former `real-branch-true` scenario is retired before target access.
+  The MCP can read state, validate and simulate only; it has no scenario that sends OS input,
+  accepts a coordinate, raises a window or starts an automation engine.
 
 This is still a debug surface: the devtools port lets a local process drive the debug app, and the
 MCP tools let a trusted MCP client run bounded scenarios. Do not install this package into a
@@ -124,10 +124,49 @@ This is a local-only utility with no server component. If you find a security is
 
 ## 4A.1 preflight tickets and press-time checks
 
-Real-input acceptance now requires a one-use ticket bound to the successful preflight's scenario,
-target HWND/PID/title and intended client coordinate. Tickets expire after 15 seconds and are
-consumed before the action; failed, stale, mismatched and reused tickets are refused. This is
+Real-input acceptance requires a one-use ticket bound to the scenario, action, target
+HWND/PID/creation-time/title and intended client coordinate. Tickets expire after 15 seconds and
+are consumed before the action; failed, stale, mismatched and reused tickets are refused. This is
 separate from the application's own immediate foreground, identity, cursor and point-ownership
-checks, which remain active before every dispatch. A successful preflight is never standing
-authorization. The remaining race between the final user-mode check and OS input delivery is
-unavoidable and is called out in the acceptance record.
+checks. A successful preflight is never standing authorization. The remaining race between the
+final user-mode check and OS input delivery is unavoidable and is called out in the acceptance
+record.
+
+## 4A.4 fail-closed harness boundary
+
+Phase 4A.3's sender-level ticket checks were not sufficient: the senders contained both
+authorization and native dispatch, and a non-terminating PowerShell parameter-binding error let
+execution continue. Three keyboard chords reached an unrelated foreground window. The original
+evidence is preserved in `.uda-test/evidence/phase4a3-negative-test-incident.log` and the incident
+record is `.uda-test/INCIDENT.md`.
+
+The replacement boundary is structural, not a preference setting:
+
+- **Authorization cannot dispatch.** `AcceptanceTicket.ps1` and `AcceptanceAuthorization.ps1`
+  contain no native input declarations. They return a structurally validated authorization result
+  and mint/consume a one-use ticket. Missing scenario, missing action, malformed JSON, cancellation,
+  expiry, target/coordinate mismatch and exceptions all return explicit refusals.
+- **Execution cannot dispatch without the result.** `AcceptanceExecution.ps1` requires the full
+  authorization envelope, a consumed ticket, a live target recheck, cancellation state, a valid
+  payload and an explicitly injected adapter. It marks the authorization before one dispatch
+  attempt and has no input in cleanup code.
+- **Only one adapter has native input.** `NativeInputAdapter.ps1` is sourced only inside the
+  authorized block of `Invoke-GatedInput.ps1`. The seven former sender files, `Activate.ps1`,
+  `PositiveClick.ps1`, `EmergencyBurst.ps1` and `HeldKeyTest.ps1` are terminal retirement shims
+  with no native code.
+- **Tests cannot reach the adapter.** The authorization and fail-closed suites use
+  `tests/MockInputAdapter.ps1`. Static checks reject native APIs, adapter references or production
+  gate calls in test paths. The exact Phase 4A.3 binder shape and a separate non-terminating error
+  both require zero mock dispatches.
+- **Recovery remains narrow.** `ReleaseKeys.ps1` has no parameters and can send only fixed key-up
+  events for Control, Shift, Alt, LWin, E, H and K. It cannot send a key-down, pointer event,
+  shortcut, custom payload or target-directed input.
+- **Debug transports are restricted.** `cdp.mjs` disables arbitrary script files, UI clicks,
+  text/value mutation, webview mouse/key injection and soak starts. It permits read-only state,
+  screenshots, bounded navigation and a guarded read-only `eval` used by the development MCP; known
+  input commands and direct `.click()`/event dispatch are rejected. `App.ps1` is read-only except
+  for fixed page navigation. Neither is a security boundary against a developer who can edit files
+  or invoke OS APIs directly.
+
+No live acceptance was run in Phase 4A.4. The app's Rust guards were audited read-only and were not
+weakened. A future live session requires the checklist in `.uda-test/LIVE_ACCEPTANCE.md`.

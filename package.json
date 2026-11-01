@@ -12,10 +12,11 @@
     "lint": "eslint src --max-warnings 0",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "test": "vitest run",
+    "test": "vitest run && npm run test:safety",
+    "test:safety": "node --test .uda-test/static-safety.test.mjs .uda-test/cdp-policy.test.mjs",
     "test:mcp": "node --test tools/uda-dev-mcp/test/*.test.mjs",
     "mcp": "node tools/uda-dev-mcp/src/index.mjs",
-    "test:auth": "powershell -NoProfile -ExecutionPolicy Bypass -File .uda-test/tests/Authorization.Tests.ps1 && powershell -NoProfile -ExecutionPolicy Bypass -File .uda-test/tests/SenderRefusal.Tests.ps1 && node --test .uda-test/gate.test.mjs"
+    "test:auth": "powershell -NoProfile -ExecutionPolicy Bypass -File .uda-test/tests/Parser.Tests.ps1 && powershell -NoProfile -ExecutionPolicy Bypass -File .uda-test/tests/Authorization.Tests.ps1 && powershell -NoProfile -ExecutionPolicy Bypass -File .uda-test/tests/FailClosed.Tests.ps1 && powershell -NoProfile -ExecutionPolicy Bypass -File .uda-test/tests/SenderRetirement.Tests.ps1 && npm run test:safety && node --test .uda-test/gate.test.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.12.4",

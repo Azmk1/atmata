@@ -1,26 +1,14 @@
-# Canonical real-input authorization for the Windows acceptance harness.
+# Layer A ticket state machine. This file contains no input dispatch and no window
+# activation. Every validator takes ordinary optional parameters and returns a refusal;
+# an absent scenario or action is never treated as "match anything".
 #
-# A successful preflight is evidence, not permission. Invoke-GatedInput.ps1 mints one
-# short-lived ticket for one scenario, action and target identity. The low-level sender
-# consumes that ticket atomically immediately before it calls the OS input API.
-#
-# This file is the only ticket implementation. Node helpers are thin adapters that call
-# the PowerShell boundary; they do not reimplement these rules.
-
-Add-Type -TypeDefinition @"
-using System;
-using System.Runtime.InteropServices;
-using System.Text;
-public static class AcceptanceTicketNative {
-  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
-  public static string Title(IntPtr h) { StringBuilder sb = new StringBuilder(256); GetWindowText(h, sb, sb.Capacity); return sb.ToString(); }
-}
-"@
+# The Phase 4A.3 incident used a mandatory parameter that failed binding with a
+# non-terminating error. No caller may rely on $ErrorActionPreference to stop execution:
+# callers must inspect an explicit result before doing anything else.
 
 $script:AcceptanceHarnessRoot = $PSScriptRoot
 $script:AcceptanceActions = @(
-  "click", "combo", "shortcut", "hold", "barrierCancel", "emergency", "activate"
+  "click", "combo", "shortcut", "hold", "barrierCancel", "emergency"
 )
 $script:AcceptanceTicketRoot = Join-Path $PSScriptRoot ".tickets"
 $script:AcceptanceCancelledFile = Join-Path $script:AcceptanceTicketRoot "CANCELLED"
@@ -29,11 +17,31 @@ function Get-AcceptanceNowMs {
   [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
 }
 
+function Resolve-AcceptanceHarnessPath {
+  param([string]$Path = "")
+  if ([string]::IsNullOrWhiteSpace($Path)) { throw "path is missing" }
+  $root = [IO.Path]::GetFullPath($script:AcceptanceHarnessRoot) + [IO.Path]::DirectorySeparatorChar
+  $full = if ([IO.Path]::IsPathRooted($Path)) {
+    [IO.Path]::GetFullPath($Path)
+  } else {
+    [IO.Path]::GetFullPath((Join-Path $script:AcceptanceHarnessRoot $Path))
+  }
+  if (-not $full.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) {
+    throw "path is outside the acceptance harness"
+  }
+  return $full
+}
+
 function Test-AcceptanceTicketPath {
-  param([Parameter(Mandatory)][string]$Path)
-  $root = [IO.Path]::GetFullPath($script:AcceptanceTicketRoot) + [IO.Path]::DirectorySeparatorChar
-  $full = [IO.Path]::GetFullPath($Path)
-  return $full.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)
+  param([string]$Path = "")
+  if ([string]::IsNullOrWhiteSpace($Path)) { return $false }
+  try {
+    $root = [IO.Path]::GetFullPath($script:AcceptanceTicketRoot) + [IO.Path]::DirectorySeparatorChar
+    $full = [IO.Path]::GetFullPath($Path)
+    return $full.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)
+  } catch {
+    return $false
+  }
 }
 
 function Test-AcceptanceCancelled {
@@ -42,8 +50,8 @@ function Test-AcceptanceCancelled {
 
 function Test-AcceptanceTicketGrant {
   param(
-    [Parameter(Mandatory)]$Grant,
-    [Parameter(Mandatory)][string]$Action,
+    $Grant = $null,
+    [string]$Action = "",
     [string]$Scenario = "",
     $Target = $null,
     $Coordinate = $null,
@@ -54,6 +62,15 @@ function Test-AcceptanceTicketGrant {
   if ($NowMs -le 0) { $NowMs = Get-AcceptanceNowMs }
   if ($Cancelled) {
     return [pscustomobject]@{ Ok = $false; Reason = "real-input authorization is cancelled" }
+  }
+  if ([string]::IsNullOrWhiteSpace($Action) -or $Action -notin $script:AcceptanceActions) {
+    return [pscustomobject]@{ Ok = $false; Reason = "action is missing or not allowlisted" }
+  }
+  if ([string]::IsNullOrWhiteSpace($Scenario)) {
+    return [pscustomobject]@{ Ok = $false; Reason = "scenario is missing" }
+  }
+  if ($Scenario -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$') {
+    return [pscustomobject]@{ Ok = $false; Reason = "scenario id is invalid" }
   }
   if ($null -eq $Grant -or $Grant -isnot [pscustomobject]) {
     return [pscustomobject]@{ Ok = $false; Reason = "ticket is missing or malformed" }
@@ -73,7 +90,7 @@ function Test-AcceptanceTicketGrant {
   if ([string]$Grant.scenario -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$') {
     return [pscustomobject]@{ Ok = $false; Reason = "ticket scenario is invalid" }
   }
-  if ($Scenario -and [string]$Grant.scenario -ne $Scenario) {
+  if ([string]$Grant.scenario -ne $Scenario) {
     return [pscustomobject]@{ Ok = $false; Reason = "ticket belongs to a different scenario" }
   }
   $issuedAt = 0L
@@ -139,9 +156,9 @@ function Test-AcceptanceTicketGrant {
 
 function New-AcceptanceTicketGrant {
   param(
-    [Parameter(Mandatory)][string]$Scenario,
-    [Parameter(Mandatory)][string]$Action,
-    [Parameter(Mandatory)]$Target,
+    [string]$Scenario = "",
+    [string]$Action = "",
+    $Target = $null,
     $Coordinate = $null,
     [long]$TtlMs = 15000
   )
@@ -157,6 +174,7 @@ function New-AcceptanceTicketGrant {
   if (Test-AcceptanceCancelled) {
     throw "real-input authorization is cancelled"
   }
+  if ($null -eq $Target) { throw "target is missing" }
   foreach ($field in @("hwnd", "pid", "creationTime")) {
     $value = 0L
     if (-not [int64]::TryParse([string]$Target.$field, [ref]$value) -or $value -le 0) {
@@ -198,14 +216,14 @@ function New-AcceptanceTicketGrant {
 }
 
 function Read-AcceptanceTicketFile {
-  param([Parameter(Mandatory)][string]$Path)
+  param([string]$Path = "")
   if (-not (Test-AcceptanceTicketPath $Path)) { throw "ticket is outside the harness ticket directory" }
   if (-not (Test-Path -LiteralPath $Path)) { throw "ticket is missing, stale, or already used" }
   try { Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json } catch { throw "ticket is unreadable" }
 }
 
 function Consume-AcceptanceTicketFile {
-  param([Parameter(Mandatory)][string]$Path)
+  param([string]$Path = "")
   if (-not (Test-AcceptanceTicketPath $Path)) { return $false }
   $consumed = "$Path.consumed.$([Guid]::NewGuid().ToString('N'))"
   try {
@@ -216,96 +234,4 @@ function Consume-AcceptanceTicketFile {
   }
   Remove-Item -LiteralPath $consumed -Force -ErrorAction SilentlyContinue
   return $true
-}
-
-function Get-AcceptanceTargetInfo {
-  param([Parameter(Mandatory)][string]$ReadyFile)
-  if ([IO.Path]::IsPathRooted($ReadyFile)) { $readyPath = $ReadyFile }
-  else { $readyPath = Join-Path $script:AcceptanceHarnessRoot $ReadyFile }
-  if (-not (Test-Path -LiteralPath $readyPath)) { throw "ready file is missing" }
-  $ready = Get-Content -LiteralPath $readyPath -Raw | ConvertFrom-Json
-  $proc = Get-CimInstance Win32_Process -Filter "ProcessId=$($ready.pid)" -ErrorAction SilentlyContinue
-  if (-not $proc -or $proc.CommandLine -notmatch 'KeyTarget\.ps1') {
-    throw "target process is gone or is not KeyTarget"
-  }
-  [pscustomobject]@{
-    hwnd = [int64]$ready.hwnd
-    pid = [int64]$ready.pid
-    title = [string]([AcceptanceTicketNative]::Title([IntPtr][int64]$ready.hwnd))
-    creationTime = ([DateTimeOffset]$proc.CreationDate).ToUnixTimeMilliseconds()
-    logPath = [string]$ready.logPath
-  }
-}
-
-function Assert-AcceptanceTargetLive {
-  param([Parameter(Mandatory)]$Target)
-  $fore = [AcceptanceTicketNative]::GetForegroundWindow()
-  if ($fore -ne [IntPtr][int64]$Target.hwnd) {
-    throw "target is not foreground (foreground $fore)"
-  }
-  if ([AcceptanceTicketNative]::Title($fore) -ne "UDA Key Target (test)") {
-    throw "foreground title is not the approved target"
-  }
-  if ([AcceptanceTicketNative]::Title([IntPtr][int64]$Target.hwnd) -ne $Target.title) {
-    throw "target title changed after authorization"
-  }
-}
-
-function Assert-AcceptanceTicket {
-  param(
-    [Parameter(Mandatory)][string]$Path,
-    [Parameter(Mandatory)][string]$Action,
-    [string]$Scenario = "",
-    [Parameter(Mandatory)]$Target,
-    $Coordinate = $null,
-    [switch]$RequirePoint
-  )
-  $grant = Read-AcceptanceTicketFile $Path
-  Assert-AcceptanceTargetLive $Target
-  $check = Test-AcceptanceTicketGrant -Grant $grant -Action $Action -Scenario $Scenario `
-    -Target $Target -Coordinate $Coordinate -RequirePoint:$RequirePoint `
-    -Cancelled:(Test-AcceptanceCancelled)
-  if (-not $check.Ok) { throw $check.Reason }
-  return $grant
-}
-
-function Use-AcceptanceTicket {
-  param(
-    [string]$Ticket,
-    [Parameter(Mandatory)][string]$Action,
-    [string]$Scenario = "",
-    [string]$ReadyFile = "keytarget.ready.json",
-    [int]$ClientX = 0,
-    [int]$ClientY = 0,
-    [switch]$RequirePoint
-  )
-  function Refuse([string]$message) {
-    [Console]::Error.WriteLine("TICKET FAILED: $message")
-    [Console]::Error.Flush()
-    exit 11
-  }
-  if (-not $Ticket) { Refuse "direct sender invocation is disabled; use Invoke-GatedInput.ps1" }
-  if ($Scenario -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$') { Refuse "scenario id is invalid" }
-  $grant = $null
-  try {
-    $grant = Read-AcceptanceTicketFile $Ticket
-    $target = Get-AcceptanceTargetInfo $ReadyFile
-    $coordinate = if ($RequirePoint) { @{ mode = "window"; x = $ClientX; y = $ClientY } } else { $null }
-    Assert-AcceptanceTargetLive $target
-    $check = Test-AcceptanceTicketGrant -Grant $grant -Action $Action -Scenario $Scenario -Target $target `
-      -Coordinate $coordinate -RequirePoint:$RequirePoint `
-      -Cancelled:(Test-AcceptanceCancelled)
-    if (-not $check.Ok) {
-      if ($check.Reason -eq "ticket has expired") { Consume-AcceptanceTicketFile $Ticket | Out-Null }
-      Refuse $check.Reason
-    }
-  } catch {
-    Refuse $_.Exception.Message
-  }
-
-  # Consume before any input. A failure after this point cannot reuse the ticket.
-  if (-not (Consume-AcceptanceTicketFile $Ticket)) {
-    Refuse "ticket is missing, stale, or already used"
-  }
-  return $grant
 }

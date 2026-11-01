@@ -1,19 +1,29 @@
+# Read-only UI Automation diagnostics plus bounded page navigation.
+#
+# Phase 4A.4 removes the generic `click` and `set` actions: invoking a Start button or
+# changing a hotkey through UIA could start real input outside the authorization gate.
+# Only page navigation is allowed as a non-input UI action, and its labels are fixed.
 param(
-  [Parameter(Mandatory = $true)][string]$Action,
+  [string]$Action = "",
   [string]$Page = "",
   [string]$Name = "",
-  [string]$Value = "",
-  # Semicolon-separated "label=value" pairs for -Action set.
-  [string]$Pairs = "",
-  # AutomationId for -Action id.
   [string]$Id = "",
-  # Regex filter for -Action dump / ids.
   [string]$Filter = "",
-  # Window title to target; defaults to the app window.
   [string]$Window = "Universal Desktop Automation"
 )
 
 $ErrorActionPreference = "Stop"
+$allowedActions = @("nav", "get", "state", "id", "ids", "dump")
+$allowedPages = @("Dashboard", "Auto Clicker", "Key Presser", "Macros", "Workflows", "Settings")
+if ($Action -notin $allowedActions) {
+  Write-Output "ERROR: action '$Action' is not a read-only diagnostic"
+  exit 9
+}
+if ($Action -eq "nav" -and $Page -notin $allowedPages) {
+  Write-Output "ERROR: navigation label '$Page' is not in the allowlist"
+  exit 9
+}
+
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 
@@ -23,8 +33,6 @@ $win = $root.FindFirst([System.Windows.Automation.TreeScope]::Children,
   (New-Object System.Windows.Automation.PropertyCondition($AEC::NameProperty, $Window)))
 if (-not $win) { Write-Output "ERROR: window '$Window' not found"; exit 2 }
 
-# WebView2 raises transient COM timeouts on tree walks right after a foreground change,
-# so every lookup retries before giving up.
 function Invoke-WithRetry([scriptblock]$op, [string]$what) {
   for ($attempt = 1; $attempt -le 4; $attempt++) {
     try { return & $op } catch {
@@ -54,48 +62,13 @@ function Find-Input([string]$n) {
   return $null
 }
 
-function Set-Control([string]$n, [string]$v) {
-  $el = Find-Input $n
-  if (-not $el) { return "MISSING: $n" }
-  if ($el.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$null)) {
-    Invoke-WithRetry { $el.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($v) } "set '$n'"
-    return "set '$n' = $v"
-  }
-  if ($el.TryGetCurrentPattern([System.Windows.Automation.SelectionPattern]::Pattern, [ref]$null)) {
-    # A closed combo box: expand it, pick the item whose name matches, collapse.
-    Invoke-WithRetry { $el.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Expand() } "expand '$n'"
-    Start-Sleep -Milliseconds 250
-    $item = Find-ByName $v ([System.Windows.Automation.ControlType]::ListItem)
-    if (-not $item) { $item = Find-ByName $v $null }
-    if (-not $item) { return "MISSING option: $v (for '$n')" }
-    Invoke-WithRetry { $item.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select() } "select '$v'"
-    Start-Sleep -Milliseconds 150
-    Invoke-WithRetry { $el.GetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern).Collapse() } "collapse '$n'"
-    return "selected '$v' in '$n'"
-  }
-  return "NO PATTERN: $n"
-}
-
 switch ($Action) {
   "nav" {
     $b = Find-ByName $Page ([System.Windows.Automation.ControlType]::Button)
     if (-not $b) { Write-Output "ERROR: nav '$Page' not found"; exit 3 }
+    if ($b.Current.Name -ne $Page) { Write-Output "ERROR: navigation identity changed"; exit 3 }
     Invoke-WithRetry { $b.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() } "nav $Page"
     Write-Output "navigated to $Page"
-  }
-  "click" {
-    $b = Find-ByName $Name ([System.Windows.Automation.ControlType]::Button)
-    if (-not $b) { Write-Output "ERROR: button '$Name' not found"; exit 4 }
-    $enabled = $b.Current.IsEnabled
-    Invoke-WithRetry { $b.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke() } "click $Name"
-    Write-Output ("clicked $Name (enabled={0})" -f $enabled)
-  }
-  "set" {
-    foreach ($pair in $Pairs.Split(";")) {
-      if (-not $pair.Trim()) { continue }
-      $parts = $pair.Split("=", 2)
-      Write-Output (Set-Control $parts[0].Trim() $parts[1].Trim())
-    }
   }
   "get" {
     $el = Find-Input $Name
@@ -107,8 +80,6 @@ switch ($Action) {
     Write-Output ("value('{0}') = '{1}'" -f $Name, $val)
   }
   "state" {
-    # Execution panel: the "State" caption and its value are siblings, so the value is
-    # the nearest following text element that is not one of the captions.
     foreach ($n in @("State", "Successful", "Failed")) {
       $node = Find-ByName $n ([System.Windows.Automation.ControlType]::Text)
       $text = "(not found)"
@@ -160,5 +131,4 @@ switch ($Action) {
     }
     Write-Output "--- $($all.Count) descendants, $shown shown"
   }
-  default { Write-Output "ERROR: unknown action '$Action'"; exit 9 }
 }

@@ -46,7 +46,43 @@ Workflows (workflows/)
   store.rs      one atomic versioned JSON file per workflow in the app config folder
 ```
 
-Persistence (`settings.rs`), the macro store (`macros/store.rs`), the workflow store (`workflows/store.rs`), hotkey registration (`hotkeys.rs`) and Start/Stop/Toggle dispatch (`shortcuts.rs`) are independent of the engines. `input/lease.rs` is the only shared state between the five things that can act on input; `input/safety.rs` is the one policy every one of them consults before a press.
+Persistent state (`settings.rs`), the macro store (`macros/store.rs`), the workflow store (`workflows/store.rs`), hotkey registration (`hotkeys.rs`) and Start/Stop/Toggle dispatch (`shortcuts.rs`) are independent of the engines. `input/lease.rs` is the only shared state between the five things that can act on input; `input/safety.rs` is the one policy every one of them consults before a press.
+
+## Acceptance harness layers (Phase 4A.4)
+
+The Windows acceptance harness is deliberately split into three source-level layers. The split
+exists because the Phase 4A.3 incident proved that a fail-open authorization call could fall
+through into native input when both operations lived in the same script body.
+
+```
+Layer A  AcceptanceTicket.ps1 + AcceptanceAuthorization.ps1
+         read-only target facts, scenario/action/payload validation, one-use ticket,
+         explicit authorization result. No input API and no window activation.
+                              │ complete result only
+                              ▼
+Layer B  AcceptanceExecution.ps1 + Invoke-GatedInput.ps1
+         envelope/ticket/cancellation/target/payload checks, explicit adapter injection,
+         one dispatch attempt, structured result. No native input declaration.
+                              │ adapter object
+                              ▼
+Layer C  NativeInputAdapter.ps1 (production) or tests/MockInputAdapter.ps1 (mock only)
+         native file is loaded only inside the authorized production execution block.
+```
+
+- **Authorization result, not a boolean convention.** A `UDA.AcceptanceAuthorization`
+  object records outcome, scenario, action, target identity, coordinate, payload, expiry,
+  consumed state and whether a dispatch was attempted. Execution rejects missing, malformed,
+  expired, unconsumed or already-attempted objects.
+- **One-use state is external.** Layer A mints a ticket, validates it, atomically renames it,
+  and returns a result with `Consumed = true`. The rename is the one-use arbitration point.
+- **No input in cleanup.** Execution has no `finally` dispatch path. A failure after the
+  permission point is reported; it does not send a “corrective” click or key.
+- **Testing cannot reach production input.** Every sender and the old activation helper are
+  terminal retirement shims. Tests source the authorization/execution libraries plus a mock
+  adapter, never `NativeInputAdapter.ps1` or `Invoke-GatedInput.ps1`. Static checks enforce
+  that boundary and run in the normal test suite.
+- **The app has its own safety path.** An acceptance authorization is not a substitute for
+  Rust target identity, foreground, point ownership, lease and dispatch-time checks.
 
 ## Development MCP
 
@@ -59,25 +95,25 @@ Freebuff
   │ MCP stdio (six validated tools)
   ▼
 uda-dev-mcp
-  │ Tauri invoke through cdp.mjs / existing harness scripts
+  │ read-only Tauri queries through the restricted cdp.mjs transport
   ▼
 debug app with a disposable UDA_TEST_DATA_DIR
-  │ workflow_run or workflow_simulate
+  │ workflow_simulate only
   ▼
-approved WinForms target (real input only)
+no OS input (simulation has no device and takes no lease)
 ```
 
 - **No second automation engine.** Validation is `workflow_validate`/`workflow_check`, simulation is
-  `workflow_simulate`, and real input is `workflow_run`. The MCP never calls an input device itself.
+  `workflow_simulate`; there is no real-input scenario. The MCP never calls an input device itself.
 - **Two read-only Rust commands support it.** `app_info` returns version, PID, debug flag, data root
   (debug builds only) and start time. `input_lease_status` returns the current lease owner. Neither
   can take, release or change anything.
 - **The development seam is debug-only.** `UDA_TEST_DATA_DIR` is compiled under
   `#[cfg(debug_assertions)]`; a release build keeps the original config-dir call site. The installer
   is not modified.
-- **Input safety stays in the app.** A real-input scenario must pass `Preflight.ps1`, find exactly
-  one foreground approved target, and acquire the app's existing target lock. The MCP never accepts
-  a PID, HWND or coordinate.
+- **Real input is not an MCP tool.** `real-branch-true` is a retired compatibility id that fails
+  before target access. A real acceptance action belongs to the reviewed PowerShell layers and the
+  live-session checklist, not to MCP. The MCP never accepts a PID, HWND or coordinate.
 - **Evidence and profiles are MCP-owned directories.** `tools/uda-dev-mcp/evidence/` and
   `work/` are ignored by git. Paths are resolved by real path, symlinks that escape are rejected,
   and the app's reported data root must be under `.uda-test/` or the MCP work root.

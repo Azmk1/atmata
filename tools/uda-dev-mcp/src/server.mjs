@@ -193,7 +193,7 @@ export function createServer({
     {
       title: "Run an allowlisted acceptance scenario",
       description:
-        "Run one fixed, bounded scenario against the debug app. Scenarios only use disposable profiles and approved workflow fixtures. Real-input scenarios require the existing target preflight and target lock.",
+        "Run one fixed, bounded, input-free scenario against the debug app. Scenarios only use disposable profiles and approved workflow fixtures; no scenario sends OS input or starts an automation engine.",
       inputSchema: {
         scenario: z.string(),
         parameters: z.record(z.string(), z.unknown()).optional(),

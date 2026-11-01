@@ -190,3 +190,17 @@ The positive window-relative click remains **blocked**: the approved target was 
 unrelated Roblox window held the foreground. No target was raised and no input was sent. Recorder,
 hotkey, disappearance/occlusion, Emergency Stop, restart persistence and soak acceptance remain
 open, so Phase 4A is still not signed off. Phase 4B has not started.
+
+## Phase 4A.4: fail-closed remediation and input isolation
+
+The Phase 4A.3 unintended-input incident was investigated and reproduced. The seven sender
+scripts and four native-capable helpers were retired at source; native dispatch now exists only in
+one production adapter reached through an explicit authorization object and injected execution
+adapter. Missing authorization, binder errors, non-terminating errors, malformed results, target
+changes, cancellation, adapter initialization failure and ticket replay all terminate before
+dispatch. A mock-only suite and static checks verify the boundary without a target.
+
+No live mouse, keyboard, hotkey, emergency-stop or focus test was run. Positive acceptance is still
+**Blocked** pending an explicitly isolated desktop and the readiness checklist. MCP real input
+remains retired; `cdp.mjs` and `App.ps1` mutation paths are restricted to read-only diagnostics and
+bounded navigation. Phase 4A is not signed off and Phase 4B has not started.

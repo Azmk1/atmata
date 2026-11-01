@@ -3,6 +3,14 @@
 Local, controlled tests for the real desktop app. Everything here sends input only to its own
 test windows, positioned by the scripts themselves. Never point it at another application.
 
+> **Phase 4A.4: live input is suspended.** No sender has a native path; native dispatch exists
+> only in `NativeInputAdapter.ps1` behind the three-layer gate. `SendClick.ps1`,
+> `SendCombo.ps1`, `SendShortcut.ps1`, `HoldShortcut.ps1`, `BarrierCancel.ps1`,
+> `EmergencyAfterHold.ps1`, `Activate.ps1`, `PositiveClick.ps1`, `EmergencyBurst.ps1` and
+> `HeldKeyTest.ps1` are terminal retirement shims. The tables and historical run notes below are
+> retained as evidence but are superseded. See **Phase 4A.4** at the end, `.uda-test/INCIDENT.md`
+> and `.uda-test/LIVE_ACCEPTANCE.md`.
+
 ## Why the app is driven over the devtools protocol
 
 Windows exposes a webview's accessibility tree to UI Automation, but WebView2 disables that tree
@@ -25,36 +33,36 @@ intended them.
 
 ## Files
 
-| File                     | Purpose                                                                                                                                                              |
-| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Dpi.ps1`                | Opts the calling script into physical screen coordinates (shared helper).                                                                                            |
-| `Diag.ps1`               | Prints the foreground window and window rects, for focus diagnosis.                                                                                                  |
-| `Activate.ps1`           | Brings a named window to the foreground and verifies it with `GetForegroundWindow`.                                                                                  |
-| `KeyTarget.ps1`          | WinForms window that logs key-down/key-up with modifiers and timestamps, mouse clicks with client points, and focus activation/deactivation.                         |
-| `ClickTarget.ps1`        | WinForms window that logs every mouse click with the button and client point.                                                                                        |
-| `KeyState.ps1`           | Reports whether keys are currently held down at the OS level.                                                                                                        |
-| `ReleaseKeys.ps1`        | Releases leftover modifiers after an intentional hard kill.                                                                                                          |
-| `SendClick.ps1`          | Sends a real click at physical coordinates.                                                                                                                          |
-| `SendCombo.ps1`          | Sends a real modifier+key combination (used for global hotkeys).                                                                                                     |
-| `cdp.mjs`                | Devtools driver: `ready`, `nav`, `click`, `set`, `text`, `state`, `soak`, `shot`, `evalfile`, `connect`, `selectNode`, `drag`, `wheel`, `wf`.                        |
-| `App.ps1`                | UI Automation helper (`dump`, `ids`, `state`). Kept for inspecting the accessibility tree; not used for the main runs, because WebView2 drops that tree mid-session. |
-| `SendShortcut.ps1`       | Sends the default emergency-stop combination.                                                                                                                        |
-| `SnapWindow.ps1`         | Saves a PNG of the app window (screen capture; can be covered by another window).                                                                                    |
-| `ResizeApp.ps1`          | Resizes the app window to a logical client size, for laptop and minimum-size checks.                                                                                 |
-| `Preflight.ps1`          | Phase 3A safety gate: verifies the target process, window, geometry, ownership of every click point and foreground, then raises the target. Refuses on any mismatch. |
-| `RaiseTarget.ps1`        | Raises the verified target with window management only (no injected input). Invoked by `Preflight.ps1`.                                                              |
-| `RestoreTarget.ps1`      | Moves the test target back to its approved rectangle after the desktop moves it (no activation).                                                                     |
-| `HeldKeyTest.ps1`        | Measures held-key release on emergency stop or graceful close from the target's own timestamps.                                                                      |
-| `SafetyCancelTest.ps1`   | Measures cancellation during a held macro key and Stop during a long Delay.                                                                                          |
-| `SoakTest.ps1`           | Measures app threads, handles and private memory around a burst of repeated workflow runs.                                                                           |
-| `CloseApp.ps1`           | Posts `WM_CLOSE` and waits (bounded) for a normal exit.                                                                                                              |
-| `HoldShortcut.ps1`       | Holds a shortcut's modifiers for a measured time and fires its main key, for barrier tests. Refuses unless the approved target is foreground.                        |
-| `BarrierCancel.ps1`      | Sends the Stop or Emergency Stop chord while a hotkey start is waiting at the barrier. Refuses unless the approved target is foreground.                             |
-| `FocusAfterHold.ps1`     | Waits for a held key in the target log, then focuses the second approved target (window management only).                                                            |
-| `EmergencyAfterHold.ps1` | Waits for a held `E`, rechecks the target's foreground, then sends the emergency chord and records timestamps.                                                       |
-| `ForeignOverlay.ps1`     | A non-activating topmost test window used to cover a click point, for occlusion tests.                                                                               |
-| `Watch.ps1`              | Read-only sampling of foreground and point ownership during a run; reports every violation.                                                                          |
-| `CloseTarget.ps1`        | Posts `WM_CLOSE` to the approved test target and waits (bounded) for it to exit.                                                                                     |
+| File                     | Purpose                                                                                                                                                           |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Dpi.ps1`                | Opts the calling script into physical screen coordinates (shared helper).                                                                                         |
+| `Diag.ps1`               | Prints the foreground window and window rects, for focus diagnosis.                                                                                               |
+| `Activate.ps1`           | **Retired in 4A.4.** No activation, click or ALT fallback; exits 25. Use `ForegroundStatus.ps1` read-only.                                                        |
+| `KeyTarget.ps1`          | WinForms window that logs key-down/key-up with modifiers and timestamps, mouse clicks with client points, and focus activation/deactivation.                      |
+| `ClickTarget.ps1`        | WinForms window that logs every mouse click with the button and client point.                                                                                     |
+| `KeyState.ps1`           | Reports whether keys are currently held down at the OS level.                                                                                                     |
+| `ReleaseKeys.ps1`        | Releases leftover modifiers after an intentional hard kill.                                                                                                       |
+| `SendClick.ps1`          | **Retired in 4A.4.** No native code; exits 25. Production dispatch is only through the adapter.                                                                   |
+| `SendCombo.ps1`          | **Retired in 4A.4.** No native code; exits 25.                                                                                                                    |
+| `cdp.mjs`                | Restricted devtools diagnostics: `ready`, `nav`, `text`, `state`, `wf`, `shot`, `getLabel`, `wait`, and guarded read-only `eval`. Mutation commands are disabled. |
+| `App.ps1`                | Read-only UI Automation (`dump`, `ids`, `state`, `get`, `id`) plus fixed page navigation. `click`, `set` and event invocation paths are removed.                  |
+| `SendShortcut.ps1`       | **Retired in 4A.4.** No native code; exits 25.                                                                                                                    |
+| `SnapWindow.ps1`         | Saves a PNG of the app window (screen capture; can be covered by another window).                                                                                 |
+| `ResizeApp.ps1`          | Resizes the app window to a logical client size, for laptop and minimum-size checks.                                                                              |
+| `Preflight.ps1`          | Historical Phase 3A preflight. It still raises the verified target; the 4A.4 authorization layer does not call it. Do not run it during the suspended-live phase. |
+| `RaiseTarget.ps1`        | Raises the verified target with window management only (no injected input). Invoked by `Preflight.ps1`.                                                           |
+| `RestoreTarget.ps1`      | Moves the test target back to its approved rectangle after the desktop moves it (no activation).                                                                  |
+| `HeldKeyTest.ps1`        | **Retired in 4A.4.** No CDP start and no input; exits 25.                                                                                                         |
+| `SafetyCancelTest.ps1`   | Measures cancellation during a held macro key and Stop during a long Delay.                                                                                       |
+| `SoakTest.ps1`           | Measures app threads, handles and private memory around a burst of repeated workflow runs.                                                                        |
+| `CloseApp.ps1`           | Posts `WM_CLOSE` and waits (bounded) for a normal exit.                                                                                                           |
+| `HoldShortcut.ps1`       | **Retired in 4A.4.** No native code; exits 25.                                                                                                                    |
+| `BarrierCancel.ps1`      | **Retired in 4A.4.** No native code; exits 25.                                                                                                                    |
+| `FocusAfterHold.ps1`     | Waits for a held key in the target log, then focuses the second approved target (window management only).                                                         |
+| `EmergencyAfterHold.ps1` | **Retired in 4A.4.** No native code; exits 25.                                                                                                                    |
+| `ForeignOverlay.ps1`     | A non-activating topmost test window used to cover a click point, for occlusion tests.                                                                            |
+| `Watch.ps1`              | Read-only sampling of foreground and point ownership during a run; reports every violation.                                                                       |
+| `CloseTarget.ps1`        | Posts `WM_CLOSE` to the approved test target and waits (bounded) for it to exit.                                                                                  |
 
 Run the driver as `node cdp.mjs <command> ...` from this directory. Wrap calls with `timeout`
 so a wedged webview can never hang a test run.
@@ -67,7 +75,7 @@ so a wedged webview can never hang a test run.
 4. Drive the app with `cdp.mjs`, then compare the target's log with the configured values.
 5. Check `KeyState.ps1` after every stop or emergency stop: nothing may be left down.
 
-## What can send input, and where it can go
+## What could send input through Phase 4A.3 (historical)
 
 These scripts inject real input, so each one is bounded to a destination it can prove:
 
@@ -1379,7 +1387,7 @@ hold the foreground without touching that application. Automated checks remain v
 Direct no-ticket refusal evidence: `SendClick.ps1` and `SendCombo.ps1` both exited 11 before
 any target input. Invalid client point `(999,999)` failed preflight with no input.
 
-## Phase 4A.3: unified authorization and positive-attempt status
+## Phase 4A.3: unified authorization and positive-attempt status (historical; superseded by 4A.4)
 
 ### One boundary
 
@@ -1453,3 +1461,87 @@ makes the scenario optional at PowerShell binding time, refuses a missing/invali
 the function, sets `$ErrorActionPreference = 'Stop'` in every sender, and adds a negative-test
 interlock after authorization but before any native input declaration. The interlock exits 23; it
 can only refuse, never authorize. The corrected suite now passes without dispatching input.
+
+## Phase 4A.4: fail-closed remediation and input isolation
+
+### Incident and root cause
+
+The Phase 4A.3 repair was not sufficient because authorization and native dispatch still lived in
+the same sender scripts. A mandatory parameter's binding failure did not stop `SendCombo.ps1` or
+`SendShortcut.ps1`; they injected three chords into the unrelated foreground Roblox window. The
+full sequence, evidence path and architectural weakness are preserved in
+[`INCIDENT.md`](INCIDENT.md). The original log remains unmodified at
+`evidence/phase4a3-negative-test-incident.log`.
+
+### Three-layer boundary
+
+| Layer                            | Files                                                                       | Responsibility                                                                                                                              | Native input?              |
+| -------------------------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------- |
+| A — authorization                | `AcceptanceTicket.ps1`, `AcceptanceAuthorization.ps1`                       | Read-only target facts, scenario/action/payload validation, one-use ticket, typed result, cancellation and live foreground/point assessment | None                       |
+| B — execution                    | `AcceptanceExecution.ps1`, `Invoke-GatedInput.ps1`                          | Require the complete result and consumed ticket, recheck target/cancellation, inject one adapter, record the outcome                        | None                       |
+| C — testing / production adapter | `tests/MockInputAdapter.ps1` (tests), `NativeInputAdapter.ps1` (production) | Mock records hypothetical events; production is sourced only in the authorized execution block                                              | Mock none; production only |
+
+`AcceptanceAuthorization.ps1` returns a `UDA.AcceptanceAuthorization` object with outcome, code,
+reason, scenario, action, target identity, coordinate, payload, expiry, consumed state and a
+dispatch-attempt flag. Missing or invalid scenario/action, malformed JSON, a missing ticket, a
+target/coordinate mismatch, cancellation, expiry and exceptions all return refusal. Execution
+validates the whole envelope and the consumed ticket before it even initializes an adapter. It has
+no native declaration and no input-bearing cleanup path.
+
+The seven former senders, `Activate.ps1`, `PositiveClick.ps1`, `EmergencyBurst.ps1` and
+`HeldKeyTest.ps1` are now short terminal shims that contain no native code and exit 25. This removes
+the Phase 4A.3 code shape rather than relying on a preference or a guard flag. `ReleaseKeys.ps1`
+remains the one deliberate recovery exception: no parameters, fixed key-up only, no pointer or
+shortcut payload.
+
+### Mock-only tests
+
+`tests/FailClosed.Tests.ps1` uses `tests/MockInputAdapter.ps1` and never imports
+`NativeInputAdapter.ps1` or invokes `Invoke-GatedInput.ps1`. It covers complete authorization,
+refusal, null/malformed/string results, unconsumed/expired/already-attempted results, cancellation,
+target-verifier exceptions, changed process identity, missing adapter, a still-present ticket,
+invalid payload, missing executor, terminating authorization exception, non-terminating error, and
+the exact Phase 4A.3 mandatory-binding shape. Every refusal asserts zero mock events. A second
+dispatch with the same authorization object is refused.
+
+`static-safety.test.mjs` scans executable sources and enforces:
+
+- native APIs only in `NativeInputAdapter.ps1` and the fixed `ReleaseKeys.ps1`;
+- no test import of the adapter, production gate or native declarations;
+- no native/payload code in Layers A or B;
+- retirement shims have no native primitive;
+- recovery has no parameters and only key-up calls;
+- MCP has no real-input scenario or `workflow_run` call;
+- the production gate contains one adapter construction inside the authorized execution block.
+
+### Verified test counts (Phase 4A.4)
+
+| Suite                      | Result                                           |
+| -------------------------- | ------------------------------------------------ |
+| Authorization              | 27 passed, 0 failed                              |
+| Fail-closed mock           | 26 passed, 0 failed                              |
+| Sender retirement          | 26 passed, 0 failed                              |
+| Parser                     | 57 passed, 0 failed                              |
+| Static safety + cdp policy | 14 passed, 0 failed                              |
+| Node gate adapter          | 3 passed, 0 failed (run in the combined command) |
+
+These are input-free counts. No test in this table can reach the production adapter.
+
+### Live status
+
+No positive click, hotkey, emergency-stop injection, target launch, activation, focus change or
+live target manipulation was performed. Positive acceptance remains **Blocked** because no
+explicitly isolated desktop/VM is available and an unrelated foreground application was present
+in the last attempt. Use [`LIVE_ACCEPTANCE.md`](LIVE_ACCEPTANCE.md) only after review and explicit
+authorization; it is not permission to run now.
+
+### Remaining debug transport limits
+
+`cdp.mjs eval` is restricted to read-only expressions by a token guard that rejects known input
+commands (`workflow_run`, `clicker_start`, recorder/start paths), direct `.click()` calls and
+dispatch-event/mouse injection. This preserves the development MCP's read-only state and
+simulation queries. It is not a sandbox: a developer who can edit the driver or call the OS API
+directly is outside the supported-toolchain boundary. `evalfile`, UI mutation, webview mouse/key
+injection and soak are disabled. `App.ps1` no longer exposes `click` or `set`. `acceptance.mjs`
+depends on the disabled `evalfile`/UI-click surface and is therefore quarantined until it is
+rewritten against a dedicated read-only transport; it is not part of 4A.4 verification.

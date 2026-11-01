@@ -6,7 +6,8 @@ development harness, **not** a user-facing feature, a general desktop-control AP
 injection backend.
 
 The production application, its installer and the user profile are not modified. The MCP uses the
-existing Tauri commands, Rust workflow validator, target preflight and acceptance fixtures.
+existing read-only Tauri commands, the Rust workflow validator, the restricted cdp transport and
+input-free acceptance fixtures.
 
 ## What it can and cannot do
 
@@ -64,15 +65,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .uda-test/StartApp.ps1 `
 until the page is visible. `UDA_TEST_DATA_DIR` is compiled into debug builds only; a release build
 ignores it.
 
-For scenarios that use real input, start the approved target and leave it running:
-
-```bash
-powershell -NoProfile -ExecutionPolicy Bypass -File .uda-test/KeyTarget.ps1
-```
-
-The target is a disposable WinForms window titled `UDA Key Target (test)`. The MCP does not start or
-focus it; `Preflight.ps1` verifies its PID, HWND, title, rectangle and point ownership, then raises
-it with window management only. Do not run another target over it.
+No target window is needed. The MCP has no real-input scenario in Phase 4A.4, so every scenario is
+read-only or input-free simulation. Do not start a target for an MCP run and do not use these
+scenarios as live acceptance.
 
 Check the server without an MCP client:
 
@@ -126,24 +121,24 @@ Evidence is limited to 256 KiB per run.
 
 Scenario IDs are fixed. Unknown IDs and any parameters are rejected before the app is touched.
 
-| Scenario                | Input      | Expected result                                                         |
-| ----------------------- | ---------- | ----------------------------------------------------------------------- |
-| `state`                 | none       | Debug app reports identity and idle state                               |
-| `validate-good`         | none       | Valid counted-loop fixture has no issues                                |
-| `validate-bad`          | none       | Missing-End fixture is rejected with an End-related issue               |
-| `schema-migration`      | none       | Schema-1 fixture stays readable and is not rewritten                    |
-| `dry-run-condition`     | none       | True branch runs once; False branch sends nothing; mode `simulation`    |
-| `dry-run-counted-loop`  | none       | Loop body runs exactly three times                                      |
-| `dry-run-variable-loop` | none       | Counter-driven loop reaches 3 and sends three key nodes (simulated)     |
-| `dry-run-nested-loop`   | none       | Outer 2 and inner 2 produce four delay completions                      |
-| `dry-run-macro`         | none       | Run Macro completes three times with no playback engine call            |
-| `profile-integrity`     | none       | A dry run leaves all 44 synthetic profile files byte-identical          |
-| `resource-soak`         | none       | 50 simulations complete, no lease is held, before/after resources match |
-| `real-branch-true`      | controlled | Exactly one `E` down/up at the target; `Q` is zero; mode `real`         |
+| Scenario                | Input | Expected result                                                         |
+| ----------------------- | ----- | ----------------------------------------------------------------------- |
+| `state`                 | none  | Debug app reports identity and idle state                               |
+| `validate-good`         | none  | Valid counted-loop fixture has no issues                                |
+| `validate-bad`          | none  | Missing-End fixture is rejected with an End-related issue               |
+| `schema-migration`      | none  | Schema-1 fixture stays readable and is not rewritten                    |
+| `dry-run-condition`     | none  | True branch runs once; False branch sends nothing; mode `simulation`    |
+| `dry-run-counted-loop`  | none  | Loop body runs exactly three times                                      |
+| `dry-run-variable-loop` | none  | Counter-driven loop reaches 3 and sends three key nodes (simulated)     |
+| `dry-run-nested-loop`   | none  | Outer 2 and inner 2 produce four delay completions                      |
+| `dry-run-macro`         | none  | Run Macro completes three times with no playback engine call            |
+| `profile-integrity`     | none  | A dry run leaves all 44 synthetic profile files byte-identical          |
+| `resource-soak`         | none  | 50 simulations complete, no lease is held, before/after resources match |
+| `real-branch-true`      | none  | Retired compatibility id; fails before target access and sends nothing  |
 
-`real-branch-true` is the only real-input scenario. It requires the approved target, a passing
-preflight, a successful target lock, and the target as the single foreground match. It refuses
-otherwise. It does not accept a PID, HWND or coordinates.
+`real-branch-true` sends no input. It is retained only so an older client receives a clear retired
+error rather than an unknown-scenario answer. There is no MCP scenario that starts an automation
+engine, requests a target, raises a window or accepts a coordinate.
 
 ## Evidence
 
@@ -163,11 +158,12 @@ Freebuff
   │ MCP stdio (six validated tools)
   ▼
 tools/uda-dev-mcp
-  │ existing Tauri invoke / acceptance scripts
+  │ read-only Tauri queries through the restricted cdp transport
   ▼
-debug app (synthetic profile) ──► approved WinForms target
-  │
-  └─ no access to the production installer or the real user profile
+debug app (synthetic profile)
+  │ workflow_simulate only
+  ▼
+no OS input (simulation has no device and takes no lease)
 ```
 
 - Freebuff can choose only a tool, an allowlisted scenario ID, a fixture name, a bounded document,
@@ -176,21 +172,21 @@ debug app (synthetic profile) ──► approved WinForms target
   root are rejected. Evidence and profiles are created only under their own roots.
 - The MCP has no HTTP listener, no remote calls, no shell tool, no dynamic script tool and no
   process-termination tool. It runs as an ordinary child of the MCP client.
-- The target preflight is the same code used by the Phase 3 acceptance harness. It fails closed.
+- Real input belongs to the canonical PowerShell harness, not the MCP. The former target preflight
+  and real-input scenario are retired from this package; no MCP tool can request a target.
 - Simulation cannot fall through to real input: `workflow_simulate` has no device and never calls
   the macro playback engine.
-- The app and target are started outside the MCP and therefore are never claimed as MCP-owned. The
+- The app is started outside the MCP and is therefore never claimed as MCP-owned. The
   cleanup tool stops only the active workflow and releases the lock recorded in the current MCP
   session. A restarted MCP cannot claim an earlier process or run.
 
 ## Tests and measurements
 
 ```bash
-cd tools/uda-dev-mcp && npm test       # 38 unit/security tests, no app needed
+cd tools/uda-dev-mcp && npm test       # unit/security tests, no app needed
 node scripts/probe.mjs                 # protocol discovery and six schemas
 node scripts/check-fixtures.mjs        # every fixture against the live Rust planner
 node scripts/run-acceptance.mjs        # input-free scenarios
-node scripts/run-acceptance.mjs real-branch-true
 node scripts/bench.mjs                 # 50 state reads, 20 validations, 20 dry runs
 ```
 
@@ -216,29 +212,31 @@ queries, not by the MCP process. The dry-run latency includes app-side polling u
 | `APP_NOT_RUNNING`            | Vite or the debug app is down, or the devtools port is closed. Start the app with `StartApp.ps1`.     |
 | `UNSUPPORTED_PLATFORM`       | A release build is running. `uda_run_test` requires the debug build with `app_info`.                  |
 | `REAL_PROFILE_WRITE_REFUSED` | The app is using the real profile. Close it and launch with `UDA_TEST_DATA_DIR` under this tool.      |
-| `PREFLIGHT_FAILED`           | The target is missing, not foreground, occluded, or outside its expected rectangle. Read the detail.  |
-| `TARGET_NOT_FOREGROUND`      | Another window owns the target's point or the target list has zero/multiple matches. Do not click it. |
 | `EVIDENCE_NOT_FOUND`         | The run ID is unknown, belongs to an earlier MCP process, or the evidence was deleted.                |
 | `CLEANUP_REFUSED`            | The requested run is not active, or `closeApp` was asked for an app this MCP did not launch.          |
 | Tools absent in Freebuff     | The session started before `.agents/mcp.json` existed or repository agents were not trusted. Restart. |
 
 ## Limitations
 
-- Windows only, because the app, target preflight and WebView2 measurements are Windows-specific.
+- Windows only, because the app and WebView2 measurements are Windows-specific.
 - Debug build only for `uda_run_test`; `uda_get_state` and validation can report a running release
   build but cannot use the synthetic-profile guarantee.
-- The app and target must already be running. The MCP deliberately has no launch or arbitrary
+- The app must already be running. The MCP deliberately has no launch or arbitrary
   process-control tool.
 - No evidence retention policy beyond the 256 KiB per-run limit; the evidence directory grows until
   it is pruned manually. It is ignored by git.
-- The real-input scenario uses one fixed fixture and one approved target. It is not a general
-  desktop automation driver.
+- The MCP is not a desktop automation driver. It can read, validate and simulate, but cannot start
+  an automation engine, inject OS input or manipulate a window.
 - A Freebuff Desktop session that was already running when the project MCP entry was added must be
   restarted before its tool list includes `Uda-Dev`.
 
 ## Real-input authorization
 
-A real-input scenario now authorizes one action through an in-memory, one-use, 15-second ticket
-bound to the preflight's scenario, target HWND/PID/title and coordinate. The gate has its own tests
-for failed, stale, target-mismatched, coordinate-mismatched, superseded and interrupted runs. It
-does not add a general-purpose input or shell tool.
+Phase 4A.4 removes real input from the MCP entirely. `real-branch-true` is retired before target
+access. Real acceptance now belongs to the three-layer PowerShell boundary documented in
+`.uda-test/README.md`, `.uda-test/INCIDENT.md` and `.uda-test/LIVE_ACCEPTANCE.md`.
+
+The MCP's own read-only calls use `cdp.mjs eval` with a Phase 4A.4 token guard that rejects known
+input commands and direct UI interactions. `evalfile`, UI mutation and soak commands are disabled.
+That guard is a supported-interface restriction, not a sandbox against a developer who edits the
+driver or calls Windows APIs directly.

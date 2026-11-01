@@ -1,0 +1,253 @@
+# Mock-only fail-closed suite. It never invokes a sender, the production entrypoint or
+# the native adapter. Every "dispatch count" below is an in-memory mock event.
+
+$root = Split-Path -Parent $PSScriptRoot
+. (Join-Path $root "AcceptanceTicket.ps1")
+. (Join-Path $root "AcceptanceAuthorization.ps1")
+. (Join-Path $root "AcceptanceExecution.ps1")
+. (Join-Path $PSScriptRoot "MockInputAdapter.ps1")
+
+$script:passed = 0
+$script:failed = 0
+$script:target = [pscustomobject]@{
+  hwnd = 424242
+  pid = 4242
+  title = "UDA Key Target (test)"
+  creationTime = 1700000000000
+}
+$script:point = [pscustomobject]@{ mode = "window"; x = 100; y = 100 }
+
+function Check([string]$name, [bool]$condition, [string]$detail = "") {
+  if ($condition) {
+    $script:passed += 1
+    Write-Output "PASS $name"
+  } else {
+    $script:failed += 1
+    Write-Output "FAIL $name $detail"
+  }
+}
+
+function New-TestAuthorization {
+  param(
+    [string]$Outcome = "authorized",
+    [bool]$Consumed = $true,
+    [bool]$DispatchAttempted = $false,
+    [long]$ExpiresAt = 0,
+    [string]$Action = "click"
+  )
+  if ($ExpiresAt -le 0) { $ExpiresAt = (Get-AcceptanceNowMs) + 5000 }
+  $coordinate = if ($Action -eq "click") { $script:point } else { $null }
+  $auth = New-AcceptanceAuthorizationResult -Outcome $Outcome -Code $(if ($Outcome -eq "authorized") { "AUTHORIZED" } else { "REFUSED" }) `
+    -Reason $(if ($Outcome -eq "authorized") { "authorized" } else { "test refusal" }) `
+    -Scenario "mock-scenario" -Action $Action -ReadyFile "keytarget.ready.json" `
+    -TicketPath (Join-Path $root ".tickets/fake-$([Guid]::NewGuid().ToString('N')).json") `
+    -Nonce ([Guid]::NewGuid().ToString("N")) -Target $script:target -Coordinate $coordinate `
+    -Payload ([pscustomobject]@{ button = "left"; combo = "Ctrl+Alt+F2"; holdMs = 0; repeats = 1; mode = "stop"; logFile = "lock-keys.log"; timeoutMs = 1000 }) `
+    -IssuedAt ((Get-AcceptanceNowMs) - 1000) -ExpiresAt $ExpiresAt -Consumed $Consumed
+  $auth.DispatchAttempted = $DispatchAttempted
+  $auth
+}
+
+function Invoke-MockExecution {
+  param($Authorization, $Adapter, [scriptblock]$Verifier = $null, [scriptblock]$Cancellation = $null)
+  if ($null -eq $Verifier) {
+    $Verifier = { param($auth) [pscustomobject]@{ Ok = $true; Reason = ""; Target = $script:target } }
+  }
+  if ($null -eq $Cancellation) { $Cancellation = { $false } }
+  Invoke-AcceptanceExecution -Authorization $Authorization -Adapter $Adapter `
+    -TargetVerifier $Verifier -CancellationProvider $Cancellation
+}
+
+# ---------------------------------------------------------------- success path
+$mock = New-MockInputAdapter
+$auth = New-TestAuthorization
+$result = Invoke-MockExecution $auth $mock
+Check "a complete authorization dispatches exactly once" (
+  $result.Dispatched -and $result.ExitCode -eq 0 -and $mock.Attempts -eq 1 -and $mock.Events.Count -eq 1
+) "dispatched=$($result.Dispatched) attempts=$($mock.Attempts) reason=$($result.Reason)"
+Check "the mock records the bound action, target and coordinate" (
+  $mock.Events[0].Action -eq "click" -and
+  $mock.Events[0].Target.hwnd -eq 424242 -and
+  $mock.Events[0].Coordinate.x -eq 100
+)
+
+$replay = Invoke-MockExecution $auth $mock
+Check "the same authorization object cannot dispatch twice" (
+  (-not $replay.Dispatched) -and $mock.Attempts -eq 1
+) "dispatched=$($replay.Dispatched) attempts=$($mock.Attempts)"
+
+# ------------------------------------------------------- authorization failures
+$cases = @(
+  @{ Name = "a refusal result"; Auth = (New-TestAuthorization -Outcome "refused") },
+  @{ Name = "a null authorization"; Auth = $null },
+  @{ Name = "a malformed string authorization"; Auth = "authorized" },
+  @{ Name = "an unconsumed authorization"; Auth = (New-TestAuthorization -Consumed $false) },
+  @{ Name = "an expired authorization"; Auth = (New-TestAuthorization -ExpiresAt ((Get-AcceptanceNowMs) - 1)) },
+  @{ Name = "an authorization already marked dispatched"; Auth = (New-TestAuthorization -DispatchAttempted $true) }
+)
+foreach ($case in $cases) {
+  $caseMock = New-MockInputAdapter
+  $caseResult = Invoke-MockExecution $case.Auth $caseMock
+  Check "$($case.Name) dispatches nothing" (
+    (-not $caseResult.Dispatched) -and $caseMock.Attempts -eq 0
+  ) "dispatched=$($caseResult.Dispatched) attempts=$($caseMock.Attempts) reason=$($caseResult.Reason)"
+}
+
+$cancelMock = New-MockInputAdapter
+$cancelResult = Invoke-MockExecution (New-TestAuthorization) $cancelMock -Cancellation { $true }
+Check "cancellation after authorization prevents dispatch" (
+  (-not $cancelResult.Dispatched) -and $cancelMock.Attempts -eq 0 -and $cancelResult.Code -eq "CANCELLED"
+)
+
+$throwMock = New-MockInputAdapter
+$throwResult = Invoke-MockExecution (New-TestAuthorization) $throwMock -Verifier { throw "target helper failed" }
+Check "a target verifier exception prevents dispatch" (
+  (-not $throwResult.Dispatched) -and $throwMock.Attempts -eq 0
+) "attempts=$($throwMock.Attempts)"
+
+$nullVerifierMock = New-MockInputAdapter
+$nullVerifierResult = Invoke-MockExecution (New-TestAuthorization) $nullVerifierMock -Verifier { $null }
+Check "a target verifier returning nothing prevents dispatch" (
+  (-not $nullVerifierResult.Dispatched) -and $nullVerifierMock.Attempts -eq 0
+)
+
+$changedTarget = [pscustomobject]@{ hwnd = 424242; pid = 4242; title = $script:target.title; creationTime = 1700000000001 }
+$mismatchMock = New-MockInputAdapter
+$mismatchResult = Invoke-MockExecution (New-TestAuthorization) $mismatchMock -Verifier {
+  param($auth) [pscustomobject]@{ Ok = $true; Reason = ""; Target = $changedTarget }
+}
+Check "a changed process creation identity prevents dispatch" (
+  (-not $mismatchResult.Dispatched) -and $mismatchMock.Attempts -eq 0 -and $mismatchResult.Code -eq "TARGET_CHANGED"
+)
+
+$adapterNullMock = New-MockInputAdapter
+$adapterNullResult = Invoke-MockExecution (New-TestAuthorization) $null
+Check "an unavailable input adapter prevents dispatch" (
+  (-not $adapterNullResult.Dispatched) -and $adapterNullResult.Code -eq "ADAPTER_UNAVAILABLE" -and
+  $adapterNullMock.Attempts -eq 0
+)
+
+$ticketDir = Join-Path $root ".tickets"
+New-Item -ItemType Directory -Path $ticketDir -Force | Out-Null
+$presentTicket = Join-Path $ticketDir "present-$([Guid]::NewGuid().ToString('N')).json"
+[IO.File]::WriteAllText($presentTicket, "{}")
+$presentAuth = New-TestAuthorization
+$presentAuth.TicketPath = $presentTicket
+$presentMock = New-MockInputAdapter
+$presentResult = Invoke-MockExecution $presentAuth $presentMock
+Remove-Item -LiteralPath $presentTicket -Force -ErrorAction SilentlyContinue
+Check "an unconsumed ticket file prevents dispatch" (
+  (-not $presentResult.Dispatched) -and $presentMock.Attempts -eq 0 -and $presentResult.Code -eq "TICKET_NOT_CONSUMED"
+)
+
+$badPayloadAuth = New-TestAuthorization
+$badPayloadAuth.Payload.button = "fourth"
+$badPayloadMock = New-MockInputAdapter
+$badPayloadResult = Invoke-MockExecution $badPayloadAuth $badPayloadMock
+Check "an invalid payload prevents dispatch" (
+  (-not $badPayloadResult.Dispatched) -and $badPayloadMock.Attempts -eq 0 -and $badPayloadResult.Code -eq "PAYLOAD_REFUSED"
+)
+
+# ---------------------------------------------------------------- gate failures
+$never = { $script:gateExecuted = $true; [pscustomobject]@{ Dispatched = $true } }
+
+$script:gateExecuted = $false
+$gateRefusal = Invoke-AcceptanceGate -Authorize { New-AcceptanceRefusal "TEST" "refused" } -Execute $never
+Check "a refusal result never invokes the execution block" (
+  (-not $gateRefusal.Dispatched) -and -not $script:gateExecuted
+)
+
+$script:gateExecuted = $false
+$gateThrow = Invoke-AcceptanceGate -Authorize { throw "authorization exploded" } -Execute $never
+Check "a terminating authorization exception never invokes execution" (
+  (-not $gateThrow.Dispatched) -and -not $script:gateExecuted
+)
+
+$script:gateExecuted = $false
+$gateNull = Invoke-AcceptanceGate -Authorize { $null } -Execute $never
+Check "missing authorization output never invokes execution" (
+  (-not $gateNull.Dispatched) -and -not $script:gateExecuted
+)
+
+$script:gateExecuted = $false
+$gateString = Invoke-AcceptanceGate -Authorize { "OK" } -Execute $never
+Check "unexpected string output is not authorization" (
+  (-not $gateString.Dispatched) -and -not $script:gateExecuted
+)
+
+$script:gateExecuted = $false
+$oldEap = $ErrorActionPreference
+try {
+  $ErrorActionPreference = "Continue"
+  $Error.Clear()
+  $gateNonTerminating = Invoke-AcceptanceGate -Authorize {
+    Write-Error "a non-terminating helper error"
+    $null
+  } -Execute $never
+  $nonTerminatingSeen = @($Error | Where-Object { $_.Exception.Message -match "non-terminating helper error" }).Count -gt 0
+} finally {
+  $ErrorActionPreference = $oldEap
+}
+Check "a non-terminating authorization error never invokes execution" (
+  (-not $gateNonTerminating.Dispatched) -and -not $script:gateExecuted -and $nonTerminatingSeen
+)
+
+# This reproduces the exact Phase 4A.3 shape: a mandatory [string] parameter receives an
+# empty scenario and the gate receives no authorization object. Depending on PowerShell's
+# invocation scope the binder error can be terminating or non-terminating; both are tested
+# here and in the preceding Write-Error case. Either way execution must not run.
+$script:gateExecuted = $false
+$oldEap = $ErrorActionPreference
+try {
+  $ErrorActionPreference = "Continue"
+  $Error.Clear()
+  $bindingRegression = Invoke-AcceptanceGate -Authorize {
+    function Invoke-LegacyMandatoryGate {
+      param(
+        [Parameter(Mandatory)][ValidateNotNullOrEmpty()][string]$Scenario,
+        [string]$Action = "combo"
+      )
+      [pscustomobject]@{ Kind = "LegacyGrant"; Scenario = $Scenario; Action = $Action }
+    }
+    Invoke-LegacyMandatoryGate -Scenario "" -Action "combo"
+  } -Execute {
+    param($auth)
+    $script:gateExecuted = $true
+    $mock.Dispatch($null)
+    [pscustomobject]@{ Dispatched = $true }
+  }
+  $bindingErrorSeen = @($Error | Where-Object {
+      $_.FullyQualifiedErrorId -match "ParameterArgumentValidationErrorEmptyStringNotAllowed"
+    }).Count -gt 0
+  $binderRefused = $bindingErrorSeen -or
+    $bindingRegression.Code -eq "AUTHORIZATION_EXCEPTION" -and
+    $bindingRegression.Reason -match "Cannot validate argument|Cannot bind argument|empty string"
+} finally {
+  $ErrorActionPreference = $oldEap
+}
+Check "the exact 4A.3 mandatory-binding failure cannot reach dispatch" (
+  (-not $bindingRegression.Dispatched) -and -not $script:gateExecuted -and $binderRefused
+) "dispatched=$($bindingRegression.Dispatched) execution=$($script:gateExecuted) bindingError=$($bindingErrorSeen) code=$($bindingRegression.Code) reason=$($bindingRegression.Reason)"
+
+$script:gateExecuted = $false
+$gateMissingExecute = Invoke-AcceptanceGate -Authorize { New-TestAuthorization }
+Check "a missing execution block is refused" (
+  (-not $gateMissingExecute.Dispatched) -and $gateMissingExecute.Code -eq "GATE_NOT_WIRED"
+)
+
+$emptyScenario = Invoke-AcceptanceAuthorization -Scenario "" -Action "click" -Payload ([pscustomobject]@{ button = "left" })
+Check "the production authorizer refuses an empty scenario before target access" (
+  (Test-AcceptanceAuthorizationRefused $emptyScenario) -and $emptyScenario.Code -eq "INVALID_SCENARIO"
+)
+
+$emptyAction = Invoke-AcceptanceAuthorization -Scenario "mock-scenario" -Action "" -Payload ([pscustomobject]@{ button = "left" })
+Check "the production authorizer refuses a missing action before target access" (
+  (Test-AcceptanceAuthorizationRefused $emptyAction) -and $emptyAction.Code -eq "INVALID_ACTION"
+)
+
+$badCoordinate = Invoke-AcceptanceAuthorization -Scenario "mock-scenario" -Action "click" -Payload ([pscustomobject]@{ button = "left" })
+$coordinateCheck = Test-AcceptanceAuthorizedResult $badCoordinate
+Check "an authorization without dispatch safety is not accepted" (-not $coordinateCheck)
+
+Write-Output "FAIL-CLOSED TESTS: $script:passed passed, $script:failed failed"
+if ($script:failed -ne 0) { exit 1 }

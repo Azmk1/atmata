@@ -1,6 +1,7 @@
 // Thin Node adapter to the canonical PowerShell authorization boundary.
 // It does not implement tickets, preflight or injection itself. All real input goes
-// through Invoke-GatedInput.ps1, which mints and consumes the one-use ticket.
+// through Invoke-GatedInput.ps1, which authorizes, consumes the one-use ticket and
+// invokes the injected native adapter through Layer B.
 
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -14,7 +15,6 @@ const ACTIONS = new Set([
   "hold",
   "barrierCancel",
   "emergency",
-  "activate",
 ]);
 
 export function buildGatedInputArgs({
@@ -71,7 +71,7 @@ export function buildGatedInputArgs({
   return args;
 }
 
-/** Run one bounded, already-authorized scenario through the canonical sender. */
+/** Run one bounded, already-authorized scenario through the production gate. */
 export function runGatedInput(options, { timeout = 20_000 } = {}) {
   const args = buildGatedInputArgs(options);
   try {
@@ -86,7 +86,7 @@ export function runGatedInput(options, { timeout = 20_000 } = {}) {
   }
 }
 
-/** Read-only diagnostic. It cannot activate or raise a window. */
+/** Read-only diagnostic. It cannot activate, raise or click a window. */
 export function foregroundStatus({ clientX = 100, clientY = 100 } = {}) {
   try {
     const stdout = execFileSync(
