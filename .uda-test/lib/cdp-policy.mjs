@@ -1,9 +1,8 @@
-// Supported cdp.mjs commands in Phase 4A.4. The devtools transport is intentionally
-// read-only: it can inspect the app and navigate pages, but cannot activate
-// input-producing controls or use arbitrary script files. `eval` remains available for
-// fixed read-only app queries used by the development MCP, with explicit token guards.
-// This is a supported-interface restriction, not a claim that a developer with file or
-// shell access cannot call Windows input APIs.
+// Supported cdp.mjs surface in Phase 4A.5.
+//
+// The transport is read-only diagnostics, bounded navigation, and a small set of
+// named app operations. There is no generic JavaScript evaluation command. Unknown
+// commands and unknown operations are refused before a devtools connection is made.
 export const READ_ONLY_COMMANDS = Object.freeze([
   "ready",
   "state",
@@ -13,10 +12,11 @@ export const READ_ONLY_COMMANDS = Object.freeze([
   "wait",
   "shot",
   "nav",
-  "eval",
+  "op",
 ]);
 
 export const MUTATING_COMMANDS = Object.freeze([
+  "eval",
   "evalfile",
   "click",
   "clickText",
@@ -32,6 +32,17 @@ export const MUTATING_COMMANDS = Object.freeze([
   "scrollTo",
 ]);
 
+export const OPERATION_NAMES = Object.freeze([
+  "app-state",
+  "app-validate",
+  "app-simulate",
+  "app-stop",
+  "app-unlock",
+  "app-safety",
+]);
+
+const OPERATIONS_WITH_INPUT = Object.freeze(["app-validate", "app-simulate"]);
+
 export const NAV_LABELS = Object.freeze([
   "Dashboard",
   "Auto Clicker",
@@ -41,27 +52,10 @@ export const NAV_LABELS = Object.freeze([
   "Settings",
 ]);
 
-const INPUT_EXPRESSION_TOKENS = [
-  /\bworkflow_run\b/i,
-  /\bclicker_start\b/i,
-  /\bkey_presser_start\b/i,
-  /\bkeypresser_start\b/i,
-  /\brecorder_start\b/i,
-  /\bmacro_playback_start\b/i,
-  /\bplayback_start\b/i,
-  /\binput_send\b/i,
-  /\bmouse_event\b/i,
-  /\bkeybd_event\b/i,
-  /\bSendInput\b/i,
-  /\.click\s*\(/,
-  /\bdispatchEvent\s*\(/,
-  /Input\.dispatch(?:Mouse|Key)Event/,
-];
-
 export function assertCommandAllowed(command) {
   if (!READ_ONLY_COMMANDS.includes(command)) {
     throw new Error(
-      `cdp command "${command}" is disabled: the Phase 4A.4 transport is read-only`,
+      `cdp command "${command}" is disabled: the Phase 4A.5 transport has no generic evaluation or input command`,
     );
   }
 }
@@ -74,15 +68,24 @@ export function assertNavLabel(label) {
   }
 }
 
-export function assertReadOnlyExpression(expression) {
-  if (typeof expression !== "string" || expression.length === 0) {
-    throw new Error("cdp eval requires a non-empty read-only expression");
+export function assertTestId(id) {
+  if (
+    typeof id !== "string" ||
+    !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(id)
+  ) {
+    throw new Error("data-testid is not a valid test identifier");
   }
-  for (const token of INPUT_EXPRESSION_TOKENS) {
-    if (token.test(expression)) {
-      throw new Error(
-        "cdp eval refused an expression containing a real-input or UI-interaction operation",
-      );
-    }
+}
+
+export function assertOperationAllowed(name) {
+  if (!OPERATION_NAMES.includes(name)) {
+    throw new Error(
+      `cdp operation "${name}" is not in the fixed app-operation allowlist`,
+    );
   }
+}
+
+export function operationNeedsInput(name) {
+  assertOperationAllowed(name);
+  return OPERATIONS_WITH_INPUT.includes(name);
 }

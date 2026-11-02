@@ -158,15 +158,16 @@ The replacement boundary is structural, not a preference setting:
   `tests/MockInputAdapter.ps1`. Static checks reject native APIs, adapter references or production
   gate calls in test paths. The exact Phase 4A.3 binder shape and a separate non-terminating error
   both require zero mock dispatches.
-- **Recovery remains narrow.** `ReleaseKeys.ps1` has no parameters and can send only fixed key-up
-  events for Control, Shift, Alt, LWin, E, H and K. It cannot send a key-down, pointer event,
-  shortcut, custom payload or target-directed input.
-- **Debug transports are restricted.** `cdp.mjs` disables arbitrary script files, UI clicks,
-  text/value mutation, webview mouse/key injection and soak starts. It permits read-only state,
-  screenshots, bounded navigation and a guarded read-only `eval` used by the development MCP; known
-  input commands and direct `.click()`/event dispatch are rejected. `App.ps1` is read-only except
-  for fixed page navigation. Neither is a security boundary against a developer who can edit files
-  or invoke OS APIs directly.
+- **Recovery remains narrow and import-safe.** `ReleaseKeys.ps1` has no parameters and can send
+  only fixed key-up events for Control, Shift, Alt, LWin, E, H and K. Dot-sourcing it defines the
+  function but sends nothing. It cannot send a key-down, pointer event, shortcut, custom payload or
+  target-directed input.
+- **Debug transports are restricted.** `cdp.mjs` has no generic JavaScript evaluation and no UI
+  input command. It exposes fixed state/text/wait/screenshot/navigation commands plus six named app
+  operations; the development MCP uses those operations for state, validation, simulation, stop
+  and unlock. `App.ps1` is read-only except for fixed page navigation. `DriveApp.ps1`, the historical
+  soak/cancel runners and `acceptance.mjs` are terminal retirement shims. Neither CDP nor UIA is a
+  security boundary against a developer who can edit files or invoke OS APIs directly.
 
-No live acceptance was run in Phase 4A.4. The app's Rust guards were audited read-only and were not
+No live acceptance was run in Phase 4A.4 or 4A.5. The app's Rust guards were audited read-only and were not
 weakened. A future live session requires the checklist in `.uda-test/LIVE_ACCEPTANCE.md`.

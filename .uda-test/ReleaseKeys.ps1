@@ -6,7 +6,10 @@
 # custom payload or target-directed input. Windows has no safe way to recover a physically
 # stuck key without a global release, so this exception is intentional and documented in
 # .uda-test/README.md and .uda-test/LIVE_ACCEPTANCE.md.
-Add-Type -TypeDefinition @"
+# Import-safe: dot-sourcing this file defines the fixed recovery function but sends
+# nothing. Only direct execution performs the release.
+function Invoke-FixedReleaseKeys {
+  Add-Type -TypeDefinition @"
 using System;
 using System.Runtime.InteropServices;
 public static class Win32Release {
@@ -14,8 +17,13 @@ public static class Win32Release {
 }
 "@
 
-$KEYUP = 0x0002
-foreach ($vk in 0x11, 0x10, 0x12, 0x5B, 0x45, 0x48, 0x4B) {
-  [Win32Release]::keybd_event([byte]$vk, 0, $KEYUP, [UIntPtr]::Zero)
+  $KEYUP = 0x0002
+  foreach ($vk in 0x11, 0x10, 0x12, 0x5B, 0x45, 0x48, 0x4B) {
+    [Win32Release]::keybd_event([byte]$vk, 0, $KEYUP, [UIntPtr]::Zero)
+  }
+  Write-Output "released Control, Shift, Alt, LWin, E, H, K"
 }
-Write-Output "released Control, Shift, Alt, LWin, E, H, K"
+
+if ($MyInvocation.InvocationName -ne ".") {
+  Invoke-FixedReleaseKeys
+}

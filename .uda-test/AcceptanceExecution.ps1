@@ -14,20 +14,43 @@ function New-AcceptanceExecutionResult {
     [string]$Reason = "",
     $AdapterResult = $null
   )
-  New-AcceptanceAuthorizationResult -Outcome "refused" -Code $Code -Reason $(if ($Reason) { $Reason } else { "execution refused" }) |
-    ForEach-Object {
-      $result = [pscustomobject][ordered]@{
-        Kind = "UDA.AcceptanceExecution"
-        Version = 1
-        Dispatched = $Dispatched
-        ExitCode = $ExitCode
-        Code = $Code
-        Reason = $Reason
-        AdapterResult = $AdapterResult
-      }
-      $result.PSObject.TypeNames.Insert(0, "UDA.AcceptanceExecution")
-      $result
-    }
+  $result = [pscustomobject][ordered]@{
+    Kind = "UDA.AcceptanceExecution"
+    Version = 1
+    Dispatched = $Dispatched
+    ExitCode = $ExitCode
+    Code = $Code
+    Reason = $(if ($Reason) { $Reason } else { "execution refused" })
+    AdapterResult = $AdapterResult
+  }
+  $result.PSObject.TypeNames.Insert(0, "UDA.AcceptanceExecution")
+  return $result
+}
+
+function Test-AcceptanceExecutionResult {
+  param($Result = $null)
+  if ($null -eq $Result -or $Result -isnot [pscustomobject]) { return $false }
+  if ($Result.PSObject.TypeNames -notcontains "UDA.AcceptanceExecution") { return $false }
+  if ($Result.Kind -isnot [string] -or $Result.Kind -ne "UDA.AcceptanceExecution") { return $false }
+  if ($Result.Version -isnot [int] -or $Result.Version -ne 1) { return $false }
+  if ($Result.Dispatched -isnot [bool]) { return $false }
+  if ($Result.ExitCode -isnot [int]) { return $false }
+  if ($Result.Code -isnot [string] -or [string]::IsNullOrWhiteSpace($Result.Code)) { return $false }
+  if ($Result.Dispatched) {
+    return (
+      ($Result.ExitCode -eq 0 -and $Result.Code -eq "DISPATCHED") -or
+      ($Result.ExitCode -ne 0 -and $Result.Code -ne "DISPATCHED")
+    )
+  }
+  return ($Result.ExitCode -ne 0 -and $Result.Code -ne "DISPATCHED")
+}
+
+function Test-AcceptanceDispatchSucceeded {
+  param($Result = $null)
+  (Test-AcceptanceExecutionResult $Result) -and
+    $Result.Dispatched -eq $true -and
+    $Result.ExitCode -eq 0 -and
+    $Result.Code -eq "DISPATCHED"
 }
 
 function Test-AcceptanceAdapter {
@@ -161,9 +184,14 @@ function Invoke-AcceptanceGate {
     return New-AcceptanceExecutionResult -ExitCode 12 -Code "AUTHORIZATION_REFUSED" -Reason $reason
   }
   try {
-    return & $Execute $authorization
+    $result = & $Execute $authorization
+    if (-not (Test-AcceptanceExecutionResult $result)) {
+      return New-AcceptanceExecutionResult -Dispatched $false -ExitCode 14 -Code "EXECUTION_RESULT_INVALID" `
+        -Reason "execution returned no valid execution result"
+    }
+    return $result
   } catch {
-    return New-AcceptanceExecutionResult -ExitCode 14 -Code "EXECUTION_EXCEPTION" `
+    return New-AcceptanceExecutionResult -Dispatched $true -ExitCode 14 -Code "EXECUTION_EXCEPTION" `
       -Reason "execution failed: $($_.Exception.Message)"
   }
 }

@@ -7,8 +7,7 @@
 
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
-import path from "node:path";
-import { cdpEval } from "../../../.uda-test/lib/scenario.mjs";
+import { cdpOp } from "../../../.uda-test/lib/scenario.mjs";
 import { HARNESS_ROOT } from "./paths.mjs";
 import { ERROR_CODES, McpToolError, assertTool } from "./result.mjs";
 
@@ -18,43 +17,6 @@ export function readJson(pathname) {
     return JSON.parse(fs.readFileSync(pathname, "utf8"));
   } catch {
     return null;
-  }
-}
-
-/**
- * Run the existing DPI-aware preflight with the target's own centre as the point.
- * That is stronger than a fixed coordinate: the point is recomputed from the
- * target rectangle, and the topmost window at that point must be the target.
- */
-export function runTargetPreflight() {
-  const args = [
-    "-NoProfile",
-    "-ExecutionPolicy",
-    "Bypass",
-    "-File",
-    path.join(HARNESS_ROOT, "Preflight.ps1"),
-    "-ReadyFile",
-    "keytarget.ready.json",
-    "-ClickCenter",
-  ];
-  try {
-    const detail = execFileSync("powershell", args, {
-      cwd: HARNESS_ROOT,
-      encoding: "utf8",
-      timeout: 20_000,
-    }).trim();
-    return {
-      performed: true,
-      passed: detail.startsWith("PREFLIGHT OK"),
-      detail,
-    };
-  } catch (error) {
-    const detail = `${error.stdout ?? ""}${error.stderr ?? ""}`.trim();
-    return {
-      performed: true,
-      passed: false,
-      detail: detail || String(error),
-    };
   }
 }
 
@@ -70,35 +32,10 @@ function pageError(error) {
   return String(error);
 }
 
-function invokeExpression(document) {
-  return `(async () => {
-    const invoke = (cmd, args = {}) => window.__TAURI_INTERNALS__.invoke(cmd, args);
-    const doc = ${JSON.stringify(document)};
+export function createAppClient({ invokePage = cdpOp } = {}) {
+  const call = (operation, payload = undefined, timeout = 60_000) => {
     try {
-      await invoke("workflow_simulate", { document: doc });
-    } catch (error) {
-      return JSON.stringify({
-        startError: (error && (error.message || error.toString())) || "simulation refused"
-      });
-    }
-    let status = null;
-    const deadline = Date.now() + 30000;
-    while (Date.now() < deadline) {
-      status = await invoke("workflow_status", {});
-      if (!["running", "stopping"].includes(status.state)) break;
-      await new Promise((r) => setTimeout(r, 25));
-    }
-    return JSON.stringify({ status, timedOut: Date.now() >= deadline });
-  })()`;
-}
-
-export function createAppClient({
-  evalPage = cdpEval,
-  preflight = runTargetPreflight,
-} = {}) {
-  const call = (expression, timeout = 60_000) => {
-    try {
-      return evalPage(expression, timeout);
+      return invokePage(operation, payload, timeout);
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if (
@@ -116,50 +53,7 @@ export function createAppClient({
   };
 
   function state() {
-    return call(`(async () => {
-      const invoke = (cmd, args = {}) => window.__TAURI_INTERNALS__.invoke(cmd, args);
-      const safe = async (cmd, args = {}) => {
-        try { return { value: await invoke(cmd, args) }; }
-        catch (error) { return { error: String(error) }; }
-      };
-      const info = await safe("app_info");
-      if (info.error) {
-        return JSON.stringify({
-          available: true,
-          info: null,
-          warning: "the running build does not expose app_info"
-        });
-      }
-      const [workflow, clicker, keyPresser, recorder, playback, safety, lease, settings, hotkeyError] =
-        await Promise.all([
-          safe("workflow_status"), safe("clicker_status"), safe("key_presser_status"),
-          safe("recorder_status"), safe("macro_playback_status"), safe("input_safety_status"),
-          safe("input_lease_status"), safe("settings_get"), safe("hotkey_status")
-        ]);
-      return JSON.stringify({
-        available: true,
-        at: new Date().toISOString(),
-        info: info.value,
-        workflow: workflow.value ?? { error: workflow.error },
-        clicker: clicker.value ?? { error: clicker.error },
-        keyPresser: keyPresser.value ?? { error: keyPresser.error },
-        recorder: recorder.value ?? { error: recorder.error },
-        playback: playback.value ?? { error: playback.error },
-        safety: safety.value ?? { error: safety.error },
-        lease: lease.value ?? { error: lease.error },
-        settings: settings.value
-          ? {
-              hotkeyWorkflowId: settings.value.hotkeyWorkflowId,
-              hotkeyMacroId: settings.value.hotkeyMacroId,
-              startWorkflowShortcut: settings.value.startWorkflowShortcut,
-              stopWorkflowShortcut: settings.value.stopWorkflowShortcut,
-              toggleWorkflowShortcut: settings.value.toggleWorkflowShortcut,
-              emergencyStopShortcut: settings.value.emergencyStopShortcut
-            }
-          : { error: settings.error },
-        hotkeyError: hotkeyError.value ?? null
-      });
-    })()`);
+    return call("app-state");
   }
 
   async function info() {
@@ -169,27 +63,11 @@ export function createAppClient({
   }
 
   async function validate(document) {
-    return call(`(async () => {
-      const invoke = (cmd, args = {}) => window.__TAURI_INTERNALS__.invoke(cmd, args);
-      const doc = ${JSON.stringify(document)};
-      const started = performance.now();
-      let error = null;
-      let issue = null;
-      try { await invoke("workflow_validate", { document: doc }); }
-      catch (e) { error = e && typeof e === "object" ? e : { message: String(e) }; }
-      try { issue = await invoke("workflow_check", { document: doc }); }
-      catch (e) { if (!error) error = e && typeof e === "object" ? e : { message: String(e) }; }
-      return JSON.stringify({
-        valid: error === null,
-        error,
-        issue,
-        durationMs: Math.round((performance.now() - started) * 10) / 10
-      });
-    })()`);
+    return call("app-validate", { document });
   }
 
   async function simulate(document, timeoutMs = 30_000) {
-    const result = await call(invokeExpression(document), timeoutMs + 15_000);
+    const result = await call("app-simulate", { document }, timeoutMs + 15_000);
     if (result.startError) {
       throw new McpToolError(ERROR_CODES.INVALID_WORKFLOW, result.startError);
     }
@@ -204,27 +82,19 @@ export function createAppClient({
 
   async function stop() {
     try {
-      return await call(
-        `(async () => { await window.__TAURI_INTERNALS__.invoke("workflow_stop"); return true; })()`,
-        15_000,
-      );
+      const result = await call("app-stop", undefined, 15_000);
+      return result?.ok === true;
     } catch {
       return false;
     }
   }
 
   async function safetyStatus() {
-    return call(
-      `(async () => JSON.stringify(await window.__TAURI_INTERNALS__.invoke("input_safety_status")))()`,
-      15_000,
-    );
+    return call("app-safety", undefined, 15_000);
   }
 
   async function unlockTarget() {
-    return call(
-      `(async () => JSON.stringify(await window.__TAURI_INTERNALS__.invoke("input_safety_unlock")))()`,
-      15_000,
-    );
+    return call("app-unlock", undefined, 15_000);
   }
 
   async function resources({ includeWebView = true } = {}) {

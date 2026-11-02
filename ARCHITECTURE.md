@@ -48,7 +48,7 @@ Workflows (workflows/)
 
 Persistent state (`settings.rs`), the macro store (`macros/store.rs`), the workflow store (`workflows/store.rs`), hotkey registration (`hotkeys.rs`) and Start/Stop/Toggle dispatch (`shortcuts.rs`) are independent of the engines. `input/lease.rs` is the only shared state between the five things that can act on input; `input/safety.rs` is the one policy every one of them consults before a press.
 
-## Acceptance harness layers (Phase 4A.4)
+## Acceptance harness layers (Phase 4A.5)
 
 The Windows acceptance harness is deliberately split into three source-level layers. The split
 exists because the Phase 4A.3 incident proved that a fail-open authorization call could fall
@@ -81,6 +81,9 @@ Layer C  NativeInputAdapter.ps1 (production) or tests/MockInputAdapter.ps1 (mock
   terminal retirement shims. Tests source the authorization/execution libraries plus a mock
   adapter, never `NativeInputAdapter.ps1` or `Invoke-GatedInput.ps1`. Static checks enforce
   that boundary and run in the normal test suite.
+- **Execution results are validated too.** The gate only accepts a typed
+  `UDA.AcceptanceExecution` result, and the entrypoint only reports success for `Dispatched = true`,
+  `ExitCode = 0`, `Code = DISPATCHED`. Adapter exceptions remain visible failures.
 - **The app has its own safety path.** An acceptance authorization is not a substitute for
   Rust target identity, foreground, point ownership, lease and dispatch-time checks.
 
@@ -95,7 +98,7 @@ Freebuff
   │ MCP stdio (six validated tools)
   ▼
 uda-dev-mcp
-  │ read-only Tauri queries through the restricted cdp.mjs transport
+  │ fixed Tauri operations through the restricted cdp.mjs transport
   ▼
 debug app with a disposable UDA_TEST_DATA_DIR
   │ workflow_simulate only
@@ -105,6 +108,9 @@ no OS input (simulation has no device and takes no lease)
 
 - **No second automation engine.** Validation is `workflow_validate`/`workflow_check`, simulation is
   `workflow_simulate`; there is no real-input scenario. The MCP never calls an input device itself.
+- **No generic expression transport.** `cdp.mjs` has no `eval`/`evalfile` command. Its `op` names are
+  fixed, and the MCP sends bounded documents to `app-validate`/`app-simulate` over stdin; arbitrary
+  page JavaScript is not accepted.
 - **Two read-only Rust commands support it.** `app_info` returns version, PID, debug flag, data root
   (debug builds only) and start time. `input_lease_status` returns the current lease owner. Neither
   can take, release or change anything.

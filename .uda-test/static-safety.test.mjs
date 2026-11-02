@@ -120,6 +120,11 @@ test("every retired entrypoint is terminal and has no native code", () => {
     "EmergencyBurst.ps1",
     "HeldKeyTest.ps1",
     "PositiveClick.ps1",
+    "DriveApp.ps1",
+    "SafetyCancelTest.ps1",
+    "SoakTest.ps1",
+    "3b1-soak.ps1",
+    "3b2-soak.ps1",
   ];
   for (const name of retired) {
     const source = sources.get(`.uda-test/${name}`);
@@ -171,7 +176,40 @@ test("MCP has no real-input scenario or workflow_run call", () => {
     .join("\n");
   assert.doesNotMatch(mcp, /workflow_run/);
   assert.doesNotMatch(mcp, /realInput:\s*true/);
+  assert.doesNotMatch(mcp, /cdpEval|evalPage/);
   assert.match(mcp, /real-input scenarios are retired from MCP/);
+});
+
+test("the supported CDP transport has no generic eval command", () => {
+  const cdp = sources.get(".uda-test/cdp.mjs");
+  const policy = sources.get(".uda-test/lib/cdp-policy.mjs");
+  assert.doesNotMatch(cdp, /\beval\s*:/);
+  assert.doesNotMatch(cdp, /evalfile/);
+  assert.match(policy, /MUTATING_COMMANDS/);
+  assert.doesNotMatch(policy, /assertReadOnlyExpression/);
+});
+
+test("unsafe historical acceptance runners are terminal", () => {
+  const legacy = [
+    ".uda-test/acceptance.mjs",
+    ".uda-test/DriveApp.ps1",
+    ".uda-test/SafetyCancelTest.ps1",
+    ".uda-test/SoakTest.ps1",
+    ".uda-test/3b1-soak.ps1",
+    ".uda-test/3b2-soak.ps1",
+  ];
+  for (const file of legacy) {
+    const source = sources.get(file);
+    assert.match(source, /RETIRED/, file);
+    assert.match(source, /exit 25|process\.exit\(25\)/, file);
+  }
+  const drive = sources.get(".uda-test/DriveApp.ps1");
+  assert.doesNotMatch(drive, /InvokePattern|\.Invoke\(|SetValue/);
+});
+
+test("the recovery helper is import-safe", () => {
+  const source = sources.get(".uda-test/ReleaseKeys.ps1");
+  assert.match(source, /MyInvocation\.InvocationName -ne "\."/);
 });
 
 test("the production gate is called only through the authorized execution boundary", () => {

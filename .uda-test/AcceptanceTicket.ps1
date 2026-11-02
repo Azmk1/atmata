@@ -12,6 +12,7 @@ $script:AcceptanceActions = @(
 )
 $script:AcceptanceTicketRoot = Join-Path $PSScriptRoot ".tickets"
 $script:AcceptanceCancelledFile = Join-Path $script:AcceptanceTicketRoot "CANCELLED"
+$script:AcceptanceTicketNamePattern = '^ticket-[0-9a-f]{32}\.json$'
 
 function Get-AcceptanceNowMs {
   [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
@@ -38,7 +39,20 @@ function Test-AcceptanceTicketPath {
   try {
     $root = [IO.Path]::GetFullPath($script:AcceptanceTicketRoot) + [IO.Path]::DirectorySeparatorChar
     $full = [IO.Path]::GetFullPath($Path)
-    return $full.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)
+    if (-not $full.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) { return $false }
+    # Only the canonical minted name is a ticket. Consumed files carry a different
+    # suffix after the atomic rename and must never be readable as a fresh ticket.
+    return ([IO.Path]::GetFileName($full) -match $script:AcceptanceTicketNamePattern)
+  } catch {
+    return $false
+  }
+}
+
+function Test-AcceptanceRegularTicketFile {
+  param([string]$Path = "")
+  try {
+    $item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
+    return (-not $item.PSIsContainer -and -not $item.LinkType)
   } catch {
     return $false
   }
@@ -75,19 +89,23 @@ function Test-AcceptanceTicketGrant {
   if ($null -eq $Grant -or $Grant -isnot [pscustomobject]) {
     return [pscustomobject]@{ Ok = $false; Reason = "ticket is missing or malformed" }
   }
-  if ($Grant.version -ne 1) {
+  $grantVersion = 0L
+  if (($Grant.version -isnot [int] -and $Grant.version -isnot [long]) -or
+      -not [int64]::TryParse([string]$Grant.version, [ref]$grantVersion) -or
+      $grantVersion -ne 1) {
     return [pscustomobject]@{ Ok = $false; Reason = "ticket version is unsupported" }
   }
-  if ($Grant.nonce -notmatch '^[0-9a-fA-F]{32}$') {
+  if ($Grant.nonce -isnot [string] -or $Grant.nonce -notmatch '^[0-9a-fA-F]{32}$') {
     return [pscustomobject]@{ Ok = $false; Reason = "ticket nonce is malformed" }
   }
-  if ($Grant.action -notin $script:AcceptanceActions) {
+  if ($Grant.action -isnot [string] -or $Grant.action -notin $script:AcceptanceActions) {
     return [pscustomobject]@{ Ok = $false; Reason = "ticket action is not allowlisted" }
   }
   if ($Grant.action -ne $Action) {
     return [pscustomobject]@{ Ok = $false; Reason = "ticket is for action '$($Grant.action)', not '$Action'" }
   }
-  if ([string]$Grant.scenario -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$') {
+  if ($Grant.scenario -isnot [string] -or
+      [string]$Grant.scenario -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$') {
     return [pscustomobject]@{ Ok = $false; Reason = "ticket scenario is invalid" }
   }
   if ([string]$Grant.scenario -ne $Scenario) {
@@ -109,7 +127,7 @@ function Test-AcceptanceTicketGrant {
     return [pscustomobject]@{ Ok = $false; Reason = "ticket was issued in the future" }
   }
 
-  if ($null -eq $Grant.target -or $null -eq $Target) {
+  if ($null -eq $Grant.target -or $Grant.target -isnot [pscustomobject] -or $null -eq $Target) {
     return [pscustomobject]@{ Ok = $false; Reason = "ticket target identity is missing" }
   }
   foreach ($field in @("hwnd", "pid", "creationTime")) {
@@ -129,7 +147,8 @@ function Test-AcceptanceTicketGrant {
   }
 
   if ($RequirePoint) {
-    if ($null -eq $Grant.coordinate -or [string]$Grant.coordinate.mode -ne "window") {
+    if ($null -eq $Grant.coordinate -or $Grant.coordinate -isnot [pscustomobject] -or
+        [string]$Grant.coordinate.mode -ne "window") {
       return [pscustomobject]@{ Ok = $false; Reason = "ticket has no window coordinate" }
     }
     $gx = 0; $gy = 0; $cx = 0; $cy = 0
@@ -192,6 +211,12 @@ function New-AcceptanceTicketGrant {
     throw "only a click ticket may carry a coordinate"
   }
 
+  if (Test-Path -LiteralPath $script:AcceptanceTicketRoot) {
+    $rootItem = Get-Item -LiteralPath $script:AcceptanceTicketRoot -Force
+    if (-not $rootItem.PSIsContainer -or $rootItem.LinkType) {
+      throw "ticket root is not a regular directory"
+    }
+  }
   New-Item -ItemType Directory -Path $script:AcceptanceTicketRoot -Force | Out-Null
   $nonce = [Guid]::NewGuid().ToString("N")
   $path = Join-Path $script:AcceptanceTicketRoot "ticket-$nonce.json"
@@ -217,14 +242,15 @@ function New-AcceptanceTicketGrant {
 
 function Read-AcceptanceTicketFile {
   param([string]$Path = "")
-  if (-not (Test-AcceptanceTicketPath $Path)) { throw "ticket is outside the harness ticket directory" }
-  if (-not (Test-Path -LiteralPath $Path)) { throw "ticket is missing, stale, or already used" }
+  if (-not (Test-AcceptanceTicketPath $Path)) { throw "ticket path is not a canonical harness ticket" }
+  if (-not (Test-AcceptanceRegularTicketFile $Path)) { throw "ticket is missing, stale, linked, or already used" }
   try { Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json } catch { throw "ticket is unreadable" }
 }
 
 function Consume-AcceptanceTicketFile {
   param([string]$Path = "")
   if (-not (Test-AcceptanceTicketPath $Path)) { return $false }
+  if (-not (Test-AcceptanceRegularTicketFile $Path)) { return $false }
   $consumed = "$Path.consumed.$([Guid]::NewGuid().ToString('N'))"
   try {
     # Rename is atomic on one volume: exactly one caller can win a concurrent consume.

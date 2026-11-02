@@ -150,6 +150,14 @@ $outside = Join-Path $env:TEMP "uda-outside-$([Guid]::NewGuid().ToString('N')).j
 Check "a ticket outside the harness root is refused" (-not (Consume-AcceptanceTicketFile $outside))
 Remove-Item -LiteralPath $outside -Force -ErrorAction SilentlyContinue
 
+$nonCanonical = Join-Path $script:AcceptanceTicketRoot "ticket-$([Guid]::NewGuid().ToString('N')).json.consumed.deadbeef"
+[IO.File]::WriteAllText($nonCanonical, '{"version":1}')
+Check "a consumed-name file is not a fresh ticket" (
+  -not (Test-AcceptanceTicketPath $nonCanonical) -and
+  -not (Consume-AcceptanceTicketFile $nonCanonical)
+)
+Remove-Item -LiteralPath $nonCanonical -Force -ErrorAction SilentlyContinue
+
 $concurrent = New-TestGrant
 $jobs = @(
   Start-Job -ScriptBlock {

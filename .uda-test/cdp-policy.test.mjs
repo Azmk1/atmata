@@ -3,17 +3,28 @@ import assert from "node:assert/strict";
 import {
   MUTATING_COMMANDS,
   NAV_LABELS,
+  OPERATION_NAMES,
   READ_ONLY_COMMANDS,
   assertCommandAllowed,
   assertNavLabel,
-  assertReadOnlyExpression,
+  assertOperationAllowed,
+  assertTestId,
 } from "./lib/cdp-policy.mjs";
+import { buildCdpOperation } from "./lib/cdp-ops.mjs";
 
-test("cdp exposes only read-only diagnostics and bounded navigation", () => {
+test("cdp exposes only fixed read-only diagnostics and operations", () => {
   for (const command of READ_ONLY_COMMANDS) {
     assert.doesNotThrow(() => assertCommandAllowed(command), command);
   }
-  for (const command of ["evalfile", "click", "set", "soak", "mouse"]) {
+  for (const command of [
+    "eval",
+    "evalfile",
+    "click",
+    "set",
+    "soak",
+    "mouse",
+    "drag",
+  ]) {
     assert.throws(() => assertCommandAllowed(command), /disabled/, command);
   }
 });
@@ -39,28 +50,38 @@ test("navigation is limited to application pages", () => {
   }
 });
 
-test("eval permits read-only queries but refuses known input and interaction paths", () => {
-  assert.doesNotThrow(() =>
-    assertReadOnlyExpression(
-      `(async () => JSON.stringify(await window.__TAURI_INTERNALS__.invoke("workflow_status")))()`,
-    ),
+test("app operations are a fixed allowlist, not expression evaluation", () => {
+  for (const name of OPERATION_NAMES) {
+    assert.doesNotThrow(() => assertOperationAllowed(name), name);
+  }
+  for (const name of ["eval", "workflow_run", "workflow_stop", ""]) {
+    assert.throws(() => assertOperationAllowed(name), /allowlist/, name);
+  }
+  assert.doesNotThrow(() => buildCdpOperation("app-state"));
+  assert.doesNotThrow(() => buildCdpOperation("app-stop"));
+  assert.throws(
+    () => buildCdpOperation("app-state", { extra: true }),
+    /does not accept/,
+  );
+  assert.throws(
+    () => buildCdpOperation("app-validate", {}),
+    /workflow document/,
+  );
+  assert.throws(
+    () => buildCdpOperation("app-validate", { document: [] }),
+    /workflow document/,
   );
   assert.doesNotThrow(() =>
-    assertReadOnlyExpression(
-      `document.querySelector('[data-testid="wf-status"]').textContent`,
-    ),
+    buildCdpOperation("app-validate", {
+      document: { schemaVersion: 2, nodes: [], edges: [] },
+    }),
   );
-  for (const expression of [
-    `window.__TAURI_INTERNALS__.invoke("workflow_run")`,
-    `window.__TAURI_INTERNALS__.invoke("clicker_start")`,
-    `document.querySelector('[data-testid="clicker-start"]').click()`,
-    `window.__TAURI_INTERNALS__.invoke("recorder_start")`,
-    `element.dispatchEvent(new MouseEvent("click"))`,
-  ]) {
-    assert.throws(
-      () => assertReadOnlyExpression(expression),
-      /real-input|interaction/,
-      expression,
-    );
+});
+
+test("test identifiers cannot break out of the selector string", () => {
+  assert.doesNotThrow(() => assertTestId("wf-status"));
+  assert.doesNotThrow(() => assertTestId("wf-node-n-1"));
+  for (const id of ["", "a'b", 'a"]', "a b", "a\\b"]) {
+    assert.throws(() => assertTestId(id), /test identifier/, id);
   }
 });

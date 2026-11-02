@@ -50,11 +50,15 @@ $gate = Invoke-AcceptanceGate -Authorize {
     -CancellationProvider { Test-AcceptanceCancelled }
 }
 
-if ($gate -and $gate.Dispatched -eq $true) {
+$code = if ($gate -and $gate.ExitCode -is [int] -and $gate.ExitCode -ne 0) { [int]$gate.ExitCode } else { 14 }
+if (Test-AcceptanceDispatchSucceeded $gate) {
   Write-Output "DISPATCHED action=$Action scenario=$Scenario"
   exit 0
 }
+if ($gate -and $gate.Dispatched -eq $true) {
+  Write-Output "DISPATCH FAILED: $($gate.Reason)"
+  exit $code
+}
 $reason = if ($gate) { [string]$gate.Reason } else { "gate returned no result" }
-$code = if ($gate) { [int]$gate.ExitCode } else { 14 }
 Write-Output "GATE REFUSED: $reason"
 exit $code

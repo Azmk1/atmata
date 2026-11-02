@@ -41,10 +41,10 @@ intended them.
 | `KeyTarget.ps1`          | WinForms window that logs key-down/key-up with modifiers and timestamps, mouse clicks with client points, and focus activation/deactivation.                      |
 | `ClickTarget.ps1`        | WinForms window that logs every mouse click with the button and client point.                                                                                     |
 | `KeyState.ps1`           | Reports whether keys are currently held down at the OS level.                                                                                                     |
-| `ReleaseKeys.ps1`        | Releases leftover modifiers after an intentional hard kill.                                                                                                       |
+| `ReleaseKeys.ps1`        | Releases leftover modifiers after an intentional hard kill. Import-safe: dot-sourcing sends nothing.                                                              |
 | `SendClick.ps1`          | **Retired in 4A.4.** No native code; exits 25. Production dispatch is only through the adapter.                                                                   |
 | `SendCombo.ps1`          | **Retired in 4A.4.** No native code; exits 25.                                                                                                                    |
-| `cdp.mjs`                | Restricted devtools diagnostics: `ready`, `nav`, `text`, `state`, `wf`, `shot`, `getLabel`, `wait`, and guarded read-only `eval`. Mutation commands are disabled. |
+| `cdp.mjs`                | Fixed devtools diagnostics: `ready`, `nav`, `text`, `state`, `wf`, `shot`, `getLabel`, `wait`, `op`. Generic `eval` and mutation commands are removed.            |
 | `App.ps1`                | Read-only UI Automation (`dump`, `ids`, `state`, `get`, `id`) plus fixed page navigation. `click`, `set` and event invocation paths are removed.                  |
 | `SendShortcut.ps1`       | **Retired in 4A.4.** No native code; exits 25.                                                                                                                    |
 | `SnapWindow.ps1`         | Saves a PNG of the app window (screen capture; can be covered by another window).                                                                                 |
@@ -53,8 +53,8 @@ intended them.
 | `RaiseTarget.ps1`        | Raises the verified target with window management only (no injected input). Invoked by `Preflight.ps1`.                                                           |
 | `RestoreTarget.ps1`      | Moves the test target back to its approved rectangle after the desktop moves it (no activation).                                                                  |
 | `HeldKeyTest.ps1`        | **Retired in 4A.4.** No CDP start and no input; exits 25.                                                                                                         |
-| `SafetyCancelTest.ps1`   | Measures cancellation during a held macro key and Stop during a long Delay.                                                                                       |
-| `SoakTest.ps1`           | Measures app threads, handles and private memory around a burst of repeated workflow runs.                                                                        |
+| `SafetyCancelTest.ps1`   | **Retired in 4A.5.** Historical workflow-input cancellation test; exits 25.                                                                                       |
+| `SoakTest.ps1`           | **Retired in 4A.5.** Historical workflow soak/recorder probe; exits 25.                                                                                           |
 | `CloseApp.ps1`           | Posts `WM_CLOSE` and waits (bounded) for a normal exit.                                                                                                           |
 | `HoldShortcut.ps1`       | **Retired in 4A.4.** No native code; exits 25.                                                                                                                    |
 | `BarrierCancel.ps1`      | **Retired in 4A.4.** No native code; exits 25.                                                                                                                    |
@@ -1256,7 +1256,7 @@ own memory was stable across 50 runs.
 ### MCP suite and limits
 
 `cd tools/uda-dev-mcp && npm test` passes **38** unit/security tests with no app. The full project
-suite after Phase 4A is **298 Rust tests**, **153 frontend tests** and 38 MCP tests.
+suite after Phase 4A is **298 Rust tests**, **153 frontend tests** and 40 MCP tests.
 
 Limitations: the MCP is Windows-only, debug-build-only for test runs, and does not launch or close
 its own app or target. A running Freebuff Desktop session must be restarted to pick up the project
@@ -1415,8 +1415,8 @@ marker in `.uda-test/.tickets` blocks minting and consumption.
 | `PositiveClick.ps1`                                               | Bounded positive procedure           | Refuses unless target is already foreground, then uses the canonical sender | No raise/launch on refusal                                              |
 | 28 historical `scripts/*.js` drivers                              | Phase 3B/4A.1 evidence drivers       | Retired at their source                                                     | Throw before any app call; untracked 3D helper untouched                |
 | MCP `real-branch-true`                                            | MCP compatibility scenario           | Retired before target access                                                | Returns a harness error, sends no input                                 |
-| `acceptance.mjs`                                                  | Input-free release runner            | No ticket needed                                                            | Simulation/read-only only                                               |
-| `cdp.mjs`                                                         | Generic test-only devtools transport | Not a ticket boundary                                                       | Debug-only escape hatch; documented limitation, never exposed by MCP    |
+| `acceptance.mjs`                                                  | Historical release runner            | Retired in 4A.5                                                             | Exits 25; no recorder or simulation path                                |
+| `cdp.mjs`                                                         | Fixed test-only devtools diagnostics | Not a ticket boundary                                                       | No generic eval or input command; fixed `op` allowlist                  |
 | `RaiseTarget.ps1`, `FocusAndMeasure.ps1`, `SnapWindow.ps1`        | Window management or screenshot      | No injected key/mouse events                                                | Not input senders                                                       |
 
 `ForegroundStatus.ps1` is a separate read-only diagnostic. It reports the foreground HWND,
@@ -1535,13 +1535,38 @@ explicitly isolated desktop/VM is available and an unrelated foreground applicat
 in the last attempt. Use [`LIVE_ACCEPTANCE.md`](LIVE_ACCEPTANCE.md) only after review and explicit
 authorization; it is not permission to run now.
 
-### Remaining debug transport limits
+## Phase 4A.5: independent audit and debug-transport lockdown
 
-`cdp.mjs eval` is restricted to read-only expressions by a token guard that rejects known input
-commands (`workflow_run`, `clicker_start`, recorder/start paths), direct `.click()` calls and
-dispatch-event/mouse injection. This preserves the development MCP's read-only state and
-simulation queries. It is not a sandbox: a developer who can edit the driver or call the OS API
-directly is outside the supported-toolchain boundary. `evalfile`, UI mutation, webview mouse/key
-injection and soak are disabled. `App.ps1` no longer exposes `click` or `set`. `acceptance.mjs`
-depends on the disabled `evalfile`/UI-click surface and is therefore quarantined until it is
-rewritten against a dedicated read-only transport; it is not part of 4A.4 verification.
+The audit found and repaired four concrete issues:
+
+- `DriveApp.ps1` could invoke the application's Start/Stop buttons through UI Automation without
+  an acceptance authorization. It is now a terminal retirement shim.
+- `Invoke-GatedInput.ps1` treated an adapter exception (`Dispatched = true`, exit 14) as success.
+  The entrypoint now succeeds only for a typed `DISPATCHED` result with exit code 0.
+- Generic `cdp.mjs eval` remained a token-filtered expression interface. It is removed. The
+  transport now exposes fixed read-only commands and a six-name `op` allowlist; the MCP uses those
+  fixed operations for state, validation, simulation, stop and unlock.
+- Ticket consumption accepted non-canonical files, and the authorization envelope accepted
+  truthy non-boolean state fields. Only `ticket-<32 hex>.json` is now consumable; linked or
+  non-canonical files are refused, and `Consumed`/`DispatchAttempted` must be real booleans.
+
+`ReleaseKeys.ps1` is import-safe: dot-sourcing defines the fixed recovery function but sends
+nothing. `SafetyCancelTest.ps1`, `SoakTest.ps1`, `3b1-soak.ps1`, `3b2-soak.ps1` and
+`acceptance.mjs` are terminal historical shims. The static policy checks these retirements and
+asserts that the CDP transport has no generic eval command. No live input was sent in 4A.5.
+
+### Phase 4A.5 input-free counts
+
+| Suite                      | Result               |
+| -------------------------- | -------------------- |
+| Parser                     | 57 passed, 0 failed  |
+| Authorization              | 28 passed, 0 failed  |
+| Fail-closed mock           | 35 passed, 0 failed  |
+| Sender retirement          | 26 passed, 0 failed  |
+| Static safety + CDP policy | 18 passed, 0 failed  |
+| Node gate adapter          | 3 passed, 0 failed   |
+| Frontend                   | 153 passed, 0 failed |
+| MCP                        | 39 passed, 0 failed  |
+
+These are input-free counts. Positive acceptance remains **Blocked**; see
+[`LIVE_ACCEPTANCE.md`](LIVE_ACCEPTANCE.md).

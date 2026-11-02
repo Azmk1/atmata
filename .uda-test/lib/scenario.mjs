@@ -7,7 +7,7 @@
 
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const harnessRoot = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -17,11 +17,12 @@ export function assert(condition, message) {
   if (!condition) throw new Error(message);
 }
 
-export function cdp(args, timeout = 60000) {
+export function cdp(args, timeout = 60000, input = undefined) {
   const stdout = execFileSync(process.execPath, ["cdp.mjs", ...args], {
     cwd: harnessRoot,
     encoding: "utf8",
     timeout,
+    input,
   }).trim();
   if (stdout.startsWith("{") || stdout.startsWith("[")) {
     return JSON.parse(stdout);
@@ -29,46 +30,9 @@ export function cdp(args, timeout = 60000) {
   return stdout;
 }
 
-export function cdpEval(expression, timeout = 60000) {
-  return cdp(["eval", expression], timeout);
-}
-
-/** Runs the DPI-aware target preflight. Refuses to proceed when it fails. */
-export function preflight({
-  readyFile = "keytarget.ready.json",
-  clickX,
-  clickY,
-  clientX,
-  clientY,
-} = {}) {
-  const args = [
-    "-NoProfile",
-    "-ExecutionPolicy",
-    "Bypass",
-    "-File",
-    join(harnessRoot, "Preflight.ps1"),
-    "-ReadyFile",
-    readyFile,
-  ];
-  if (Number.isInteger(clickX)) args.push("-ClickX", String(clickX));
-  if (Number.isInteger(clickY)) args.push("-ClickY", String(clickY));
-  if (Number.isInteger(clientX)) args.push("-ClientX", String(clientX));
-  if (Number.isInteger(clientY)) args.push("-ClientY", String(clientY));
-  try {
-    const detail = execFileSync("powershell", args, {
-      cwd: harnessRoot,
-      encoding: "utf8",
-      timeout: 20000,
-    }).trim();
-    return {
-      performed: true,
-      passed: detail.startsWith("PREFLIGHT OK"),
-      detail,
-    };
-  } catch (error) {
-    const detail = `${error.stdout ?? ""}${error.stderr ?? ""}`.trim();
-    return { performed: true, passed: false, detail: detail || String(error) };
-  }
+export function cdpOp(operation, payload = undefined, timeout = 60000) {
+  const input = payload === undefined ? undefined : JSON.stringify(payload);
+  return cdp(["op", operation], timeout, input);
 }
 
 /** Main-process resource sample. WebView2 child memory is intentionally not summed. */

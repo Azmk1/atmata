@@ -200,7 +200,10 @@ adapter. Missing authorization, binder errors, non-terminating errors, malformed
 changes, cancellation, adapter initialization failure and ticket replay all terminate before
 dispatch. A mock-only suite and static checks verify the boundary without a target.
 
-No live mouse, keyboard, hotkey, emergency-stop or focus test was run. Positive acceptance is still
-**Blocked** pending an explicitly isolated desktop and the readiness checklist. MCP real input
-remains retired; `cdp.mjs` and `App.ps1` mutation paths are restricted to read-only diagnostics and
-bounded navigation. Phase 4A is not signed off and Phase 4B has not started.
+No live mouse, keyboard, hotkey, emergency-stop or focus test was run. Phase 4A.5 independently
+audited the boundary, retired the UIA Start/Stop driver and historical runners, fixed the adapter-
+exception success report, removed generic CDP evaluation, and tightened ticket/result validation.
+Positive acceptance is still **Blocked** pending an explicitly isolated desktop and the readiness
+checklist. MCP real input remains retired; `cdp.mjs` and `App.ps1` mutation paths are restricted to
+fixed read-only diagnostics and bounded navigation. Phase 4A is not signed off and Phase 4B has
+not started.

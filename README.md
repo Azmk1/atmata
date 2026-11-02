@@ -83,7 +83,7 @@ cd tools/uda-dev-mcp && npm test   # 38 unit/security tests, no app needed
 It needs Vite, the debug build on a disposable profile, and (for real-input scenarios) the approved
 `KeyTarget`. Setup, the tool and scenario catalog, evidence locations and the trust boundary are in
 [`tools/uda-dev-mcp/README.md`](tools/uda-dev-mcp/README.md). The current suite is 298 Rust tests,
-153 frontend tests and 38 MCP tests.
+153 frontend tests and 40 MCP tests.
 
 ## Install on Windows
 

@@ -236,7 +236,8 @@ Phase 4A.4 removes real input from the MCP entirely. `real-branch-true` is retir
 access. Real acceptance now belongs to the three-layer PowerShell boundary documented in
 `.uda-test/README.md`, `.uda-test/INCIDENT.md` and `.uda-test/LIVE_ACCEPTANCE.md`.
 
-The MCP's own read-only calls use `cdp.mjs eval` with a Phase 4A.4 token guard that rejects known
-input commands and direct UI interactions. `evalfile`, UI mutation and soak commands are disabled.
-That guard is a supported-interface restriction, not a sandbox against a developer who edits the
-driver or calls Windows APIs directly.
+The MCP's own calls use the fixed `cdp.mjs op` allowlist, not generic JavaScript evaluation.
+`app-state`, `app-validate`, `app-simulate`, `app-stop` and `app-unlock` are the only app
+operations; validation and simulation receive a bounded workflow document on stdin. `eval`,
+`evalfile`, UI mutation, webview input and soak commands are removed. This is a supported-interface
+restriction, not a sandbox against a developer who edits the driver or calls Windows APIs directly.

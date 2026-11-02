@@ -40,7 +40,7 @@ function New-TestAuthorization {
   $auth = New-AcceptanceAuthorizationResult -Outcome $Outcome -Code $(if ($Outcome -eq "authorized") { "AUTHORIZED" } else { "REFUSED" }) `
     -Reason $(if ($Outcome -eq "authorized") { "authorized" } else { "test refusal" }) `
     -Scenario "mock-scenario" -Action $Action -ReadyFile "keytarget.ready.json" `
-    -TicketPath (Join-Path $root ".tickets/fake-$([Guid]::NewGuid().ToString('N')).json") `
+    -TicketPath (Join-Path $root ".tickets/ticket-$([Guid]::NewGuid().ToString('N')).json") `
     -Nonce ([Guid]::NewGuid().ToString("N")) -Target $script:target -Coordinate $coordinate `
     -Payload ([pscustomobject]@{ button = "left"; combo = "Ctrl+Alt+F2"; holdMs = 0; repeats = 1; mode = "stop"; logFile = "lock-keys.log"; timeoutMs = 1000 }) `
     -IssuedAt ((Get-AcceptanceNowMs) - 1000) -ExpiresAt $ExpiresAt -Consumed $Consumed
@@ -129,7 +129,7 @@ Check "an unavailable input adapter prevents dispatch" (
 
 $ticketDir = Join-Path $root ".tickets"
 New-Item -ItemType Directory -Path $ticketDir -Force | Out-Null
-$presentTicket = Join-Path $ticketDir "present-$([Guid]::NewGuid().ToString('N')).json"
+$presentTicket = Join-Path $ticketDir "ticket-$([Guid]::NewGuid().ToString('N')).json"
 [IO.File]::WriteAllText($presentTicket, "{}")
 $presentAuth = New-TestAuthorization
 $presentAuth.TicketPath = $presentTicket
@@ -137,7 +137,7 @@ $presentMock = New-MockInputAdapter
 $presentResult = Invoke-MockExecution $presentAuth $presentMock
 Remove-Item -LiteralPath $presentTicket -Force -ErrorAction SilentlyContinue
 Check "an unconsumed ticket file prevents dispatch" (
-  (-not $presentResult.Dispatched) -and $presentMock.Attempts -eq 0 -and $presentResult.Code -eq "TICKET_NOT_CONSUMED"
+  (-not $presentResult.Dispatched) -and $presentMock.Attempts -eq 0 -and $presentResult.Code -eq "INCOMPLETE_AUTHORIZATION"
 )
 
 $badPayloadAuth = New-TestAuthorization
@@ -145,7 +145,70 @@ $badPayloadAuth.Payload.button = "fourth"
 $badPayloadMock = New-MockInputAdapter
 $badPayloadResult = Invoke-MockExecution $badPayloadAuth $badPayloadMock
 Check "an invalid payload prevents dispatch" (
-  (-not $badPayloadResult.Dispatched) -and $badPayloadMock.Attempts -eq 0 -and $badPayloadResult.Code -eq "PAYLOAD_REFUSED"
+  (-not $badPayloadResult.Dispatched) -and $badPayloadMock.Attempts -eq 0 -and $badPayloadResult.Code -eq "INCOMPLETE_AUTHORIZATION"
+)
+
+$truthyConsumed = New-TestAuthorization
+$truthyConsumed.Consumed = "yes"
+$truthyConsumedMock = New-MockInputAdapter
+$truthyConsumedResult = Invoke-MockExecution $truthyConsumed $truthyConsumedMock
+Check "a truthy non-boolean Consumed field is refused" (
+  (-not $truthyConsumedResult.Dispatched) -and $truthyConsumedMock.Attempts -eq 0
+)
+
+$truthyAttempted = New-TestAuthorization
+$truthyAttempted.DispatchAttempted = "no"
+$truthyAttemptedMock = New-MockInputAdapter
+$truthyAttemptedResult = Invoke-MockExecution $truthyAttempted $truthyAttemptedMock
+Check "a truthy non-boolean DispatchAttempted field is refused" (
+  (-not $truthyAttemptedResult.Dispatched) -and $truthyAttemptedMock.Attempts -eq 0
+)
+
+$missingId = New-TestAuthorization
+$missingId.AuthorizationId = ""
+$missingIdMock = New-MockInputAdapter
+$missingIdResult = Invoke-MockExecution $missingId $missingIdMock
+Check "an authorization without a canonical id is refused" (
+  (-not $missingIdResult.Dispatched) -and $missingIdMock.Attempts -eq 0
+)
+
+$malformedHold = Test-AcceptancePayload -Action "hold" -Payload ([pscustomobject]@{
+  combo = "A"; holdMs = "not-a-number"; repeats = 1
+})
+Check "a malformed numeric payload returns a refusal instead of throwing" (
+  $malformedHold -eq "hold duration is invalid"
+) "result=$malformedHold"
+
+$validExecution = New-AcceptanceExecutionResult -Dispatched $true -ExitCode 0 -Code "DISPATCHED"
+Check "a dispatched execution result is typed and successful" (
+  (Test-AcceptanceExecutionResult $validExecution) -and (Test-AcceptanceDispatchSucceeded $validExecution)
+)
+
+$failedExecution = New-AcceptanceExecutionResult -Dispatched $true -ExitCode 14 -Code "ADAPTER_EXCEPTION"
+Check "a failed adapter result is not reported as success" (
+  (Test-AcceptanceExecutionResult $failedExecution) -and -not (Test-AcceptanceDispatchSucceeded $failedExecution)
+)
+
+$contradictoryExecution = New-AcceptanceExecutionResult -Dispatched $true -ExitCode 14 -Code "DISPATCHED"
+Check "a contradictory execution result is rejected" (
+  -not (Test-AcceptanceExecutionResult $contradictoryExecution)
+)
+
+$invalidExecution = [pscustomobject]@{ Dispatched = $true; ExitCode = 0; Code = "DISPATCHED" }
+$invalidGate = Invoke-AcceptanceGate -Authorize { New-TestAuthorization } -Execute { $invalidExecution }
+Check "an untyped execution result is refused by the gate" (
+  (-not $invalidGate.Dispatched) -and $invalidGate.Code -eq "EXECUTION_RESULT_INVALID"
+)
+
+$throwOnDispatch = New-MockInputAdapter
+$throwOnDispatch.ThrowOnDispatch = $true
+$throwOnDispatchAuth = New-TestAuthorization
+$throwOnDispatchResult = Invoke-MockExecution $throwOnDispatchAuth $throwOnDispatch
+Check "an adapter exception is reported as attempted, not successful" (
+  $throwOnDispatchResult.Dispatched -eq $true -and
+  $throwOnDispatchResult.Code -eq "ADAPTER_EXCEPTION" -and
+  -not (Test-AcceptanceDispatchSucceeded $throwOnDispatchResult) -and
+  $throwOnDispatch.Attempts -eq 1
 )
 
 # ---------------------------------------------------------------- gate failures
