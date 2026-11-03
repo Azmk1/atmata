@@ -321,3 +321,15 @@ checks immediately before `SendInput`. The earlier move is still useful for path
 is no longer trusted as the press location. Screen-relative and current-cursor paths are unchanged.
 A target that moves after the final check can still change where the OS delivers the press; that
 user-mode race is documented rather than hidden by a sleep or offset.
+
+## Phase 4A.6A: fake-device acceptance harness
+
+`src-tauri/src/acceptance.rs` is a `#[cfg(test)]` module. It drives the real `run_plan` executor,
+`InputSafety::guard_macro`, `InputLease` and `Control` cancellation through a fake `MacroInput`
+and a synthetic `WindowProbe`. A closed registry of ten scenario IDs is the only entry point; no
+caller supplies coordinates, paths, targets or payloads. The module is absent from normal builds,
+and a source-scan test confirms it never names the native device factory or a process spawner.
+This is source-level isolation, not a sandbox.
+
+No production file changed. Real OS delivery is **NOT TESTED**. See
+[`docs/PHASE_4A_6A_ACCEPTANCE_DESIGN.md`](docs/PHASE_4A_6A_ACCEPTANCE_DESIGN.md).

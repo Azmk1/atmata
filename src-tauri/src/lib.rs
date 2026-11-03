@@ -8,6 +8,9 @@ pub mod settings;
 pub mod shortcuts;
 pub mod workflows;
 
+#[cfg(test)]
+mod acceptance;
+
 use clicker::config::ClickerConfig;
 use clicker::controller::{ClickerController, ClickerStatus, ControllerError, InputFactory};
 use hotkeys::{HotkeyAction, HotkeySet};

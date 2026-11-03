@@ -196,3 +196,15 @@ The remediation did not patch those semantics in place. Option C removed the dup
   as historical/diagnostic. They are not called by an input path.
 - Real input remains in the application's Rust path. Future acceptance must use that path, not a
   new PowerShell bridge. No such live flow was implemented or executed in this phase.
+
+## 4A.6A fake-device acceptance
+
+- The acceptance harness is test-only (`#[cfg(test)]`) and runs only fixed scenarios through a
+  fake input device and synthetic window probe. It cannot construct a native input backend, a
+  PowerShell sender or a process spawner, and it adds no Tauri command, MCP tool or background
+  process.
+- Its verifier rejects missing, extra or reordered events, wrong coordinates or target, unreleased
+  input and contradictory results. Negative tests corrupt evidence on purpose.
+- Known gaps: the `TIMED_OUT` state is unreached (no clock), and `cancel-during-hold` is not a real
+  cancel, because the executor checks stop only before a press.
+- No real input was generated. Real OS delivery is NOT TESTED.

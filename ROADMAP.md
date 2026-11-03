@@ -227,3 +227,11 @@ safety implementation.
 No live input was sent. The remaining full verification counts are in
 [`.uda-test/README.md`](.uda-test/README.md#phase-4a5-f-native-dispatch-retirement). Phase 4A is
 not signed off; Phase 4B has not started.
+
+## Phase 4A.6A: fake-device acceptance harness
+
+- Added a test-only harness that exercises the existing Rust executor, safety guard, lease and
+  cancellation through a fake device and synthetic probes, with ten fixed scenarios and an
+  independent evidence verifier. Design: [`docs/PHASE_4A_6A_ACCEPTANCE_DESIGN.md`](docs/PHASE_4A_6A_ACCEPTANCE_DESIGN.md).
+- No real input was sent. Real OS delivery is NOT TESTED. Phase 4A.5-R2 was a same-author review,
+  so independent review is still pending. Phases 4A.6B and 4B have not started.

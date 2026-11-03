@@ -1612,3 +1612,17 @@ Phase 4A is not signed off.
 | Frontend                   | 153 passed, 0 failed                                              |
 | MCP                        | 41 passed, 0 failed                                               |
 | Rust                       | 301 passed, 0 failed; 1 latency ignored; 5 OS-input smoke ignored |
+
+## Phase 4A.6A fake-device acceptance (input-free)
+
+| Check                      | Result                                                            |
+| -------------------------- | ----------------------------------------------------------------- |
+| Acceptance harness (Rust)  | 27 passed, 0 failed                                               |
+| Rust full                  | 328 passed, 0 failed; 1 latency ignored; 5 OS-input smoke ignored |
+| Frontend                   | 153 passed, 0 failed                                              |
+| Static safety + CDP policy | 19 passed, 0 failed                                               |
+| MCP                        | 41 passed, 0 failed                                               |
+| Auth (PowerShell)          | 52 fail-closed + parser/authorization/retirement suites pass      |
+
+The harness uses a fake device and synthetic probes. It never sends real keyboard or mouse input,
+and real OS delivery is **NOT TESTED**. The `os_input_smoke` tests were not run.
