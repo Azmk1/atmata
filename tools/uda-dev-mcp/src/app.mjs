@@ -2,8 +2,9 @@
 //
 // There is deliberately no new automation engine here. State comes from the
 // app's own Tauri commands, validation from the app's Rust planner, and simulation
-// from workflow_simulate. Real-input scenarios are deliberately absent: they are
-// owned by the ticket-gated PowerShell harness, not a second weaker gate here.
+// from workflow_simulate. Real-input scenarios are deliberately absent: the
+// PowerShell native adapter was removed in 4A.5-F, and future acceptance must use
+// the application's Rust guarded path rather than a second weaker gate here.
 
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";

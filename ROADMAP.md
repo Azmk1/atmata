@@ -207,3 +207,23 @@ Positive acceptance is still **Blocked** pending an explicitly isolated desktop 
 checklist. MCP real input remains retired; `cdp.mjs` and `App.ps1` mutation paths are restricted to
 fixed read-only diagnostics and bounded navigation. Phase 4A is not signed off and Phase 4B has
 not started.
+
+## Phase 4A.5-F: native dispatch retirement (input-free remediation)
+
+The Phase 4A.5-R review found that the PowerShell adapter used primary-screen coordinates for a
+virtual desktop, checked target ownership only once before multi-event sequences, accepted a null
+adapter result as success, allowed arbitrary global chords and did not inherit the application's
+Rust input lease. Option C was selected: remove the duplicate engine rather than patch a second
+safety implementation.
+
+- Deleted `NativeInputAdapter.ps1`, `Invoke-GatedInput.ps1`, the Node adapter and its tests.
+- Retained `AcceptanceExecution.ps1` only as an input-free contract with a typed mock result,
+  explicit attempt/success stages and no production caller.
+- Added strict scalar authorization types, an approved combination allowlist, session-owned MCP
+  evidence retrieval, confined screenshot output and safer atomic evidence writes.
+- Excluded the remaining focus-changing helpers from supported live acceptance and documented the
+  future Rust-path design without implementing or executing it.
+
+No live input was sent. The remaining full verification counts are in
+[`.uda-test/README.md`](.uda-test/README.md#phase-4a5-f-native-dispatch-retirement). Phase 4A is
+not signed off; Phase 4B has not started.

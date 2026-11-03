@@ -301,3 +301,33 @@ test("a restarted MCP session cannot claim an earlier run for cleanup", async (t
   await second.client.close();
   await second.server.close();
 });
+
+test("a restarted MCP session cannot retrieve an earlier run's evidence", async (t) => {
+  const profile = makeProfile();
+  t.after(() => removeProfile(profile));
+  const first = await connect({
+    app: makeApp(profile),
+    session: createSession(),
+  });
+  const run = await first.client.callTool({
+    name: "uda_run_test",
+    arguments: { scenario: "validate-good" },
+  });
+  const id = body(run).runId;
+  await first.client.close();
+  await first.server.close();
+
+  const second = await connect({
+    app: makeApp(profile),
+    session: createSession(),
+  });
+  const evidence = await second.client.callTool({
+    name: "uda_get_evidence",
+    arguments: { runId: id },
+  });
+  assert.equal(isError(evidence), true);
+  assert.equal(body(evidence).error.code, ERROR_CODES.EVIDENCE_NOT_FOUND);
+  fs.rmSync(evidencePath(id), { force: true });
+  await second.client.close();
+  await second.server.close();
+});

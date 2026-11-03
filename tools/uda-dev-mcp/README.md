@@ -22,9 +22,9 @@ input-free acceptance fixtures.
 
 The MCP never sends input. Real-input scenarios were retired in Phase 4A.3 because an MCP-owned
 in-memory gate was a second, weaker authorization system. `real-branch-true` is retained only as a
-fixed compatibility id that fails before target access. Real input belongs to the canonical
-ticket-gated PowerShell harness. Simulation uses `workflow_simulate`, which creates no device and
-takes no lease.
+fixed compatibility id that fails before target access. The PowerShell native adapter was retired
+in Phase 4A.5-F; future real acceptance must use the application's Rust guarded path. Simulation
+uses `workflow_simulate`, which creates no device and takes no lease.
 
 ## Prerequisites
 
@@ -109,7 +109,7 @@ Every response uses one envelope: `tool`, `requestId`, optional `runId`, `outcom
 | `uda_get_state`         | none                               | Reads app identity, tool states, workflow state, lease owner, target lock, hotkey error. Returns `unavailable` |
 | `uda_validate_workflow` | `fixture` or `document` (one only) | Calls the Rust `workflow_validate` and `workflow_check`; returns validity, counts, variables and issues        |
 | `uda_run_test`          | `scenario`, optional `parameters`  | Runs one allowlisted, bounded scenario; no parameters are accepted by current scenarios                        |
-| `uda_get_evidence`      | `runId`                            | Reads bounded evidence previously written by an MCP run                                                        |
+| `uda_get_evidence`      | `runId`                            | Reads bounded evidence for a run owned by the current MCP session                                              |
 | `uda_get_resources`     | optional `pid`, `includeWebView`   | Measures the app process reported by `app_info`; a different PID is refused                                    |
 | `uda_cleanup_test`      | optional `runId`, `closeApp`       | Stops the active MCP run, releases its lock; refuses to close an app it did not launch                         |
 
@@ -142,7 +142,9 @@ engine, requests a target, raises a window or accepts a coordinate.
 
 ## Evidence
 
-Evidence is written atomically under `tools/uda-dev-mcp/evidence/<runId>.json` (ignored by git). Each
+Evidence is written atomically under `tools/uda-dev-mcp/evidence/<runId>.json` (ignored by git); the
+temporary file uses exclusive creation, an unpredictable name, same-directory storage and cleanup
+on failure. Evidence retrieval is session-scoped. Each
 file contains the scenario, expected and actual outcome, timestamps, duration, app identity, target
 safety result, cleanup result and bounded target-side event summaries. Raw key logs, macro contents
 and window contents are never copied into evidence.
@@ -172,8 +174,8 @@ no OS input (simulation has no device and takes no lease)
   root are rejected. Evidence and profiles are created only under their own roots.
 - The MCP has no HTTP listener, no remote calls, no shell tool, no dynamic script tool and no
   process-termination tool. It runs as an ordinary child of the MCP client.
-- Real input belongs to the canonical PowerShell harness, not the MCP. The former target preflight
-  and real-input scenario are retired from this package; no MCP tool can request a target.
+- Real input does not belong to the MCP. The former target preflight and real-input scenario are
+  retired, and the PowerShell adapter was removed in 4A.5-F. No MCP tool can request a target.
 - Simulation cannot fall through to real input: `workflow_simulate` has no device and never calls
   the macro playback engine.
 - The app is started outside the MCP and is therefore never claimed as MCP-owned. The
@@ -212,7 +214,7 @@ queries, not by the MCP process. The dry-run latency includes app-side polling u
 | `APP_NOT_RUNNING`            | Vite or the debug app is down, or the devtools port is closed. Start the app with `StartApp.ps1`.     |
 | `UNSUPPORTED_PLATFORM`       | A release build is running. `uda_run_test` requires the debug build with `app_info`.                  |
 | `REAL_PROFILE_WRITE_REFUSED` | The app is using the real profile. Close it and launch with `UDA_TEST_DATA_DIR` under this tool.      |
-| `EVIDENCE_NOT_FOUND`         | The run ID is unknown, belongs to an earlier MCP process, or the evidence was deleted.                |
+| `EVIDENCE_NOT_FOUND`         | The run ID is unknown, not owned by this MCP session, or the evidence was deleted.                    |
 | `CLEANUP_REFUSED`            | The requested run is not active, or `closeApp` was asked for an app this MCP did not launch.          |
 | Tools absent in Freebuff     | The session started before `.agents/mcp.json` existed or repository agents were not trusted. Restart. |
 
@@ -233,8 +235,8 @@ queries, not by the MCP process. The dry-run latency includes app-side polling u
 ## Real-input authorization
 
 Phase 4A.4 removes real input from the MCP entirely. `real-branch-true` is retired before target
-access. Real acceptance now belongs to the three-layer PowerShell boundary documented in
-`.uda-test/README.md`, `.uda-test/INCIDENT.md` and `.uda-test/LIVE_ACCEPTANCE.md`.
+access. Phase 4A.5-F removes the duplicate PowerShell native adapter as well; future real
+acceptance is specified against the application's Rust safety path in `.uda-test/LIVE_ACCEPTANCE.md`.
 
 The MCP's own calls use the fixed `cdp.mjs op` allowlist, not generic JavaScript evaluation.
 `app-state`, `app-validate`, `app-simulate`, `app-stop` and `app-unlock` are the only app

@@ -3,13 +3,14 @@
 Local, controlled tests for the real desktop app. Everything here sends input only to its own
 test windows, positioned by the scripts themselves. Never point it at another application.
 
-> **Phase 4A.4: live input is suspended.** No sender has a native path; native dispatch exists
-> only in `NativeInputAdapter.ps1` behind the three-layer gate. `SendClick.ps1`,
+> **Phase 4A.5-F: PowerShell native dispatch is retired.** `NativeInputAdapter.ps1`,
+> `Invoke-GatedInput.ps1`, the Node adapter and their tests were removed. `SendClick.ps1`,
 > `SendCombo.ps1`, `SendShortcut.ps1`, `HoldShortcut.ps1`, `BarrierCancel.ps1`,
 > `EmergencyAfterHold.ps1`, `Activate.ps1`, `PositiveClick.ps1`, `EmergencyBurst.ps1` and
-> `HeldKeyTest.ps1` are terminal retirement shims. The tables and historical run notes below are
-> retained as evidence but are superseded. See **Phase 4A.4** at the end, `.uda-test/INCIDENT.md`
-> and `.uda-test/LIVE_ACCEPTANCE.md`.
+> `HeldKeyTest.ps1` remain terminal retirement shims. The only native acceptance helper is the
+> fixed key-up `ReleaseKeys.ps1`, which is never run by a test. The tables and historical run
+> notes below are retained as evidence but are superseded. See **Phase 4A.5-F** at the end,
+> `.uda-test/INCIDENT.md` and `.uda-test/LIVE_ACCEPTANCE.md`.
 
 ## Why the app is driven over the devtools protocol
 
@@ -33,36 +34,36 @@ intended them.
 
 ## Files
 
-| File                     | Purpose                                                                                                                                                           |
-| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Dpi.ps1`                | Opts the calling script into physical screen coordinates (shared helper).                                                                                         |
-| `Diag.ps1`               | Prints the foreground window and window rects, for focus diagnosis.                                                                                               |
-| `Activate.ps1`           | **Retired in 4A.4.** No activation, click or ALT fallback; exits 25. Use `ForegroundStatus.ps1` read-only.                                                        |
-| `KeyTarget.ps1`          | WinForms window that logs key-down/key-up with modifiers and timestamps, mouse clicks with client points, and focus activation/deactivation.                      |
-| `ClickTarget.ps1`        | WinForms window that logs every mouse click with the button and client point.                                                                                     |
-| `KeyState.ps1`           | Reports whether keys are currently held down at the OS level.                                                                                                     |
-| `ReleaseKeys.ps1`        | Releases leftover modifiers after an intentional hard kill. Import-safe: dot-sourcing sends nothing.                                                              |
-| `SendClick.ps1`          | **Retired in 4A.4.** No native code; exits 25. Production dispatch is only through the adapter.                                                                   |
-| `SendCombo.ps1`          | **Retired in 4A.4.** No native code; exits 25.                                                                                                                    |
-| `cdp.mjs`                | Fixed devtools diagnostics: `ready`, `nav`, `text`, `state`, `wf`, `shot`, `getLabel`, `wait`, `op`. Generic `eval` and mutation commands are removed.            |
-| `App.ps1`                | Read-only UI Automation (`dump`, `ids`, `state`, `get`, `id`) plus fixed page navigation. `click`, `set` and event invocation paths are removed.                  |
-| `SendShortcut.ps1`       | **Retired in 4A.4.** No native code; exits 25.                                                                                                                    |
-| `SnapWindow.ps1`         | Saves a PNG of the app window (screen capture; can be covered by another window).                                                                                 |
-| `ResizeApp.ps1`          | Resizes the app window to a logical client size, for laptop and minimum-size checks.                                                                              |
-| `Preflight.ps1`          | Historical Phase 3A preflight. It still raises the verified target; the 4A.4 authorization layer does not call it. Do not run it during the suspended-live phase. |
-| `RaiseTarget.ps1`        | Raises the verified target with window management only (no injected input). Invoked by `Preflight.ps1`.                                                           |
-| `RestoreTarget.ps1`      | Moves the test target back to its approved rectangle after the desktop moves it (no activation).                                                                  |
-| `HeldKeyTest.ps1`        | **Retired in 4A.4.** No CDP start and no input; exits 25.                                                                                                         |
-| `SafetyCancelTest.ps1`   | **Retired in 4A.5.** Historical workflow-input cancellation test; exits 25.                                                                                       |
-| `SoakTest.ps1`           | **Retired in 4A.5.** Historical workflow soak/recorder probe; exits 25.                                                                                           |
-| `CloseApp.ps1`           | Posts `WM_CLOSE` and waits (bounded) for a normal exit.                                                                                                           |
-| `HoldShortcut.ps1`       | **Retired in 4A.4.** No native code; exits 25.                                                                                                                    |
-| `BarrierCancel.ps1`      | **Retired in 4A.4.** No native code; exits 25.                                                                                                                    |
-| `FocusAfterHold.ps1`     | Waits for a held key in the target log, then focuses the second approved target (window management only).                                                         |
-| `EmergencyAfterHold.ps1` | **Retired in 4A.4.** No native code; exits 25.                                                                                                                    |
-| `ForeignOverlay.ps1`     | A non-activating topmost test window used to cover a click point, for occlusion tests.                                                                            |
-| `Watch.ps1`              | Read-only sampling of foreground and point ownership during a run; reports every violation.                                                                       |
-| `CloseTarget.ps1`        | Posts `WM_CLOSE` to the approved test target and waits (bounded) for it to exit.                                                                                  |
+| File                     | Purpose                                                                                                                                                                                              |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Dpi.ps1`                | Opts the calling script into physical screen coordinates (shared helper).                                                                                                                            |
+| `Diag.ps1`               | Prints the foreground window and window rects, for focus diagnosis.                                                                                                                                  |
+| `Activate.ps1`           | **Retired in 4A.4.** No activation, click or ALT fallback; exits 25. Use `ForegroundStatus.ps1` read-only.                                                                                           |
+| `KeyTarget.ps1`          | WinForms window that logs key-down/key-up with modifiers and timestamps, mouse clicks with client points, and focus activation/deactivation.                                                         |
+| `ClickTarget.ps1`        | WinForms window that logs every mouse click with the button and client point.                                                                                                                        |
+| `KeyState.ps1`           | Reports whether keys are currently held down at the OS level.                                                                                                                                        |
+| `ReleaseKeys.ps1`        | Releases leftover modifiers after an intentional hard kill. Import-safe: dot-sourcing sends nothing.                                                                                                 |
+| `SendClick.ps1`          | **Retired in 4A.4.** No native code; exits 25. No supported PowerShell input path.                                                                                                                   |
+| `SendCombo.ps1`          | **Retired in 4A.4.** No native code; exits 25.                                                                                                                                                       |
+| `cdp.mjs`                | Fixed devtools diagnostics: `ready`, `nav`, `text`, `state`, `wf`, `shot`, `getLabel`, `wait`, `op`. Screenshot output is confined to `evidence/`; generic `eval` and mutation commands are removed. |
+| `App.ps1`                | Read-only UI Automation (`dump`, `ids`, `state`, `get`, `id`) plus fixed page navigation. `click`, `set` and event invocation paths are removed.                                                     |
+| `SendShortcut.ps1`       | **Retired in 4A.4.** No native code; exits 25.                                                                                                                                                       |
+| `SnapWindow.ps1`         | Saves a PNG of the app window (screen capture; can be covered by another window).                                                                                                                    |
+| `ResizeApp.ps1`          | Resizes the app window to a logical client size, for laptop and minimum-size checks.                                                                                                                 |
+| `Preflight.ps1`          | Historical Phase 3A preflight. It still raises the verified target; excluded from supported live acceptance. Do not run it.                                                                          |
+| `RaiseTarget.ps1`        | Historical focus preparation. Window management only, but excluded from supported live acceptance because it changes foreground state.                                                               |
+| `RestoreTarget.ps1`      | Historical geometry preparation (no activation); excluded from supported live acceptance.                                                                                                            |
+| `HeldKeyTest.ps1`        | **Retired in 4A.4.** No CDP start and no input; exits 25.                                                                                                                                            |
+| `SafetyCancelTest.ps1`   | **Retired in 4A.5.** Historical workflow-input cancellation test; exits 25.                                                                                                                          |
+| `SoakTest.ps1`           | **Retired in 4A.5.** Historical workflow soak/recorder probe; exits 25.                                                                                                                              |
+| `CloseApp.ps1`           | Posts `WM_CLOSE` and waits (bounded) for a normal exit.                                                                                                                                              |
+| `HoldShortcut.ps1`       | **Retired in 4A.4.** No native code; exits 25.                                                                                                                                                       |
+| `BarrierCancel.ps1`      | **Retired in 4A.4.** No native code; exits 25.                                                                                                                                                       |
+| `FocusAfterHold.ps1`     | Historical focus-change helper for the second target; excluded from supported live acceptance. Do not run it.                                                                                        |
+| `EmergencyAfterHold.ps1` | **Retired in 4A.4.** No native code; exits 25.                                                                                                                                                       |
+| `ForeignOverlay.ps1`     | A non-activating topmost test window used to cover a click point, for occlusion tests.                                                                                                               |
+| `Watch.ps1`              | Read-only sampling of foreground and point ownership during a run; reports every violation.                                                                                                          |
+| `CloseTarget.ps1`        | Posts `WM_CLOSE` to the approved test target and waits (bounded) for it to exit.                                                                                                                     |
 
 Run the driver as `node cdp.mjs <command> ...` from this directory. Wrap calls with `timeout`
 so a wedged webview can never hang a test run.
@@ -1255,13 +1256,14 @@ own memory was stable across 50 runs.
 
 ### MCP suite and limits
 
-`cd tools/uda-dev-mcp && npm test` passes **38** unit/security tests with no app. The full project
-suite after Phase 4A is **298 Rust tests**, **153 frontend tests** and 40 MCP tests.
+`cd tools/uda-dev-mcp && npm test` passes **41** unit/security tests with no app. The current full
+project suite is **301 Rust tests**, **153 frontend tests** and 41 MCP tests.
 
 Limitations: the MCP is Windows-only, debug-build-only for test runs, and does not launch or close
 its own app or target. A running Freebuff Desktop session must be restarted to pick up the project
 MCP entry. The MCP no longer exposes a real-input scenario; Phase 4A.3 retired it because it was a
-second, weaker gate. Real input belongs to the canonical PowerShell ticket boundary. Evidence is
+second, weaker gate. Phase 4A.5-F removed the PowerShell native boundary as well; future real
+acceptance must use the application's Rust guarded path. Evidence is
 retained until pruned manually and is excluded from git.
 
 ## Phase 4A: window-relative acceptance (Windows)
@@ -1570,3 +1572,43 @@ asserts that the CDP transport has no generic eval command. No live input was se
 
 These are input-free counts. Positive acceptance remains **Blocked**; see
 [`LIVE_ACCEPTANCE.md`](LIVE_ACCEPTANCE.md).
+
+## Phase 4A.5-F: native dispatch retirement
+
+The Phase 4A.5-R review identified two high-severity native-dispatch defects and several medium and
+low issues. The remediation chose Option C: remove the PowerShell native adapter rather than keep a
+second input engine.
+
+- `NativeInputAdapter.ps1`, `Invoke-GatedInput.ps1`, the Node adapter and their tests are deleted.
+  No supported script can dispatch PowerShell-native input. The fixed key-up `ReleaseKeys.ps1`
+  remains recovery-only and is not called by tests.
+- `AcceptanceExecution.ps1` is retained only as an input-free mock contract. It requires typed
+  `Ok`, action and delivered-count fields from the mock; rejects null, false, wrong-action and
+  incomplete results; and distinguishes attempted dispatch from adapter success. A pre-adapter
+  exception is not reported as an attempt.
+- Authorization scalar fields are explicitly typed; arrays are rejected. Combination payloads are
+  limited to the acceptance allowlist, so `Win+L`, `Alt+F4`, `Ctrl+Esc`, `Alt+Tab` and `Win+R` are
+  refused without execution.
+- MCP evidence retrieval is session-scoped. Screenshot output is confined to `evidence/` with
+  traversal, symlink and overwrite checks. Evidence writes use exclusive, unpredictable temporary
+  files, same-directory storage, atomic rename and failure cleanup.
+- `Preflight.ps1`, `RaiseTarget.ps1`, `FocusAfterHold.ps1`, `RestoreTarget.ps1` and
+  `MoveTarget.ps1` are excluded from supported live acceptance. They may change focus or geometry
+  and are historical diagnostics only.
+
+This phase did not implement or run a live Rust-path acceptance flow. The proposed future design
+and its exclusions are in [`LIVE_ACCEPTANCE.md`](LIVE_ACCEPTANCE.md). No live input was sent, and
+Phase 4A is not signed off.
+
+### Phase 4A.5-F input-free counts
+
+| Suite                      | Result                                                            |
+| -------------------------- | ----------------------------------------------------------------- |
+| Parser                     | 55 passed, 0 failed                                               |
+| Authorization              | 28 passed, 0 failed                                               |
+| Fail-closed mock           | 52 passed, 0 failed                                               |
+| Sender retirement          | 26 passed, 0 failed                                               |
+| Static safety + CDP policy | 19 passed, 0 failed                                               |
+| Frontend                   | 153 passed, 0 failed                                              |
+| MCP                        | 41 passed, 0 failed                                               |
+| Rust                       | 301 passed, 0 failed; 1 latency ignored; 5 OS-input smoke ignored |

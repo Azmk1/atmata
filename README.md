@@ -40,6 +40,8 @@ Phase 3D adds a **development-only MCP server** under [`tools/uda-dev-mcp/`](too
 
 Phase 4A adds one shared, fall-closed coordinate resolver for the Auto Clicker, macro player and workflow Mouse Click nodes. Existing saved automations keep their physical screen pixels (the missing mode defaults to `screen`); new automations can store a `window` mode whose X/Y are offsets from the locked target's client-area origin. The resolver re-reads the client rectangle and foreground identity immediately before every move, rejects out-of-bounds or overflowing points, and never falls back to absolute input when the target is missing. The desktop acceptance run moved the approved target and observed the same client `(100,100)` click at both physical positions, then completed a five-click relative workflow; see [.uda-test/README.md](.uda-test/README.md#phase-4a-window-relative-acceptance-windows).
 
+Phase 4A.5-F removes the redundant PowerShell native-input engine. The adapter and its gated entrypoint are gone; only the application's Rust guarded path can send input. The acceptance harness now keeps an input-free mock contract for regression tests and documents a future Rust-path live design rather than maintaining a second, weaker dispatcher. The app's production behavior is unchanged.
+
 See [ROADMAP.md](ROADMAP.md) for what comes next, [ARCHITECTURE.md](ARCHITECTURE.md) for the code layout, [DESIGN.md](DESIGN.md) for the HUD design tokens and component rules, [PLATFORM_SUPPORT.md](PLATFORM_SUPPORT.md) for per-OS behaviour, and [SECURITY.md](SECURITY.md) for what the app does and does not touch.
 
 ## Development setup
@@ -77,13 +79,13 @@ The MCP is a separate private package and does not affect the production fronten
 
 ```bash
 npm install --prefix tools/uda-dev-mcp
-cd tools/uda-dev-mcp && npm test   # 38 unit/security tests, no app needed
+cd tools/uda-dev-mcp && npm test   # 41 unit/security tests, no app needed
 ```
 
-It needs Vite, the debug build on a disposable profile, and (for real-input scenarios) the approved
-`KeyTarget`. Setup, the tool and scenario catalog, evidence locations and the trust boundary are in
-[`tools/uda-dev-mcp/README.md`](tools/uda-dev-mcp/README.md). The current suite is 298 Rust tests,
-153 frontend tests and 40 MCP tests.
+It needs Vite and the debug build on a disposable profile; no MCP scenario sends input or needs a
+target. Setup, the tool and scenario catalog, evidence locations and the trust boundary are in
+[`tools/uda-dev-mcp/README.md`](tools/uda-dev-mcp/README.md). The current suite is 301 Rust tests,
+153 frontend tests and 41 MCP tests.
 
 ## Install on Windows
 

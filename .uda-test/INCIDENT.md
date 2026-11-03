@@ -73,24 +73,26 @@ incident it was meant to prevent.
 
 ## What prevents recurrence now
 
-Phase 4A.4 removes every sender's native code. The seven sender files and four other
-native-capable helpers are terminal retirement shims (exit 25). The only native interface
-is `NativeInputAdapter.ps1`, sourced only inside the authorized execution block.
+Phase 4A.4 removed every sender's native code. Phase 4A.5-F went further and removed the
+PowerShell native adapter and its production entrypoint entirely. The seven sender files and
+four other native-capable helpers remain terminal retirement shims (exit 25). There is no
+supported PowerShell interface that can send input.
 
 - Layer A returns a structurally validated authorization object with an explicit outcome.
-- Layer B requires that exact envelope, a consumed ticket, a live target recheck,
-  cancellation state, a valid adapter and a valid payload before dispatch.
+- Layer B is retained as an input-free, mock-only contract. It requires that exact envelope, a
+  consumed ticket, a live target recheck, cancellation state, a valid mock and a valid payload
+  before it records a hypothetical dispatch.
 - A refusal or exception at any earlier point returns a non-dispatched result.
 - `Invoke-AcceptanceGate` catches authorization exceptions and malformed/missing output.
 - There is no optional parameter that silently matches everything: missing scenario and
   missing action are refusals.
-- The test suite uses a mock adapter and cannot import the native adapter or production
-  entrypoint.
-- A static test fails if native APIs, the production adapter, or a live gate invocation
-  appear in a test path outside the allowlist.
+- The test suite uses a mock adapter and cannot import a native adapter or production entrypoint;
+  neither exists now.
+- A static test fails if native APIs appear outside the fixed recovery helper, or if the removed
+  adapter/entrypoint is reintroduced.
 - The exact mandatory-binding shape is exercised in the mock-only suite and must produce
   zero mock dispatches.
 
-The remaining user-mode race between the final check and OS delivery is unchanged and is
-not claimed to be eliminated. The application's Rust safety checks remain independent and
-mandatory for production input.
+The remaining user-mode race between a Rust check and OS delivery is unchanged and is not claimed
+to be eliminated. The application's Rust safety checks remain independent and mandatory for
+production input; future acceptance must use them rather than a PowerShell bridge.

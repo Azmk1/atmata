@@ -11,6 +11,10 @@ import {
   assertTestId,
 } from "./lib/cdp-policy.mjs";
 import { buildCdpOperation } from "./lib/cdp-ops.mjs";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { resolveEvidenceOutput } from "./lib/evidence-path.mjs";
 
 test("cdp exposes only fixed read-only diagnostics and operations", () => {
   for (const command of READ_ONLY_COMMANDS) {
@@ -84,4 +88,27 @@ test("test identifiers cannot break out of the selector string", () => {
   for (const id of ["", "a'b", 'a"]', "a b", "a\\b"]) {
     assert.throws(() => assertTestId(id), /test identifier/, id);
   }
+});
+
+test("screenshot paths stay below the evidence directory", (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "uda-evidence-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const nested = resolveEvidenceOutput(root, "nested/shot.png");
+  assert.equal(
+    nested,
+    path.join(fs.realpathSync.native(root), "nested", "shot.png"),
+  );
+  assert.throws(
+    () => resolveEvidenceOutput(root, "../escape.png"),
+    /outside the evidence/,
+  );
+  assert.throws(
+    () => resolveEvidenceOutput(root, path.join(os.tmpdir(), "uda-escape.png")),
+    /outside the evidence/,
+  );
+  fs.writeFileSync(nested, "png");
+  assert.throws(
+    () => resolveEvidenceOutput(root, "nested/shot.png"),
+    /overwrite/,
+  );
 });

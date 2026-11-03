@@ -9,10 +9,7 @@ const harnessRoot = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.dirname(harnessRoot);
 const inputApi =
   /\b(keybd_event|mouse_event|SendInput|SetCursorPos|SendKeys)\b/;
-const nativeAllowlist = new Set([
-  ".uda-test/NativeInputAdapter.ps1",
-  ".uda-test/ReleaseKeys.ps1",
-]);
+const nativeAllowlist = new Set([".uda-test/ReleaseKeys.ps1"]);
 const detectorAllowlist = new Set([
   ".uda-test/static-safety.test.mjs",
   ".uda-test/tests/SenderRetirement.Tests.ps1",
@@ -60,7 +57,7 @@ const sources = new Map(
   ]),
 );
 
-test("native input APIs occur only in the production adapter and fixed recovery helper", () => {
+test("native input APIs occur only in the fixed recovery helper", () => {
   const offenders = [...sources.entries()]
     .filter(([, source]) => inputApi.test(source))
     .map(([file]) => file)
@@ -134,17 +131,17 @@ test("every retired entrypoint is terminal and has no native code", () => {
   }
 });
 
-test("the production adapter is referenced only by production wiring and policy", () => {
-  const referenced = [...sources.entries()]
-    .filter(([, source]) =>
-      /New-NativeInputAdapter|NativeInputAdapter\.ps1/.test(source),
-    )
-    .map(([file]) => file);
-  assert.deepEqual(referenced.sort(), [
-    ".uda-test/Invoke-GatedInput.ps1",
-    ".uda-test/NativeInputAdapter.ps1",
-    ".uda-test/static-safety.test.mjs",
-  ]);
+test("the PowerShell native adapter and gated entrypoint are gone", () => {
+  assert.equal(sources.has(".uda-test/NativeInputAdapter.ps1"), false);
+  assert.equal(sources.has(".uda-test/Invoke-GatedInput.ps1"), false);
+  for (const [file, source] of sources.entries()) {
+    if (detectorAllowlist.has(file)) continue;
+    assert.doesNotMatch(
+      source,
+      /New-NativeInputAdapter|Invoke-GatedInput/,
+      file,
+    );
+  }
 });
 
 test("the emergency recovery helper is fixed key-up recovery only", () => {
@@ -212,11 +209,11 @@ test("the recovery helper is import-safe", () => {
   assert.match(source, /MyInvocation\.InvocationName -ne "\."/);
 });
 
-test("the production gate is called only through the authorized execution boundary", () => {
-  const gate = sources.get(".uda-test/Invoke-GatedInput.ps1");
-  assert.match(gate, /Invoke-AcceptanceGate/);
-  assert.match(gate, /Invoke-AcceptanceExecution/);
-  assert.match(gate, /NativeInputAdapter\.ps1/);
-  const adapterCalls = gate.match(/New-NativeInputAdapter/g) ?? [];
-  assert.equal(adapterCalls.length, 1);
+test("the retained execution contract is mock-only", () => {
+  const execution = sources.get(".uda-test/AcceptanceExecution.ps1");
+  assert.match(execution, /Test-AcceptanceAdapterResult/);
+  assert.match(execution, /AdapterSucceeded/);
+  assert.match(execution, /DISPATCH_ATTEMPTED/);
+  assert.doesNotMatch(execution, /NativeInputAdapter|Invoke-GatedInput/);
+  assert.doesNotMatch(execution, /Add-Type|DllImport/);
 });

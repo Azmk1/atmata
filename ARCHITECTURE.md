@@ -48,11 +48,12 @@ Workflows (workflows/)
 
 Persistent state (`settings.rs`), the macro store (`macros/store.rs`), the workflow store (`workflows/store.rs`), hotkey registration (`hotkeys.rs`) and Start/Stop/Toggle dispatch (`shortcuts.rs`) are independent of the engines. `input/lease.rs` is the only shared state between the five things that can act on input; `input/safety.rs` is the one policy every one of them consults before a press.
 
-## Acceptance harness layers (Phase 4A.5)
+## Acceptance harness after Phase 4A.5-F
 
-The Windows acceptance harness is deliberately split into three source-level layers. The split
-exists because the Phase 4A.3 incident proved that a fail-open authorization call could fall
-through into native input when both operations lived in the same script body.
+Phase 4A.5-F chose **Option C**: retire the PowerShell native-input adapter now, keep the
+authorization and execution tests input-free, and design future real-input acceptance around the
+application's Rust engine. The adapter and its production entrypoint are deleted, not retained as
+a dormant parallel input path.
 
 ```
 Layer A  AcceptanceTicket.ps1 + AcceptanceAuthorization.ps1
@@ -60,32 +61,37 @@ Layer A  AcceptanceTicket.ps1 + AcceptanceAuthorization.ps1
          explicit authorization result. No input API and no window activation.
                               │ complete result only
                               ▼
-Layer B  AcceptanceExecution.ps1 + Invoke-GatedInput.ps1
-         envelope/ticket/cancellation/target/payload checks, explicit adapter injection,
-         one dispatch attempt, structured result. No native input declaration.
-                              │ adapter object
-                              ▼
-Layer C  NativeInputAdapter.ps1 (production) or tests/MockInputAdapter.ps1 (mock only)
-         native file is loaded only inside the authorized production execution block.
+Layer B  AcceptanceExecution.ps1 + tests/MockInputAdapter.ps1
+         envelope/ticket/cancellation/target/payload checks, typed mock result,
+         stage and attempt accounting. Input-free by construction.
+
+No Layer C exists. Native dispatch belongs only to
+application controllers → Rust engines → InputSafety → guarded devices → Enigo.
 ```
 
-- **Authorization result, not a boolean convention.** A `UDA.AcceptanceAuthorization`
-  object records outcome, scenario, action, target identity, coordinate, payload, expiry,
-  consumed state and whether a dispatch was attempted. Execution rejects missing, malformed,
-  expired, unconsumed or already-attempted objects.
-- **One-use state is external.** Layer A mints a ticket, validates it, atomically renames it,
-  and returns a result with `Consumed = true`. The rename is the one-use arbitration point.
-- **No input in cleanup.** Execution has no `finally` dispatch path. A failure after the
-  permission point is reported; it does not send a “corrective” click or key.
-- **Testing cannot reach production input.** Every sender and the old activation helper are
-  terminal retirement shims. Tests source the authorization/execution libraries plus a mock
-  adapter, never `NativeInputAdapter.ps1` or `Invoke-GatedInput.ps1`. Static checks enforce
-  that boundary and run in the normal test suite.
-- **Execution results are validated too.** The gate only accepts a typed
-  `UDA.AcceptanceExecution` result, and the entrypoint only reports success for `Dispatched = true`,
-  `ExitCode = 0`, `Code = DISPATCHED`. Adapter exceptions remain visible failures.
-- **The app has its own safety path.** An acceptance authorization is not a substitute for
-  Rust target identity, foreground, point ownership, lease and dispatch-time checks.
+- **The duplicate engine is gone.** `NativeInputAdapter.ps1`, `Invoke-GatedInput.ps1` and the
+  Node adapter that invoked it were removed. No supported acceptance script reaches a native
+  input API. The only remaining native acceptance helper is fixed key-up recovery, which is
+  documented separately and is never part of a test.
+- **Authorization result, not a boolean convention.** A `UDA.AcceptanceAuthorization` object
+  records outcome, scenario, action, target identity, coordinate, payload, expiry, consumed state
+  and whether an attempt was made. Execution rejects missing, malformed, expired, unconsumed or
+  already-attempted objects.
+- **One-use state is external.** Layer A mints a ticket, validates it, atomically renames it and
+  returns a result with `Consumed = true`. The rename is the one-use arbitration point.
+- **The retained execution contract is mock-only.** `AcceptanceExecution.ps1` still validates
+  authorization, target binding, cancellation and payload before calling an explicitly injected
+  mock. It has no native declaration and no production caller. This keeps the Phase 4A.3
+  regression tests useful without preserving a second input engine.
+- **Attempt is not success.** A typed `UDA.AcceptanceExecution` result has a stage, a dispatch
+  attempt flag, an adapter-success flag and a separate target-delivery flag. A null, false,
+  contradictory or wrong-action mock result is an attempted dispatch that failed; a pre-adapter
+  exception is not an attempt. Target-side delivery is never inferred from the OS accepting input.
+- **The app owns future real acceptance.** A future live flow must configure a bounded workflow or
+  tool through the debug app, let the normal Rust controller take the input lease and target lock,
+  and observe the target-side event log. No PowerShell native bridge is planned.
+- **The app has its own safety path.** An acceptance authorization is not a substitute for Rust
+  target identity, foreground, point ownership, lease and dispatch-time checks.
 
 ## Development MCP
 
@@ -118,8 +124,9 @@ no OS input (simulation has no device and takes no lease)
   `#[cfg(debug_assertions)]`; a release build keeps the original config-dir call site. The installer
   is not modified.
 - **Real input is not an MCP tool.** `real-branch-true` is a retired compatibility id that fails
-  before target access. A real acceptance action belongs to the reviewed PowerShell layers and the
-  live-session checklist, not to MCP. The MCP never accepts a PID, HWND or coordinate.
+  before target access. The PowerShell native adapter was removed in 4A.5-F. A future real
+  acceptance action belongs to the application's Rust path and a new reviewed live design, not to
+  MCP. The MCP never accepts a PID, HWND or coordinate.
 - **Evidence and profiles are MCP-owned directories.** `tools/uda-dev-mcp/evidence/` and
   `work/` are ignored by git. Paths are resolved by real path, symlinks that escape are rejected,
   and the app's reported data root must be under `.uda-test/` or the MCP work root.

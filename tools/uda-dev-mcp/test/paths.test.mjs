@@ -79,6 +79,11 @@ test("evidence round-trips by run id and rejects path-like ids", () => {
   try {
     writeEvidence(id, { runId: id, passed: true });
     assert.deepEqual(readEvidence(id), { runId: id, passed: true });
+    assert.equal(
+      fs.readdirSync(EVIDENCE_ROOT).some((name) => name.endsWith(".tmp")),
+      false,
+      "atomic evidence write left a temporary file",
+    );
   } finally {
     fs.rmSync(target, { force: true });
     fs.rmSync(path.join(EVIDENCE_ROOT, `${id}.json`), { force: true });

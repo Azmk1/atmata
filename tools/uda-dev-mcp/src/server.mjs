@@ -258,6 +258,11 @@ export function createServer({
       const requestId = newRequestId();
       try {
         assertRunId(id);
+        assertTool(
+          session.getRun(id),
+          ERROR_CODES.EVIDENCE_NOT_FOUND,
+          "that run is not owned by this MCP session",
+        );
         const evidence = readEvidence(id);
         return toToolResult(
           envelope({

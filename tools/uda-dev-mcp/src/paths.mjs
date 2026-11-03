@@ -196,9 +196,28 @@ export function writeEvidence(runId, value) {
     ERROR_CODES.HARNESS_FAILED,
     "evidence exceeds the per-run size limit",
   );
-  const temp = `${target}.${process.pid}.tmp`;
-  fs.writeFileSync(temp, text, "utf8");
-  fs.renameSync(temp, target);
+  const temp = path.join(
+    path.dirname(target),
+    `.${path.basename(target)}.${process.pid}.${crypto.randomBytes(12).toString("hex")}.tmp`,
+  );
+  let fd = null;
+  try {
+    fd = fs.openSync(temp, "wx");
+    fs.writeFileSync(fd, text, "utf8");
+    fs.closeSync(fd);
+    fd = null;
+    fs.renameSync(temp, target);
+  } catch (error) {
+    if (fd !== null) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        /* already closed */
+      }
+    }
+    fs.rmSync(temp, { force: true });
+    throw error;
+  }
   return target;
 }
 

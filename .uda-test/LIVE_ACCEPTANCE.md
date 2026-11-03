@@ -1,64 +1,81 @@
 # Live acceptance readiness checklist
 
-Phase 4A.4 performs **no live input**. This checklist is a prerequisite record for a future
-positive acceptance session after the new boundary has been reviewed. A checked box is not
-evidence until the session log and target-side events are attached to the run record.
-
 ## Current status
 
 - Live positive acceptance: **Blocked**.
-- Reason: no isolated interactive desktop or VM has been explicitly provided, and an
-  unrelated foreground application was present in the last attempt.
-- Do not create, switch to, or modify a desktop session without explicit authorization.
-- Do not use this checklist to justify a run now.
+- The PowerShell native adapter and its `Invoke-GatedInput.ps1` entrypoint were **removed** in
+  Phase 4A.5-F. There is no supported PowerShell path that can send key or mouse input.
+- No live input was sent in Phase 4A.4, 4A.5 or 4A.5-F.
+- Do not use this document to justify a run now. It describes the conditions for a future,
+  separately reviewed Rust-path acceptance design.
 
-## Required before any live run
+## Why the old checklist was insufficient
 
-- [ ] A dedicated interactive Windows desktop or disposable VM is available and authorized
-      for this test.
-- [ ] No unrelated application is visible on that desktop. Close or move games, browsers,
-      chat clients, password managers and production tools.
-- [ ] The approved `KeyTarget.ps1` instance is already running. Record its PID, HWND, title,
-      process creation time and ready-file path.
-- [ ] The target is foreground because the tester put it there. The harness never raises or
-      focuses it.
-- [ ] The debug build is running with a synthetic `UDA_TEST_DATA_DIR` under `.uda-test/` and
-      a test-only devtools port.
-- [ ] The test scenario is fixed and bounded: one action, one target, one client coordinate,
-      one short expiry. No soak, loop, emergency injection or exploratory input.
-- [ ] A fresh authorization will be minted and consumed for that action. Do not reuse a
-      ticket or an authorization object.
-- [ ] The debug app has independently taken its target lock and will enforce foreground,
-      identity, point ownership, lease, cancellation and release checks.
-- [ ] `ReleaseKeys.ps1` is available as fixed key-up recovery, without being executed as part
-      of the test.
-- [ ] Event logging is enabled for both the harness result and the target's own log.
-- [ ] A cleanup procedure is written down: stop the app through its UI, close only the test
-      target, preserve evidence, and verify no keys or buttons remain down.
-- [ ] The operator has an independent way to stop the test (physical keyboard/mouse or VM
-      console) and knows not to interact with another window.
+The previous checklist said the debug app independently enforced the target lock and lease while a
+PowerShell adapter sent input. That was not true for the direct PowerShell path: it performed its
+own checks and did not inherit the application's Rust `InputSafety` guards or input lease.
 
-## Run discipline
+The old adapter also used primary-screen metrics for absolute mouse coordinates and checked target
+ownership once before multi-event sequences. Those defects are removed with the adapter, not hidden
+behind a new checklist.
 
-1. Re-run the input-free suites and static checks.
-2. Confirm the foreground belongs to the approved target using the read-only
-   `ForegroundStatus.ps1`; stop on any mismatch.
-3. Invoke exactly one review-approved production authorization and execution.
-4. Verify the target-side event log, not an app counter.
-5. Verify the authorization ticket is absent/consumed, the lease is free, and no key or
-   button remains down.
-6. Preserve the result even if it is a refusal. A refusal is not a pass.
+## Future acceptance design (not implemented)
+
+A future live flow must exercise UDA's real Rust path:
+
+1. Use a disposable synthetic profile and an approved test target on an isolated interactive
+   Windows desktop or VM.
+2. Configure a bounded workflow or tool configuration through the debug app. The app, not a
+   PowerShell adapter, must own the target selection, input lease, cancellation and held-input
+   release.
+3. Let the normal Rust controller and `InputSafety`-guarded device perform the authorized action.
+   Do not add a bridge that lets a test harness bypass those guards.
+4. Observe the target's own event log and the app's status. An OS call returning success is not
+   target delivery.
+5. Preserve refusals and failures as evidence. A refusal is not a pass.
+
+No test-only input API is approved yet. Adding one requires its own threat model, bounded contract,
+input-free tests and an independent review.
+
+## Required before any future live run
+
+- [ ] A dedicated interactive Windows desktop or disposable VM is available and explicitly
+      authorized for this test.
+- [ ] No unrelated application is visible on that desktop.
+- [ ] The approved `KeyTarget.ps1` instance is already running and its identity is recorded.
+- [ ] The target is foreground because the tester put it there. The test must not raise or focus it.
+- [ ] The debug build uses a synthetic `UDA_TEST_DATA_DIR` and a test-only devtools port.
+- [ ] The app itself owns the target lock and input lease for the run.
+- [ ] The action is fixed and bounded: one target, one operation, one short duration. No soak,
+      loop, emergency injection or exploratory input.
+- [ ] A written cleanup procedure exists: stop through the app, close only the test target,
+      preserve evidence and verify no key or button remains down.
+- [ ] The operator has an independent way to stop the test and knows not to interact with another
+      window.
+- [ ] A new independent reviewer has examined the Rust-path design and the test-only seams.
+
+## Explicit exclusions
+
+The following are **not** part of supported live acceptance:
+
+- `Preflight.ps1`, `RaiseTarget.ps1`, `FocusAfterHold.ps1`, `RestoreTarget.ps1` and
+  `MoveTarget.ps1`. Several can change focus or geometry. They remain historical diagnostics and
+  must not be used to prepare a live session.
+- Any retired sender, the removed native adapter and the removed gated entrypoint.
+- `cdp.mjs op app-unlock` or any operation that releases the app's target lock during a live run.
+- `ReleaseKeys.ps1` as part of the test. It remains fixed key-up recovery for an operator after a
+  hard failure; it is not a dispatch step.
 
 ## Stop conditions
 
 Stop immediately without retrying input if any of the following occurs:
 
-- foreground or target identity changes after the read-only check;
+- the app reports a target or lease mismatch;
+- foreground or target identity changes;
 - a foreign window owns the point or the target title changes;
-- an authority result is missing, malformed, expired, already consumed or refuses;
-- a native adapter cannot initialize or a helper exits unexpectedly;
+- the app refuses or the run errors;
 - an unrelated window appears or receives any event;
 - any key or mouse button remains down after cleanup.
 
-Do not “repair” a refusal by raising a window, changing the foreground, reusing a ticket or
-running a sender directly. Record the refusal and return to the input-free phase.
+Do not “repair” a refusal by raising a window, changing the foreground, reusing an authorization,
+or running a retired script. Record the refusal and return to the input-free phase.

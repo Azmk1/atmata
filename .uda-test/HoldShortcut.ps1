@@ -1,4 +1,4 @@
 # Phase 4A.4: direct low-level sender entrypoint retired.
-# Held-input dispatch is reachable only through the authorized execution adapter.
-Write-Output "SENDER RETIRED: HoldShortcut.ps1 has no input path; use Invoke-GatedInput.ps1"
+# Held-input dispatch has no supported input path after Phase 4A.5-F.
+Write-Output "SENDER RETIRED: HoldShortcut.ps1 has no input path; use the application acceptance path"
 exit 25

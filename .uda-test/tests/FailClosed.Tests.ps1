@@ -173,13 +173,14 @@ Check "an authorization without a canonical id is refused" (
 )
 
 $malformedHold = Test-AcceptancePayload -Action "hold" -Payload ([pscustomobject]@{
-  combo = "A"; holdMs = "not-a-number"; repeats = 1
+  combo = "Ctrl+Alt+F2"; holdMs = "not-a-number"; repeats = 1
 })
 Check "a malformed numeric payload returns a refusal instead of throwing" (
   $malformedHold -eq "hold duration is invalid"
 ) "result=$malformedHold"
 
-$validExecution = New-AcceptanceExecutionResult -Dispatched $true -ExitCode 0 -Code "DISPATCHED"
+$validExecution = New-AcceptanceExecutionResult -Dispatched $true -ExitCode 0 -Code "DISPATCHED" `
+  -AdapterResult ([pscustomobject]@{ Ok = $true; Action = "click"; DeliveredCount = 1; Simulated = $true })
 Check "a dispatched execution result is typed and successful" (
   (Test-AcceptanceExecutionResult $validExecution) -and (Test-AcceptanceDispatchSucceeded $validExecution)
 )
@@ -311,6 +312,85 @@ Check "the production authorizer refuses a missing action before target access" 
 $badCoordinate = Invoke-AcceptanceAuthorization -Scenario "mock-scenario" -Action "click" -Payload ([pscustomobject]@{ button = "left" })
 $coordinateCheck = Test-AcceptanceAuthorizedResult $badCoordinate
 Check "an authorization without dispatch safety is not accepted" (-not $coordinateCheck)
+
+# ------------------------------------------------ scalar type and payload closure
+$arrayScenario = New-TestAuthorization
+$arrayScenario.Scenario = @("mock-scenario")
+Check "an array-valued scenario is refused" (-not (Test-AcceptanceAuthorizedResult $arrayScenario))
+
+$arrayAction = New-TestAuthorization
+$arrayAction.Action = @("click")
+Check "an array-valued action is refused" (-not (Test-AcceptanceAuthorizedResult $arrayAction))
+
+$arrayNonce = New-TestAuthorization
+$arrayNonce.Nonce = @($arrayNonce.Nonce)
+Check "an array-valued nonce is refused" (-not (Test-AcceptanceAuthorizedResult $arrayNonce))
+
+$arrayReadyFile = New-TestAuthorization
+$arrayReadyFile.ReadyFile = @("keytarget.ready.json")
+Check "an array-valued ready path is refused" (-not (Test-AcceptanceAuthorizedResult $arrayReadyFile))
+
+$arrayTitle = New-TestAuthorization
+$arrayTitle.Target = [pscustomobject]@{
+  hwnd = 424242
+  pid = 4242
+  title = "UDA Key Target (test)"
+  creationTime = 1700000000000
+}
+$arrayTitle.Target.title = @("UDA Key Target (test)")
+Check "an array-valued target title is refused" (-not (Test-AcceptanceAuthorizedResult $arrayTitle))
+
+$arrayPoint = New-TestAuthorization
+$arrayPoint.Coordinate = [pscustomobject]@{ mode = "window"; x = 100; y = 100 }
+$arrayPoint.Coordinate.x = @(100)
+Check "an array-valued coordinate is refused" (-not (Test-AcceptanceAuthorizedResult $arrayPoint))
+
+$arrayButton = New-TestAuthorization
+$arrayButton.Payload.button = @("left")
+Check "an array-valued payload field is refused" (-not (Test-AcceptanceAuthorizedResult $arrayButton))
+
+foreach ($combo in @("Win+L", "Alt+F4", "Ctrl+Esc", "Alt+Tab", "Win+R")) {
+  $comboError = Test-AcceptancePayload -Action "combo" -Payload ([pscustomobject]@{ combo = $combo })
+  Check "dangerous shortcut '$combo' is refused" ($comboError -match "approved acceptance shortcut") "result=$comboError"
+}
+$approvedComboError = Test-AcceptancePayload -Action "combo" -Payload ([pscustomobject]@{ combo = "Ctrl+Alt+F2" })
+Check "an approved acceptance shortcut remains valid" ($approvedComboError -eq "") "result=$approvedComboError"
+
+$script:nullAdapterAttempts = 0
+$nullAdapter = [pscustomobject]@{ Dispatch = { param($request) $script:nullAdapterAttempts += 1; $null } }
+$nullAdapterResult = Invoke-MockExecution (New-TestAuthorization) $nullAdapter
+Check "a null adapter result is attempted but not successful" (
+  $nullAdapterResult.Dispatched -eq $true -and
+  $nullAdapterResult.AdapterSucceeded -eq $false -and
+  $nullAdapterResult.Code -eq "ADAPTER_REJECTED" -and
+  -not (Test-AcceptanceDispatchSucceeded $nullAdapterResult) -and
+  $script:nullAdapterAttempts -eq 1
+) "code=$($nullAdapterResult.Code) attempts=$script:nullAdapterAttempts"
+
+$falseAdapter = [pscustomobject]@{ Dispatch = { param($request) [pscustomobject]@{ Ok = $false; Action = $request.action; DeliveredCount = 1 } } }
+$falseAdapterResult = Invoke-MockExecution (New-TestAuthorization) $falseAdapter
+Check "Ok=false is not a successful dispatch" (
+  $falseAdapterResult.Dispatched -eq $true -and
+  $falseAdapterResult.AdapterSucceeded -eq $false -and
+  -not (Test-AcceptanceDispatchSucceeded $falseAdapterResult)
+)
+
+$wrongActionAdapter = [pscustomobject]@{ Dispatch = { param($request) [pscustomobject]@{ Ok = $true; Action = "combo"; DeliveredCount = 1 } } }
+$wrongActionResult = Invoke-MockExecution (New-TestAuthorization) $wrongActionAdapter
+Check "a wrong-action adapter result is rejected" (
+  $wrongActionResult.Dispatched -eq $true -and
+  $wrongActionResult.AdapterSucceeded -eq $false -and
+  $wrongActionResult.Code -eq "ADAPTER_REJECTED"
+)
+
+$preDispatch = Invoke-AcceptanceGate -Authorize { New-TestAuthorization } -Execute {
+  throw "fails before the adapter is called"
+}
+Check "a pre-adapter execution failure is not reported as an attempt" (
+  $preDispatch.Dispatched -eq $false -and
+  $preDispatch.Stage -eq "EXECUTION_EXCEPTION" -and
+  $preDispatch.Code -eq "EXECUTION_EXCEPTION"
+) "dispatched=$($preDispatch.Dispatched) stage=$($preDispatch.Stage)"
 
 Write-Output "FAIL-CLOSED TESTS: $script:passed passed, $script:failed failed"
 if ($script:failed -ne 0) { exit 1 }

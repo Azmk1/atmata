@@ -53,6 +53,17 @@ public static class AcceptanceWindowFacts {
 "@
 }
 
+$script:AcceptanceCombos = @(
+  "Ctrl+Alt+F1", "Ctrl+Alt+F2", "Ctrl+Alt+F3", "Ctrl+Alt+F4",
+  "Ctrl+Shift+H", "Ctrl+Shift+K", "Ctrl+Alt+Shift+Pause",
+  "E", "H", "K", "Q"
+)
+
+function Test-AcceptanceInteger {
+  param($Value = $null)
+  return ($Value -is [int] -or $Value -is [long])
+}
+
 function New-AcceptanceAuthorizationResult {
   param(
     [string]$Outcome = "refused",
@@ -107,9 +118,28 @@ function Test-AcceptanceAuthorizationEnvelope {
   if ($Authorization.PSObject.TypeNames -notcontains "UDA.AcceptanceAuthorization") { return $false }
   if ($Authorization.Kind -isnot [string] -or $Authorization.Kind -ne "UDA.AcceptanceAuthorization") { return $false }
   if ($Authorization.Version -isnot [int] -or $Authorization.Version -ne 2) { return $false }
-  if ($Authorization.Outcome -isnot [string] -or $Authorization.Outcome -notin @("authorized", "refused")) { return $false }
-  if ($Authorization.Code -isnot [string] -or [string]::IsNullOrWhiteSpace([string]$Authorization.Code)) { return $false }
-  if ([string]::IsNullOrWhiteSpace([string]$Authorization.Reason) -and $Authorization.Outcome -eq "refused") { return $false }
+  foreach ($field in @("Outcome", "Code", "Reason", "AuthorizationId", "Scenario", "Action", "ReadyFile", "TicketPath", "Nonce")) {
+    if ($Authorization.$field -isnot [string]) { return $false }
+  }
+  if ($Authorization.Outcome -notin @("authorized", "refused")) { return $false }
+  if ([string]::IsNullOrWhiteSpace($Authorization.Code)) { return $false }
+  if ([string]::IsNullOrWhiteSpace($Authorization.Reason) -and $Authorization.Outcome -eq "refused") { return $false }
+  if ($Authorization.Consumed -isnot [bool] -or $Authorization.DispatchAttempted -isnot [bool]) { return $false }
+  if ($Authorization.IssuedAt -isnot [long] -or $Authorization.ExpiresAt -isnot [long]) { return $false }
+  if ($null -ne $Authorization.Payload -and $Authorization.Payload -isnot [pscustomobject]) { return $false }
+  if ($null -ne $Authorization.Target) {
+    if ($Authorization.Target -isnot [pscustomobject]) { return $false }
+    foreach ($field in @("hwnd", "pid", "creationTime")) {
+      if (-not (Test-AcceptanceInteger $Authorization.Target.$field)) { return $false }
+    }
+    if ($Authorization.Target.title -isnot [string]) { return $false }
+  }
+  if ($null -ne $Authorization.Coordinate) {
+    if ($Authorization.Coordinate -isnot [pscustomobject]) { return $false }
+    if ($Authorization.Coordinate.mode -isnot [string]) { return $false }
+    if (-not (Test-AcceptanceInteger $Authorization.Coordinate.x) -or
+        -not (Test-AcceptanceInteger $Authorization.Coordinate.y)) { return $false }
+  }
   return $true
 }
 
@@ -124,32 +154,32 @@ function Test-AcceptanceAuthorizedResult {
   if ($Authorization.Outcome -ne "authorized" -or $Authorization.Code -ne "AUTHORIZED") { return $false }
   if ($Authorization.Consumed -isnot [bool] -or -not $Authorization.Consumed) { return $false }
   if ($Authorization.DispatchAttempted -isnot [bool] -or $Authorization.DispatchAttempted) { return $false }
-  if ($Authorization.Scenario -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$') { return $false }
-  if ($Authorization.Action -notin $script:AcceptanceActions) { return $false }
+  if ($Authorization.Scenario -isnot [string] -or
+      $Authorization.Scenario -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$') { return $false }
+  if ($Authorization.Action -isnot [string] -or $Authorization.Action -notin $script:AcceptanceActions) { return $false }
   if ($Authorization.AuthorizationId -isnot [string] -or $Authorization.AuthorizationId -notmatch '^[0-9a-f]{32}$') { return $false }
-  if ([string]::IsNullOrWhiteSpace([string]$Authorization.ReadyFile)) { return $false }
-  if (-not (Test-AcceptanceTicketPath $Authorization.TicketPath)) { return $false }
+  if ($Authorization.ReadyFile -isnot [string] -or [string]::IsNullOrWhiteSpace($Authorization.ReadyFile)) { return $false }
+  if ($Authorization.TicketPath -isnot [string] -or -not (Test-AcceptanceTicketPath $Authorization.TicketPath)) { return $false }
   if (Test-Path -LiteralPath $Authorization.TicketPath) { return $false }
-  if ($Authorization.Nonce -notmatch '^[0-9a-fA-F]{32}$') { return $false }
+  if ($Authorization.Nonce -isnot [string] -or $Authorization.Nonce -notmatch '^[0-9a-fA-F]{32}$') { return $false }
   if ($Authorization.IssuedAt -isnot [long] -or $Authorization.ExpiresAt -isnot [long]) { return $false }
   if ($Authorization.IssuedAt -le 0 -or $Authorization.ExpiresAt -le $Authorization.IssuedAt) { return $false }
   if ($Authorization.ExpiresAt - $Authorization.IssuedAt -gt 15000) { return $false }
   if ($Authorization.ExpiresAt -le (Get-AcceptanceNowMs)) { return $false }
   if ($null -eq $Authorization.Target) { return $false }
   foreach ($field in @("hwnd", "pid", "creationTime")) {
-    $number = 0L
-    if (-not [int64]::TryParse([string]$Authorization.Target.$field, [ref]$number) -or $number -le 0) { return $false }
+    if (-not (Test-AcceptanceInteger $Authorization.Target.$field) -or
+        [int64]$Authorization.Target.$field -le 0) { return $false }
   }
-  if ([string]::IsNullOrWhiteSpace([string]$Authorization.Target.title)) { return $false }
-  try { Resolve-AcceptanceHarnessPath ([string]$Authorization.ReadyFile) | Out-Null } catch { return $false }
-  if ($null -eq $Authorization.Payload) { return $false }
+  if ($Authorization.Target.title -isnot [string] -or [string]::IsNullOrWhiteSpace($Authorization.Target.title)) { return $false }
+  try { Resolve-AcceptanceHarnessPath $Authorization.ReadyFile | Out-Null } catch { return $false }
+  if ($null -eq $Authorization.Payload -or $Authorization.Payload -isnot [pscustomobject]) { return $false }
   if (Test-AcceptancePayload -Action $Authorization.Action -Payload $Authorization.Payload) { return $false }
   if ($Authorization.Action -eq "click") {
-    if ($null -eq $Authorization.Coordinate -or $Authorization.Coordinate.mode -ne "window") { return $false }
-    $x = 0; $y = 0
-    if ($Authorization.Coordinate.x -isnot [int] -or $Authorization.Coordinate.y -isnot [int]) { return $false }
-    if (-not [int]::TryParse([string]$Authorization.Coordinate.x, [ref]$x) -or
-        -not [int]::TryParse([string]$Authorization.Coordinate.y, [ref]$y)) { return $false }
+    if ($null -eq $Authorization.Coordinate -or $Authorization.Coordinate -isnot [pscustomobject]) { return $false }
+    if ($Authorization.Coordinate.mode -isnot [string] -or $Authorization.Coordinate.mode -ne "window") { return $false }
+    if (-not (Test-AcceptanceInteger $Authorization.Coordinate.x) -or
+        -not (Test-AcceptanceInteger $Authorization.Coordinate.y)) { return $false }
   } elseif ($null -ne $Authorization.Coordinate) {
     return $false
   }
@@ -172,8 +202,9 @@ function Test-AcceptanceTargetBinding {
       return [pscustomobject]@{ Ok = $false; Reason = "target $field changed after authorization" }
     }
   }
-  if ([string]::IsNullOrWhiteSpace([string]$Target.title) -or
-      [string]$Authorization.Target.title -ne [string]$Target.title) {
+  if ($Target.title -isnot [string] -or $Authorization.Target.title -isnot [string] -or
+      [string]::IsNullOrWhiteSpace($Target.title) -or
+      $Authorization.Target.title -ne $Target.title) {
     return [pscustomobject]@{ Ok = $false; Reason = "target title changed after authorization" }
   }
   [pscustomobject]@{ Ok = $true; Reason = "" }
@@ -265,35 +296,36 @@ function Get-AcceptanceExecutionSafety {
 }
 
 function Test-AcceptancePayload {
-  param([string]$Action = "", $Payload = $null)
-  if ($null -eq $Payload) { return "authorization payload is missing" }
+  param($Action = "", $Payload = $null)
+  if ($Action -isnot [string]) { return "action is invalid" }
+  if ($null -eq $Payload -or $Payload -isnot [pscustomobject]) { return "authorization payload is missing or malformed" }
   if ($Action -eq "click") {
-    if ([string]$Payload.button -notin @("left", "right", "middle")) { return "mouse button is invalid" }
+    if ($Payload.button -isnot [string] -or $Payload.button -notin @("left", "right", "middle")) { return "mouse button is invalid" }
   }
   if ($Action -in @("combo", "hold")) {
-    $combo = [string]$Payload.combo
+    if ($Payload.combo -isnot [string]) { return "combo is invalid" }
+    $combo = $Payload.combo
     if ([string]::IsNullOrWhiteSpace($combo) -or $combo.Length -gt 80 -or
-        $combo -notmatch '^[A-Za-z0-9+ ]+$') { return "combo is invalid" }
+        $combo -notmatch '^[A-Za-z0-9+ ]+$' -or
+        $combo -notin $script:AcceptanceCombos) { return "combo is not an approved acceptance shortcut" }
   }
   if ($Action -eq "hold") {
-    $holdMs = 0L
-    $repeats = 0L
-    if (-not [int64]::TryParse([string]$Payload.holdMs, [ref]$holdMs) -or $holdMs -lt 0 -or $holdMs -gt 60000) {
-      return "hold duration is invalid"
-    }
-    if (-not [int64]::TryParse([string]$Payload.repeats, [ref]$repeats) -or $repeats -lt 1 -or $repeats -gt 100) {
-      return "repeat count is invalid"
-    }
+    if (-not (Test-AcceptanceInteger $Payload.holdMs)) { return "hold duration is invalid" }
+    if (-not (Test-AcceptanceInteger $Payload.repeats)) { return "repeat count is invalid" }
+    $holdMs = [int64]$Payload.holdMs
+    $repeats = [int64]$Payload.repeats
+    if ($holdMs -lt 0 -or $holdMs -gt 60000) { return "hold duration is invalid" }
+    if ($repeats -lt 1 -or $repeats -gt 100) { return "repeat count is invalid" }
   }
   if ($Action -eq "barrierCancel") {
-    if ([string]$Payload.mode -notin @("stop", "emergency")) { return "cancel mode is invalid" }
+    if ($Payload.mode -isnot [string] -or $Payload.mode -notin @("stop", "emergency")) { return "cancel mode is invalid" }
   }
   if ($Action -eq "emergency") {
-    try { Resolve-AcceptanceHarnessPath ([string]$Payload.logFile) | Out-Null } catch { return "emergency log path is invalid" }
-    $timeoutMs = 0L
-    if (-not [int64]::TryParse([string]$Payload.timeoutMs, [ref]$timeoutMs) -or $timeoutMs -lt 100 -or $timeoutMs -gt 60000) {
-      return "emergency timeout is invalid"
-    }
+    if ($Payload.logFile -isnot [string]) { return "emergency log path is invalid" }
+    try { Resolve-AcceptanceHarnessPath $Payload.logFile | Out-Null } catch { return "emergency log path is invalid" }
+    if (-not (Test-AcceptanceInteger $Payload.timeoutMs)) { return "emergency timeout is invalid" }
+    $timeoutMs = [int64]$Payload.timeoutMs
+    if ($timeoutMs -lt 100 -or $timeoutMs -gt 60000) { return "emergency timeout is invalid" }
   }
   return ""
 }

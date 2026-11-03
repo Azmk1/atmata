@@ -150,14 +150,14 @@ The replacement boundary is structural, not a preference setting:
   authorization envelope, a consumed ticket, a live target recheck, cancellation state, a valid
   payload and an explicitly injected adapter. It marks the authorization before one dispatch
   attempt and has no input in cleanup code.
-- **Only one adapter has native input.** `NativeInputAdapter.ps1` is sourced only inside the
-  authorized block of `Invoke-GatedInput.ps1`. The seven former sender files, `Activate.ps1`,
-  `PositiveClick.ps1`, `EmergencyBurst.ps1` and `HeldKeyTest.ps1` are terminal retirement shims
-  with no native code.
-- **Tests cannot reach the adapter.** The authorization and fail-closed suites use
-  `tests/MockInputAdapter.ps1`. Static checks reject native APIs, adapter references or production
-  gate calls in test paths. The exact Phase 4A.3 binder shape and a separate non-terminating error
-  both require zero mock dispatches.
+- **The PowerShell native adapter was removed in 4A.5-F.** `NativeInputAdapter.ps1`,
+  `Invoke-GatedInput.ps1` and the Node adapter that invoked them are gone. The seven former sender
+  files, `Activate.ps1`, `PositiveClick.ps1`, `EmergencyBurst.ps1` and `HeldKeyTest.ps1` remain
+  terminal retirement shims with no native code. There is no supported PowerShell input path.
+- **The retained execution test is mock-only.** The authorization and fail-closed suites use
+  `tests/MockInputAdapter.ps1`. Static checks reject native APIs and any reference to the removed
+  production adapter or entrypoint. The exact Phase 4A.3 binder shape and a separate non-terminating
+  error both require zero mock dispatches.
 - **Recovery remains narrow and import-safe.** `ReleaseKeys.ps1` has no parameters and can send
   only fixed key-up events for Control, Shift, Alt, LWin, E, H and K. Dot-sourcing it defines the
   function but sends nothing. It cannot send a key-down, pointer event, shortcut, custom payload or
@@ -169,5 +169,30 @@ The replacement boundary is structural, not a preference setting:
   soak/cancel runners and `acceptance.mjs` are terminal retirement shims. Neither CDP nor UIA is a
   security boundary against a developer who can edit files or invoke OS APIs directly.
 
-No live acceptance was run in Phase 4A.4 or 4A.5. The app's Rust guards were audited read-only and were not
-weakened. A future live session requires the checklist in `.uda-test/LIVE_ACCEPTANCE.md`.
+No live acceptance was run in Phase 4A.4, 4A.5 or 4A.5-F. The app's Rust guards were audited
+read-only and were not weakened. A future live session requires the checklist in
+`.uda-test/LIVE_ACCEPTANCE.md` and a new design that exercises the Rust path directly.
+
+## 4A.5-F native-dispatch retirement
+
+The Phase 4A.5-R review found that the PowerShell adapter used primary-screen coordinates for a
+virtual desktop and checked target ownership only once before multi-event sequences. It also found
+that a null adapter result could be reported as a successful dispatch, that the adapter accepted
+arbitrary global chords, and that the direct harness did not inherit the application's Rust lease.
+
+The remediation did not patch those semantics in place. Option C removed the duplicate engine:
+
+- `NativeInputAdapter.ps1` and `Invoke-GatedInput.ps1` are deleted. The Node adapter and its tests
+  were deleted with them. No production entrypoint, test scenario or supported script sources a
+  native input declaration.
+- `AcceptanceExecution.ps1` is retained only as an input-free contract used by
+  `tests/MockInputAdapter.ps1`. It now requires a typed adapter result (`Ok`, action, delivered
+  count), rejects null/false/wrong-action results, records explicit stages, and reports a
+  pre-adapter exception as not attempted. A successful adapter result is not target-delivery proof.
+- Scalar authorization fields are explicitly type-checked, so arrays cannot pass string, numeric
+  or coordinate validation. Combination payloads are restricted to an explicit acceptance
+  allowlist; dangerous global shortcuts cannot be authorized.
+- The remaining focus-changing helpers are excluded from supported live acceptance and documented
+  as historical/diagnostic. They are not called by an input path.
+- Real input remains in the application's Rust path. Future acceptance must use that path, not a
+  new PowerShell bridge. No such live flow was implemented or executed in this phase.

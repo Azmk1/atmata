@@ -339,7 +339,7 @@ export const SCENARIOS = {
     async run() {
       throw new McpToolError(
         ERROR_CODES.HARNESS_FAILED,
-        "real-input scenarios are retired from MCP; use the ticket-gated PowerShell harness",
+        "real-input scenarios are retired from MCP; use the Rust application acceptance path",
       );
     },
   },

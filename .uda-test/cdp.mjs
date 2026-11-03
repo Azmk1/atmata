@@ -8,7 +8,7 @@
 // The only operations that invoke app commands are the fixed `op` names below.
 //
 // Usage: node cdp.mjs <command> [args...]
-//   shot <path>                    save a PNG of the webview (visual review)
+//   shot <path>                    save a PNG under .uda-test/evidence (visual review)
 //   text <testid>                  print the element's text content
 //   nav <label>                    navigate to an allowlisted application page
 //   state                          print state, counters and any error text
@@ -19,6 +19,8 @@
 //                                  bounded JSON document from stdin
 
 import { writeFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   assertCommandAllowed,
   assertNavLabel,
@@ -27,10 +29,12 @@ import {
   operationNeedsInput,
 } from "./lib/cdp-policy.mjs";
 import { buildCdpOperation } from "./lib/cdp-ops.mjs";
+import { resolveEvidenceOutput } from "./lib/evidence-path.mjs";
 
 const ENDPOINT = "http://127.0.0.1:9222";
 const APP_TITLE = "Universal Desktop Automation";
 const REQUEST_TIMEOUT_MS = 5000;
+const HARNESS_ROOT = path.dirname(fileURLToPath(import.meta.url));
 
 async function connect() {
   const res = await fetch(`${ENDPOINT}/json`, {
@@ -120,16 +124,19 @@ const q = (id) => {
 };
 
 const COMMANDS = {
-  shot: async (cdp, [path]) => {
-    if (!path) throw new Error("shot needs an output path");
+  shot: async (cdp, [output]) => {
+    const target = resolveEvidenceOutput(
+      path.join(HARNESS_ROOT, "evidence"),
+      output,
+    );
     const reply = await cdp.send("Page.captureScreenshot", {
       format: "png",
       fromSurface: true,
     });
     const data = reply.result?.data;
     if (!data) throw new Error("the webview returned no image");
-    writeFileSync(path, Buffer.from(data, "base64"));
-    return `saved ${path}`;
+    writeFileSync(target, Buffer.from(data, "base64"), { flag: "wx" });
+    return `saved ${target}`;
   },
 
   getLabel: async (cdp, [label]) =>
